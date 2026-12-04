@@ -17,4 +17,4 @@
 
 ## 4. Docs
 
-- [ ] 4.1 @manual (agent) `grep -ri 'gate-hooks\|hk install' apps/docs` -> no page owns the check, so no docs change
+- [x] 4.1 @manual (agent) `grep -ri 'gate-hooks\|hk install' apps/docs` -> no page owns the check, so no docs change -> grep over apps/docs and docs found no gate-hooks, hk install or .git/hooks mention; no docs, shared.md or architecture.md change needed

@@ -17,6 +17,6 @@
 
 ## 3. Docs
 
-- [ ] 3.1 Grep `apps/docs` for `gate-hooks` and `hk install`, confirm no page
+- [x] 3.1 Grep `apps/docs` for `gate-hooks` and `hk install`, confirm no page
       describes the check so no docs change is needed, and record the result in
       the verification ledger. The archive commit follows this one
