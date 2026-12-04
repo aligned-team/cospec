@@ -24,9 +24,10 @@
 - [x] 2.1 Update `docs/release.md` (jobs 1, 5 and 6, the new "Recovering a
       failed release" section, the trusted-publishing paragraph, the "Adding a
       platform package" rewrite and the secrets row) and verify
-      `gh run rerun <run-id> --failed` is documented there, no "re-dispatching
-      at the same version" claim remains, and no apps/docs page owns a changed
-      fact
+      `gh run rerun <run-id> --failed` is documented there with its re-run
+      limits (original commit and workflow file, 30 days) and the abandon
+      fallback, no "re-dispatching at the same version" claim remains, and no
+      apps/docs page owns a changed fact
 
 ## 3. Gates
 

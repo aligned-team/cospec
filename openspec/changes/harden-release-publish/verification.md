@@ -13,7 +13,7 @@
 ## 3. The resume path is re-running failed jobs
 
 - [x] 3.1 @integration (agent) run the `release-state` block with `TAG=v0.12.1` and with `TAG=v0.0.0-none` -> observed: v0.12.1 published=true (release 463791651), v0.0.0-none published=false, both exit 0
-- [x] 3.2 @unit (agent) grep release.yml and docs/release.md for "re-dispatch at the same version" and "re-dispatching at the same version" -> observed: zero matches in both files; `gh run rerun <run-id> --failed` documented in the "Recovering a failed release" section
+- [x] 3.2 @unit (agent) grep release.yml and docs/release.md for "re-dispatch at the same version" and "re-dispatching at the same version" -> observed: zero matches in both files; `gh run rerun <run-id> --failed` documented in the "Recovering a failed release" section, with the re-run limits (original commit and workflow file, 30 days) and the abandon fallback stated
 - [x] 3.3 @unit (agent) confirm docs/release.md carries the "Recovering a failed release" and "Adding a platform package" sections and no apps/docs page owns a changed fact -> observed: both sections present; apps/docs and .agents/shared.md unchanged (no user-facing fact changed)
 
 ## 4. Workflow and docs are well-formed

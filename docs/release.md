@@ -198,6 +198,11 @@ This re-runs the failed jobs and their dependents against the same tag and bump
 commit, and reuses the run's artifacts within the artifact-retention window.
 Live npm packages and an already-published release are skipped.
 
+A re-run uses the run's original commit and workflow file, and GitHub allows it
+only within 30 days of the original run. If the cause is in `release.yml`
+itself, or the run is too old or its artifacts have expired, abandon the version
+(leave its tag) and dispatch the next one.
+
 - **Do not re-dispatch to resume.** At the tagged bump commit,
   `cog bump --auto --dry-run` computes the next patch, and `version` refuses an
   existing tag.
