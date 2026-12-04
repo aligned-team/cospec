@@ -50,7 +50,10 @@ export function canPromptInstallation(
 function canonical(path: string): string {
   try {
     return realpathSync.native(path)
-  } catch {
+  } catch (error) {
+    // Only a path that is not there is expected; EACCES, ELOOP and the rest propagate.
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
     return resolve(path)
   }
 }

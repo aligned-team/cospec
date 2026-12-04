@@ -33,8 +33,10 @@ roots. Neither command states where its settings came from.
 2. **A nested worktree's parent counts, marked `otherCheckout`.** The issue's
    case requires listing the parent and falling back to it, which matches doctor
    and upstream. scan-walk's `.git` boundary is a descent rule, so its
-   `isNestedWorktreeRoot` is exported and reused to mark, not hide, a candidate.
-   Rejected: hiding the parent, which would fork the root walk.
+   `isNestedWorktreeRoot` moves to `core/nested-checkout.ts` and both root.ts
+   and scan-walk.ts import it: root.ts is on the Tab-completion boot path and
+   must not import a harness module. It marks, not hides, a candidate. Rejected:
+   hiding the parent, which would fork the root walk.
 3. **The machine-global config is a settings source, not an installation.**
    cospec has no global installation to update; home-scoped skills are written
    as part of a project update. It is shown as a non-selectable line and always
@@ -76,3 +78,6 @@ roots. Neither command states where its settings came from.
 - [Config-only root with a `store:` pointer] -> `Installation:` names the
   pointer repo, where `update` writes harness files; doctor's checks run on the
   store, which its banner already announces. Documented, not changed.
+- [No local installation, global `defaultStore` set] -> doctor checks the store
+  root selection lands on, so its `Installation:` line and `installation` key
+  name that store (`chosenBy: store`), never `none`.

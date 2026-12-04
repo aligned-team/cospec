@@ -778,6 +778,13 @@ const RESOLVED_BASE: ReadonlySet<ResolvedRoot['source']> = new Set([
   'global_default',
 ])
 
+/** Root sources that name a store rather than a local installation. */
+const STORE_SOURCES: ReadonlySet<ResolvedRoot['source']> = new Set([
+  'store',
+  'declared',
+  'global_default',
+])
+
 /** The binary's own failure payload shape, carried when its report could not be read. */
 const NO_REPORT: RelationshipReport = { root: null, store: null, references: [], status: [] }
 
@@ -1040,6 +1047,10 @@ export async function run(ctx: CommandContext): Promise<number> {
   const selection = await selectRoot({ ...ctx, cwd: target })
   const selected = selection instanceof RootSelectionError ? undefined : selection
   if (flags.store !== undefined) choice = { ...choice, path: selected?.base ?? null }
+  // With no local installation, root selection may still land on a store (the global
+  // `defaultStore`, a declared pointer): the header names the root checked, not `none`.
+  else if (choice.path === null && selected !== undefined && STORE_SOURCES.has(selected.source))
+    choice = { ...choice, path: selected.base, chosenBy: 'store' }
   const root: Root = selected ?? {
     base: target,
     cwd: target,

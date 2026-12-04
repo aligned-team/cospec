@@ -25,8 +25,10 @@ import {
 } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
+import '../../src/commands/config.ts'
 import '../../src/commands/doctor.ts'
 import '../../src/commands/init.ts'
+import '../../src/commands/store.ts'
 import '../../src/commands/update.ts'
 
 afterAll(cleanupAll)
@@ -226,6 +228,46 @@ describe('discovery from every working directory', () => {
     const doc = json(doctor.stdout)
     expect(doc.installation).toMatchObject({ path: null, chosenBy: 'none', found: [] })
   }, 120_000)
+
+  test('update --cwd <missing> keeps the refusal instead of failing to spawn the binary', async () => {
+    const l = await shared
+    const missing = join(l.s.root, 'does-not-exist')
+    const update = await run(l, l.repo, ['update', '--cwd', missing])
+    expect(update.exitCode).toBe(1)
+    expect(update.stderr).toBe(
+      `cospec: no openspec/ directory at ${missing} — run 'cospec init' first\n`,
+    )
+  }, 120_000)
+
+  test('doctor with a global defaultStore and no local installation names the store', async () => {
+    const l = await shared
+    const store = join(l.s.root, 'demo-store')
+    const setup = await run(l, l.s.root, [
+      'store',
+      'setup',
+      'demo',
+      '--path',
+      store,
+      '--no-init-git',
+      '--json',
+    ])
+    expect(setup.exitCode).toBe(0)
+    const set = await run(l, l.s.root, ['config', 'set', 'defaultStore', 'demo'])
+    expect(set.exitCode).toBe(0)
+    const empty = join(l.s.root, 'no-install')
+    mkdirSync(empty)
+    const doctor = await run(l, empty, ['doctor', '--json'])
+    const doc = json(doctor.stdout)
+    expect(doc.root?.path).toBe(realpathSync(store))
+    expect(doc.installation).toMatchObject({
+      path: realpathSync(store),
+      chosenBy: 'store',
+      found: [],
+    })
+    const human = await run(l, empty, ['doctor'])
+    expect(human.stdout).toContain(`Installation: ${realpathSync(store)}\n`)
+    expect(human.stdout).not.toContain('Installation: none')
+  }, 120_000)
 })
 
 describe('an explicit path is never walked up from or second-guessed', () => {
@@ -371,11 +413,15 @@ describe.skipIf(!ptyAvailable())('the prompt on a terminal', () => {
   }, 120_000)
 
   test('doctor: 2 checks the parent and reports its drift', async () => {
-    const l = await driftedLayout()
+    // Only the parent drifts: a doctor that checked the worktree would report none.
+    const l = await layout()
+    drift(l.repo)
     const result = await update(l, ['doctor'], '2\r')
     const text = terminalText(result.output)
     expect(text).toContain(`Installation: ${l.repo} (another git checkout)`)
     expect(text).toContain('cospec-propose')
+    const nearest = await update(l, ['doctor'], '\r')
+    expect(terminalText(nearest.output)).toContain('All checks passed.')
   }, 120_000)
 
   test('update --check never prompts and names the others on stderr', async () => {

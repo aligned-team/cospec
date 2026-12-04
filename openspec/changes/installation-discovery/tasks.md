@@ -3,8 +3,9 @@
 ## 1. Discovery
 
 - [x] 1.1 Add `isQualifyingRoot`, `findInstallations` and `readGlobalConfig` to
-      `core/root.ts` and export `isNestedWorktreeRoot` from
-      `harness/scan-walk.ts`, with
+      `core/root.ts` and move `isNestedWorktreeRoot` out of
+      `harness/scan-walk.ts` into `core/nested-checkout.ts` (root.ts is on the
+      Tab-completion boot path and must not import a harness module), with
       `test/unit/core/installation-discovery.test.ts` (fails before the fix) and
       verify by `mise run test:changed -- --staged unit` or a unit run of that
       file

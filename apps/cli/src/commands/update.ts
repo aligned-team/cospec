@@ -61,7 +61,7 @@ import {
   writeManifest,
   type WriteResult,
 } from '../core/managed-files.ts'
-import { findInstallations } from '../core/root.ts'
+import { assertInvocationDirectory, findInstallations, RootSelectionError } from '../core/root.ts'
 import { composeAllTypes, TYPE_TABLE } from '../core/schema-compose.ts'
 import {
   adapterFor,
@@ -826,6 +826,18 @@ const DRIFT_OUTCOMES = new Set<WriteResult['outcome']>([
   'removed',
 ])
 
+/** Whether the directory exists; any other stat failure propagates. */
+function invocationDirectoryExists(cwd: string): boolean {
+  try {
+    assertInvocationDirectory(cwd)
+    return true
+  } catch (error) {
+    if (error instanceof RootSelectionError && error.diagnostic.code === 'directory_not_found')
+      return false
+    throw error
+  }
+}
+
 export async function run(ctx: CommandContext): Promise<number> {
   const { flags, parsed } = ctx
   // `update [path]`: the project the path names, as upstream's `update` takes it. Without one,
@@ -840,8 +852,9 @@ export async function run(ctx: CommandContext): Promise<number> {
   let cwd = resolve(ctx.cwd, explicit ?? '.')
   let choice: InstallationChoice = { path: cwd, chosenBy: 'path', found: [] }
   let settings: InstallationSettings | undefined
-  if (explicit === undefined) {
-    // Read before the choice: the prompt's global line and the header both need it.
+  if (explicit === undefined && invocationDirectoryExists(cwd)) {
+    // A missing directory skips discovery and takes the refusal below: reading the settings
+    // spawns the wrapped binary there. Read before the choice: the prompt's global line and the header both need it.
     settings = await readGlobalSettings(cwd, { warn: true })
     const found = findInstallations(cwd)
     choice = chooseInstallation({
