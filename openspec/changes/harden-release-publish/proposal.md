@@ -11,16 +11,22 @@ refuses an existing tag.
 
 ## What Changes
 
-- `.github/workflows/release.yml`: a `version`-job preflight requiring every
-  package derived from `apps/cli/package.json` and `apps/cli/npm/*/package.json`
-  to already exist on npm.
+- `.github/workflows/release.yml`: a `bump`-job preflight, run in the checkout
+  the release builds and tags from and before anything is committed, requiring
+  every package derived from `apps/cli/package.json` and
+  `apps/cli/npm/*/package.json` to already exist on npm; it fails closed when a
+  manifest cannot be read.
+- `.github/workflows/release.yml`: a workflow-level `release` concurrency group
+  (never cancelled) serializes release runs, so overlapping dispatches cannot
+  compute the same tag or have one run's `cleanup` touch another's draft.
 - `.github/workflows/release.yml`: the tag-exists state machine in `version`
   becomes a plain refusal that points at `gh run rerun <run-id> --failed`.
 - `.github/workflows/release.yml`: `publish` gains a `release-state` step that
   skips notes, create and flip when the release is already published, so a rerun
   resumes at the npm publishes.
 - `.github/workflows/release.yml`: `cleanup` deletes only draft releases
-  (re-read by id); no npm check, no tag delete, no package list, no app token.
+  (re-read by id, and a failed re-read fails the job); no npm check, no tag
+  delete, no package list, no app token.
 - `.github/workflows/release.yml`: stale comments corrected, including the "8
   per-package publishes" count and the resume claims.
 - `docs/release.md`: jobs list, a new "Recovering a failed release" section, a
@@ -29,7 +35,8 @@ refuses an existing tag.
 
 ## Impact
 
-- Jobs `version`, `publish` and `cleanup` in the Release workflow.
+- Jobs `version`, `bump`, `publish` and `cleanup`, and the workflow's
+  concurrency, in the Release workflow.
 - `cleanup` no longer needs the GitHub App token; `RELEASE_APP_PRIVATE_KEY` is
   still used by `bump` and `pin-flake`. No new secrets or required checks.
 - No application source, specs or apps/docs pages change: no published page

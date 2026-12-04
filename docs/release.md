@@ -72,29 +72,30 @@ release).
    (`cog bump --dry-run`; no manifest edit, no commit), strips a leading `v`,
    regex-validates the result is an exact `x.y.z` (guarding against cog's
    "nothing to bump" message leaking into `$GITHUB_OUTPUT`), and fails if the
-   derived tag already exists on origin. Before anything is tagged it also
-   requires every package the release publishes (`apps/cli/package.json` plus
-   each `apps/cli/npm/<platform>/package.json`) to already exist on npm, because
-   trusted publishing cannot authenticate a package that does not exist yet; see
-   "Adding a platform package".
+   derived tag already exists on origin.
 2. **`bump`** — checks out `main` normally (no deploy key, no SSH) and refuses
    unless main's own CI passed for that commit: its `ci-gate` check, which on a
    push to `main` runs every CI job and every test suite whole, must have
    completed with success (still running counts as not passed — dispatch again
-   once it is green). Then it runs `mise run release:set-version -- <v>` to
-   stamp the version into **every** manifest — `apps/cli/package.json`
-   (including its `optionalDependencies` pins), all eight
-   `apps/cli/npm/<platform>/package.json`, the matching workspace entry +
-   optional-dependency pins in `bun.lock` (which bun never refreshes on
-   install), and the `"npm:@aligned-team/cospec"` pin in the commit-gate
-   template `apps/cli/src/canon/gate/mise.toml.tpl` (which `cospec init` writes
-   into a user's `mise.toml`) — then runs `mise run generate` so every managed
-   file's `generatedBy: cospec@<version>` provenance stamp (`.claude/`,
-   `.codex/`, `.opencode/`, `openspec/schemas/`) matches the version just
-   stamped. This ordering is load-bearing: `generate` reads `COSPEC_VERSION`
-   from `apps/cli/package.json` at process start, so it must run **after**
-   `release:set-version`. Only then does the job mint a short-lived installation
-   token from the `cospec-release` GitHub App
+   once it is green). Before anything is committed or tagged it then requires
+   every package the release publishes (`apps/cli/package.json` plus each
+   `apps/cli/npm/<platform>/package.json` of that same checkout) to already
+   exist on npm, because trusted publishing cannot authenticate a package that
+   does not exist yet (see "Adding a platform package"); an unreadable manifest
+   fails the step rather than shortening the list. Then it runs
+   `mise run release:set-version -- <v>` to stamp the version into **every**
+   manifest — `apps/cli/package.json` (including its `optionalDependencies`
+   pins), all eight `apps/cli/npm/<platform>/package.json`, the matching
+   workspace entry + optional-dependency pins in `bun.lock` (which bun never
+   refreshes on install), and the `"npm:@aligned-team/cospec"` pin in the
+   commit-gate template `apps/cli/src/canon/gate/mise.toml.tpl` (which
+   `cospec init` writes into a user's `mise.toml`) — then runs
+   `mise run generate` so every managed file's `generatedBy: cospec@<version>`
+   provenance stamp (`.claude/`, `.codex/`, `.opencode/`, `openspec/schemas/`)
+   matches the version just stamped. This ordering is load-bearing: `generate`
+   reads `COSPEC_VERSION` from `apps/cli/package.json` at process start, so it
+   must run **after** `release:set-version`. Only then does the job mint a
+   short-lived installation token from the `cospec-release` GitHub App
    (`actions/create-github-app-token`, variable `RELEASE_APP_ID` + secret
    `RELEASE_APP_PRIVATE_KEY`) and create the commit via GitHub's GraphQL
    `createCommitOnBranch` mutation and the annotated tag via the REST
@@ -172,19 +173,24 @@ release).
    **draft** releases, re-reading each by id. It never deletes a published
    release (with immutable releases, deleting one burns its tag for good), never
    deletes the tag (the ruleset refuses it, and a rerun needs it), and never
-   checks npm, so it carries no package list. It prints the rerun command, and
+   checks npm, so it carries no package list. A failed re-read of a draft fails
+   the job instead of passing as "published". It prints the rerun command, and
    never touches `main` or the bump commit.
-7. **`pin-flake`** — after `publish`, downloads the release's `SHA256SUMS`,
-   rewrites `nix/release.json` with `mise run release:flake-pin` (the version
-   plus each Nix system's archive name and SHA-256), and commits it to `main`
-   through the same app-token `createCommitOnBranch` path as `bump`, as
-   `chore(release): pin the nix flake to v<version>`. The hashes only exist
-   after `build`, so they cannot ride the bump commit, and the tag therefore
-   never carries its own pin. The job is not in `cleanup`'s `needs`: npm is
-   already live, so a failure (usually `main` moving under `expectedHeadOid`) is
-   fixed by re-running the job, or by running
-   `mise run release:flake-pin -- <version>` in a PR. `build-docs` and
-   `deploy-docs` run alongside it.
+
+Release runs are serialized by a workflow-level `concurrency` group (`release`,
+never cancelled), so two dispatches cannot overlap: one cannot compute the same
+tag as another, and one run's `cleanup` cannot delete a draft another run is
+about to publish. A second dispatch, or a rerun, waits for the running one. 7.
+**`pin-flake`** — after `publish`, downloads the release's `SHA256SUMS`,
+rewrites `nix/release.json` with `mise run release:flake-pin` (the version plus
+each Nix system's archive name and SHA-256), and commits it to `main` through
+the same app-token `createCommitOnBranch` path as `bump`, as
+`chore(release): pin the nix flake to v<version>`. The hashes only exist after
+`build`, so they cannot ride the bump commit, and the tag therefore never
+carries its own pin. The job is not in `cleanup`'s `needs`: npm is already live,
+so a failure (usually `main` moving under `expectedHeadOid`) is fixed by
+re-running the job, or by running `mise run release:flake-pin -- <version>` in a
+PR. `build-docs` and `deploy-docs` run alongside it.
 
 ## Recovering a failed release
 
@@ -301,7 +307,7 @@ This requires one-time registry-side configuration for **each** of the nine
 packages (`@aligned-team/cospec` + the eight `@aligned-team/cospec-<platform>`):
 in the package's npm settings, add a **GitHub Actions trusted publisher** with
 organization `aligned-team`, repository `cospec`, and workflow filename
-`release.yml` (no environment). The `version` preflight refuses a release whose
+`release.yml` (no environment). The `bump` preflight refuses a release whose
 package does not exist on npm. An existing package without a trusted publisher
 still fails its `npm publish` with an auth error (npm has no public API to check
 this), so configure the publisher and re-run the failed jobs.
@@ -329,9 +335,9 @@ first release that includes it:
 Adding a platform also means a new `build` matrix leg, a launcher entry in
 `apps/cli/bin/cospec.js`, an `optionalDependencies` pin, the platform list in
 `release:set-version` (and its test), and the `publish` asset-set check. The
-`version` preflight reads the new `apps/cli/npm/<platform>/package.json` on its
-own and refuses a release until step 1 is done, so such a release is stopped
-before anything is tagged.
+`bump` preflight reads the new `apps/cli/npm/<platform>/package.json` on its own
+and refuses a release until step 1 is done, so such a release is stopped before
+anything is tagged.
 
 ## Nix flake pin
 

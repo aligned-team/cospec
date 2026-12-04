@@ -8,12 +8,13 @@
 #   1. version    — compute the next semver with cocogitto (`cog bump
 #                   --dry-run`, no manifest edit, no commit), derive the tag
 #                   `v<n>.<n>.<n>`, and fail fast if that tag already exists
-#                   on origin. Before anything is tagged, a preflight requires
-#                   every package the release publishes (derived from
-#                   apps/cli/package.json + apps/cli/npm/*/package.json) to
-#                   already exist on npm: trusted publishing cannot
-#                   authenticate a package that was never published.
-#   2. bump       — stamp that ONE version into `apps/cli/package.json` (and
+#                   on origin.
+#   2. bump       — require main's CI to have passed and every package the
+#                   release publishes (derived from apps/cli/package.json +
+#                   apps/cli/npm/*/package.json of THIS checkout) to already
+#                   exist on npm — trusted publishing cannot authenticate a
+#                   package that was never published — then stamp that ONE
+#                   version into `apps/cli/package.json` (and
 #                   the matching `bun.lock` workspace entry) with
 #                   `mise run release:set-version`, then run `mise run
 #                   generate` so every managed file's `generatedBy` provenance
@@ -112,6 +113,10 @@
 # writes the tag's semver into the manifest. cog.toml stays compute-only (no
 # manifest rewrite); this workflow owns the commit and tag.
 #
+# Runs are serialized (workflow `concurrency`, never cancelled), so two
+# dispatches cannot compute the same tag and one run's `cleanup` cannot touch
+# the other's draft.
+#
 # See docs/release.md for the full secrets/variables list and the two-ruleset
 # model that lets the app's API-created bump commit land on `main`.
 
@@ -133,6 +138,13 @@ on:
 permissions:
   contents: read
 
+# One release run at a time, never cancelled: two overlapping runs can compute
+# the same tag, and one run's `cleanup` must never delete a draft the other is
+# about to publish. A rerun of a run's failed jobs queues in the same group.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   # ── Compute the next version (no side effects; the tag is NOT pushed here) ──
   version:
@@ -152,39 +164,6 @@ jobs:
       # setup-mise's `mise install` already fetched it — no ad-hoc `mise use -g`
       # (which would resolve latest upstream and make the release non-reproducible).
       - uses: ./.github/actions/setup-mise
-
-      # npm trusted publishing (OIDC) can only authenticate a package that
-      # already exists on the registry, and `publish` cannot be undone once its
-      # first package is live (run 45510000794 burned v0.12.0 on a platform
-      # package that had never been published). So before the bump commit and
-      # tag, require every package this release publishes to exist: the main
-      # package plus each apps/cli/npm/<platform>, read from the manifests so a
-      # new platform is checked the moment its template lands. The registry
-      # answers 200 for any existing package (a staged placeholder's
-      # `0.0.0-stage` stub included) and 404 for one never published.
-      - name: Require every package to already exist on npm
-        run: |
-          mapfile -t PACKAGES < <(jq -r '.name' apps/cli/package.json apps/cli/npm/*/package.json)
-          if [ "${#PACKAGES[@]}" -lt 2 ]; then
-            echo "::error::could not read the package names from apps/cli/package.json and apps/cli/npm/*/package.json"
-            exit 1
-          fi
-          missing=0
-          for pkg in "${PACKAGES[@]}"; do
-            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${pkg/\//%2f}")
-            case "${code}" in
-              200) echo "${pkg} exists on npm" ;;
-              404)
-                echo "::error::${pkg} has never been published, and npm trusted publishing cannot authenticate a package that does not exist yet. Bootstrap it first: docs/release.md, \"Adding a platform package\"."
-                missing=1
-                ;;
-              *)
-                echo "::error::could not check ${pkg} on npm (HTTP ${code})"
-                missing=1
-                ;;
-            esac
-          done
-          exit "${missing}"
 
       # cog computes the next semver from conventional commits (or the
       # dispatched override) WITHOUT side effects (--dry-run makes no manifest
@@ -265,6 +244,45 @@ jobs:
             exit 1
           fi
           echo "main's CI passed for ${SHA}."
+
+      # npm trusted publishing (OIDC) can only authenticate a package that
+      # already exists on the registry, and `publish` cannot be undone once its
+      # first package is live (run 45510000794 burned v0.12.0 on a platform
+      # package that had never been published). So before the bump commit and
+      # tag, require every package this release publishes to exist: the main
+      # package plus each apps/cli/npm/<platform>, read from the manifests so a
+      # new platform is checked the moment its template lands. It runs here, in
+      # the checkout `bump` builds and tags from (moving main), not in `version`
+      # (the dispatch ref), so a package added to main since the dispatch is
+      # checked too. The registry answers 200 for any existing package (a
+      # staged placeholder's `0.0.0-stage` stub included) and 404 for one never
+      # published.
+      - name: Require every package to already exist on npm
+        run: |
+          # A standalone assignment, so a jq failure on any manifest (a process
+          # substitution would not) fails the step before a partial list can pass.
+          NAMES=$(jq -r '.name // error("a manifest has no name")' apps/cli/package.json apps/cli/npm/*/package.json)
+          mapfile -t PACKAGES <<< "${NAMES}"
+          if [ "${#PACKAGES[@]}" -lt 2 ]; then
+            echo "::error::could not read the package names from apps/cli/package.json and apps/cli/npm/*/package.json"
+            exit 1
+          fi
+          missing=0
+          for pkg in "${PACKAGES[@]}"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${pkg/\//%2f}")
+            case "${code}" in
+              200) echo "${pkg} exists on npm" ;;
+              404)
+                echo "::error::${pkg} has never been published, and npm trusted publishing cannot authenticate a package that does not exist yet. Bootstrap it first: docs/release.md, \"Adding a platform package\"."
+                missing=1
+                ;;
+              *)
+                echo "::error::could not check ${pkg} on npm (HTTP ${code})"
+                missing=1
+                ;;
+            esac
+          done
+          exit "${missing}"
 
       - uses: ./.github/actions/setup-mise
       - run: bun install --frozen-lockfile
@@ -1118,7 +1136,10 @@ jobs:
             --jq ".[] | select(.tag_name == \"${TAG}\" and .draft) | .id")
           [ -n "${IDS}" ] || echo "no draft release for ${TAG}"
           for id in ${IDS}; do
-            if [ "$(gh api "repos/${{ github.repository }}/releases/${id}" --jq '.draft')" = true ]; then
+            # A standalone assignment, so a failed re-read fails cleanup instead
+            # of reading as "published" inside a test.
+            draft=$(gh api "repos/${{ github.repository }}/releases/${id}" --jq '.draft')
+            if [ "${draft}" = true ]; then
               echo "Deleting draft release ${id} (${TAG})"
               gh api --method DELETE "repos/${{ github.repository }}/releases/${id}"
             else

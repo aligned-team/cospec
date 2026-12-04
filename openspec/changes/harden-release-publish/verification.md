@@ -2,13 +2,16 @@
 
 ## 1. Preflight refuses a never-published package [critical]
 
-- [x] 1.1 @integration (agent) run the preflight step's `run:` block verbatim under `bash -e` from the repo root against the real npm registry -> observed: run under bash 5.2 (ubuntu:24.04 container, as on the runner), nine "exists on npm" lines, exit=0
+- [x] 1.1 @integration (agent) run the `bump` job's preflight step `run:` block, extracted verbatim from release.yml, under `bash -e` from the repo root against the real npm registry -> observed: run under bash 5.2 (ubuntu:24.04 container, as on the runner), nine "exists on npm" lines, exit=0
 - [x] 1.2 @integration (agent) run the same block in a temp copy whose `apps/cli/npm/` gains `zz-fake/package.json` naming `@aligned-team/cospec-zz-fake-<random>` -> observed: `::error::@aligned-team/cospec-zz-fake-93817264 has never been published ... docs/release.md, "Adding a platform package".`, exit=1
+- [x] 1.3 @integration (agent) run the same block in a temp copy whose `apps/cli/npm/` gains a platform manifest sorting last that is unparseable JSON, and another with `{}` (no name) -> observed: `jq: parse error: Invalid numeric literal`, exit=5; `jq: error ... a manifest has no name`, exit=5; the step fails before any registry check instead of passing on a partial list
 
 ## 2. Cleanup never deletes a published release or the tag [critical]
 
 - [x] 2.1 @integration (agent) run the cleanup draft selection (`--jq`) read-only against aligned-team/cospec with `TAG=v0.12.1` -> observed: ids empty; releases/tags/v0.12.1 is draft=false immutable=true
 - [x] 2.2 @unit (agent) grep the `cleanup` job and the whole of release.yml -> observed: all four greps match nothing (grep rc=1)
+- [x] 2.3 @integration (agent) run the `cleanup` step `run:` block, extracted verbatim, under `bash -e` with a stub `gh` whose draft re-read fails, returns `true` and returns `false` -> observed: failed re-read exit=1 with no DELETE; `true` prints "Deleting draft release" and issues the DELETE, exit=0; `false` prints "is published; left in place", no DELETE, exit=0
+- [x] 2.4 @unit (agent) parse release.yml and read the workflow-level `concurrency` -> observed: `{group: release, cancel-in-progress: false}`; actionlint exit 0
 
 ## 3. The resume path is re-running failed jobs
 
