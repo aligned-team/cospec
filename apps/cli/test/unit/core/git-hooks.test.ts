@@ -62,6 +62,12 @@ describe('detectPreCommitHook', () => {
     expect(detectPreCommitHook(dir)).toEqual({ installed: true, via: 'config' })
   })
 
+  test('config hook whose name contains a space -> installed via config', () => {
+    const dir = mkRepo()
+    configHook(dir, 'my hook', 'pre-commit')
+    expect(detectPreCommitHook(dir)).toEqual({ installed: true, via: 'config' })
+  })
+
   test('config hook on another event only -> not installed', () => {
     const dir = mkRepo()
     configHook(dir, 'hk-pre-push', 'pre-push')

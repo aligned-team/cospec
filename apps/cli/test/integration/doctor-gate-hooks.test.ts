@@ -5,8 +5,7 @@
 // `git config` writes, so no row depends on the host's git version.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { cleanupAll, cospec, mkTempRepo } from '../fixtures/support.ts'
@@ -57,7 +56,7 @@ function executableHook(hooksDir: string): void {
 }
 
 function worktreeOf(dir: string): string {
-  const wt = join(realpathSync(mkdtempSync(join(tmpdir(), 'cospec-wt-'))), 'wt')
+  const wt = join(realpathSync(mkTempRepo()), 'wt')
   sh(dir, ['worktree', 'add', '-q', '-b', 'side', wt])
   return wt
 }

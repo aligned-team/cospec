@@ -3,7 +3,7 @@
 ## 1. Config-based hooks are recognised [critical]
 
 - [x] 1.1 @regression (agent) `cospec doctor --json` in a repo with `hk.pkl` and `hook.hk-pre-commit.event`/`.command` config (empty `.git/hooks`), in the main checkout and in a linked worktree; fails with the old `checkGateHooks`, passes after -> no `gate-hooks` finding in either; the two config rows (main, worktree) and the hooksPath row failed on the original doctor.ts, all 5 pass after
-- [x] 1.2 @unit (agent) `detectPreCommitHook` over real temp repos: config event, other event only, none -> installed via config, not installed, not installed (12 unit tests pass)
+- [x] 1.2 @unit (agent) `detectPreCommitHook` over real temp repos: config event, config event on a hook name containing a space, other event only, none -> installed via config, installed via config, not installed, not installed (13 unit tests pass)
 
 ## 2. Legacy, hooksPath and worktree hooks
 

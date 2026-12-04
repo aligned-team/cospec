@@ -47,7 +47,7 @@ function failure(what: string, run: GitRun): { error: string } {
 }
 
 export function detectPreCommitHook(cwd: string, env?: NodeJS.ProcessEnv): GitHooksState {
-  const config = git(cwd, ['config', '--get-regexp', '^hook\\..*\\.event$'], env)
+  const config = git(cwd, ['config', '-z', '--get-regexp', '^hook\\..*\\.event$'], env)
   if (config === undefined) {
     return isExecutable(join(cwd, '.git', 'hooks', 'pre-commit'))
       ? { installed: true, via: 'file' }
@@ -55,9 +55,11 @@ export function detectPreCommitHook(cwd: string, env?: NodeJS.ProcessEnv): GitHo
   }
   // Status 1 is git's "no key matched": the expected no-config-hooks answer.
   if (config.status !== 0 && config.status !== 1) return failure('git config', config)
+  // `-z` records are `key\nvalue\0`: a subsection name may hold spaces, so the
+  // value is whatever follows the first newline, never a whitespace token.
   const viaConfig = config.stdout
-    .split('\n')
-    .some((line) => line.trim().split(/\s+/)[1] === 'pre-commit')
+    .split('\0')
+    .some((record) => record.slice(record.indexOf('\n') + 1) === 'pre-commit')
   if (viaConfig) return { installed: true, via: 'config' }
 
   const path = git(cwd, ['rev-parse', '--git-path', 'hooks/pre-commit'], env)
