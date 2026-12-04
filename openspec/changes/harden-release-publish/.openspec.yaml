@@ -1,0 +1,4 @@
+schema: ci
+created: 2026-12-04
+skip_specs: true
+x-cospec-schema-version: 2
