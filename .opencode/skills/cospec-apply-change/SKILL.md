@@ -6,7 +6,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@0.12.1
-  contentHash: sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb
+  contentHash: sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -74,8 +74,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned `apply.contextFiles` and `apply.tasks`.
   Work through the pending tasks in order, marking each `- [x]` in `tasks.md`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The `gate.synced` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The `gate.synced` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 

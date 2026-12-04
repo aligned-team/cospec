@@ -4,9 +4,9 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "oh-my-pi",
-    "contentHash": "sha256:e5fc5f7aa5c719550ff0e99afc3d5df7482bf7991be12a51cd115e9247c5d3af",
-    "bytes": 6357,
-    "sha256": "d84138e97bb80b6569e175712c7ce8ca3e6518ec71d80a9e00ba4aa2df2d5863"
+    "contentHash": "sha256:6567e22a3b021b35db5818f6806f9ea498bb94f5739f1e310e9f8c2b58ef245d",
+    "bytes": 6576,
+    "sha256": "708404e76bef032c28fe0a317137657cc5373a0dbd2e6a2ab6d623d60ee5158d"
   },
   {
     "path": ".omp/commands/cospec-archive.md",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "oh-my-pi",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6431,
-    "sha256": "1e7e88cae29a346d8927522c24605017f9c3549a535d56681c0088f3b24f137b"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6650,
+    "sha256": "b71f1e7a627bf9be9ffd339b535bf18d5a719a7336c0d5ca7d6b939b17dd6126"
   },
   {
     "path": ".omp/skills/cospec-archive-change/SKILL.md",

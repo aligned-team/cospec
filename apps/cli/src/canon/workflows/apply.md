@@ -21,8 +21,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned `apply.contextFiles` and `apply.tasks`.
   Work through the pending tasks in order, marking each `- [x]` in `tasks.md`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The `gate.synced` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The `gate.synced` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 

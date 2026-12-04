@@ -5,8 +5,8 @@
     "workflow": "apply",
     "harness": "easycode",
     "contentHash": null,
-    "bytes": 6204,
-    "sha256": "551143ab08ed1fcb37d01b64842c8c57cf812677151667e63759445b1c5b6838"
+    "bytes": 6423,
+    "sha256": "1276650bc3128bfaf5e230484b0fca626491eae84d11a189987020f11dd0ead2"
   },
   {
     "path": ".easycode/commands/cospec/archive.toml",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "easycode",
-    "contentHash": "sha256:8b3fcc8b300d860b358bd86a46a6d56a8eb044701975f23f48a657a2d1f18d3f",
-    "bytes": 6431,
-    "sha256": "f35bfe6ec78953d682e784d080d07b5c497aa95ef6ad619c52be4211a9e175c0"
+    "contentHash": "sha256:5f970745b3cd265d714792c4ff625a339480069fd462083fa3ab82560c6be033",
+    "bytes": 6650,
+    "sha256": "216ad63cdc71d1fd3dadb0633599b2f77e92790e9ea73bcf92a23fc03c6e3f70"
   },
   {
     "path": ".easycode/skills/cospec-archive-change/SKILL.md",

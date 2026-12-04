@@ -4,9 +4,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "rovodev",
-    "contentHash": "sha256:681e47bde157e739522e40a1805fbc683ce60766dcab372fe77d40f78883296e",
-    "bytes": 6463,
-    "sha256": "19ae2266491a7bed78f606973c6b565ee2533dfecf63a44a0a95a6c27b7366e3"
+    "contentHash": "sha256:067aff39bf0a3da2d91994edf88374428fcf8b76036aa143d1bd2575011f25a5",
+    "bytes": 6682,
+    "sha256": "c27d92f25ab31f01a125790c409e64a2caaa3ea52a5154a5b8e2d9fc278ba034"
   },
   {
     "path": ".rovodev/skills/cospec-archive-change/SKILL.md",

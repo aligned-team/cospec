@@ -4,9 +4,9 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "auggie",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6362,
-    "sha256": "4063f1398cb0d1d8f70ba60cef4b2b04228c1eb0e59c2365767820ddd682bbfa"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6581,
+    "sha256": "b25cf922588dc0eec36f59dea14e203e7beb7c6c2ad96fce967df0e57889b47e"
   },
   {
     "path": ".augment/commands/cospec-archive.md",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "auggie",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6431,
-    "sha256": "1e7e88cae29a346d8927522c24605017f9c3549a535d56681c0088f3b24f137b"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6650,
+    "sha256": "b71f1e7a627bf9be9ffd339b535bf18d5a719a7336c0d5ca7d6b939b17dd6126"
   },
   {
     "path": ".augment/skills/cospec-archive-change/SKILL.md",

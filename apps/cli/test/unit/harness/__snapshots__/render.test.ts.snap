@@ -1696,7 +1696,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:8b3fcc8b300d860b358bd86a46a6d56a8eb044701975f23f48a657a2d1f18d3f
+  contentHash: sha256:5f970745b3cd265d714792c4ff625a339480069fd462083fa3ab82560c6be033
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -1764,8 +1764,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned \`apply.contextFiles\` and \`apply.tasks\`.
   Work through the pending tasks in order, marking each \`- [x]\` in \`tasks.md\`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The \`gate.synced\` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The \`gate.synced\` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 
@@ -1825,7 +1828,7 @@ tags:
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:8b3fcc8b300d860b358bd86a46a6d56a8eb044701975f23f48a657a2d1f18d3f
+  contentHash: sha256:5f970745b3cd265d714792c4ff625a339480069fd462083fa3ab82560c6be033
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -1893,8 +1896,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned \`apply.contextFiles\` and \`apply.tasks\`.
   Work through the pending tasks in order, marking each \`- [x]\` in \`tasks.md\`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The \`gate.synced\` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The \`gate.synced\` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 
@@ -4977,7 +4983,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:11111d585143922ed5a6b04394626e143bb2274811feec4f2e686f778612e46e
+  contentHash: sha256:99de12cf876f75f3299774243a87bb81a73af847c7f38f5929f94a506c569e30
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -5045,8 +5051,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned \`apply.contextFiles\` and \`apply.tasks\`.
   Work through the pending tasks in order, marking each \`- [x]\` in \`tasks.md\`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The \`gate.synced\` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The \`gate.synced\` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 
@@ -7837,7 +7846,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb
+  contentHash: sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -7905,8 +7914,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned \`apply.contextFiles\` and \`apply.tasks\`.
   Work through the pending tasks in order, marking each \`- [x]\` in \`tasks.md\`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The \`gate.synced\` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The \`gate.synced\` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 
@@ -7961,7 +7973,7 @@ description: Run the apply gate for a change and implement its tasks, obeying th
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:1172221c5f2d1d68f5ce6fa433835656559ad62399c7f05199bb17ea8eb3df01
+  contentHash: sha256:d5ef73763d56114d962066dc3873e7c9166a3461e1a01f1a7b04c423b3661b74
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -8031,8 +8043,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned \`apply.contextFiles\` and \`apply.tasks\`.
   Work through the pending tasks in order, marking each \`- [x]\` in \`tasks.md\`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The \`gate.synced\` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The \`gate.synced\` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 
