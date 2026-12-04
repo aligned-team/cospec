@@ -7,7 +7,8 @@
 // failure class); config.yaml (else config.yml) parses with a known schema and
 // its `rules:` keys are artifact ids of a schema the binary resolves; no leftover opsx files
 // or stale .cospec-new sidecars; changes sit on known schemas; the git hooks
-// are installed when the gate was scaffolded; and, on every root, a delegated
+// are installed when the gate was scaffolded (config-based or file hooks,
+// resolved through git); and, on every root, a delegated
 // `openspec doctor --json` (and, for a store root, `openspec store doctor
 // --json`) folds openspec's own root-relationship/reference/store-health
 // diagnostics in (read-only, never repair — WI-8), its `root`, `store`,
@@ -26,6 +27,7 @@ import {
   parseVerificationLayers,
   resolveSchema,
 } from '../core/change.ts'
+import { detectPreCommitHook } from '../core/git-hooks.ts'
 import { readGlobalProfile } from '../core/global-profile.ts'
 import {
   CURRENT_GENERATED_BY,
@@ -673,7 +675,16 @@ function checkSchemaVersions(cwd: string, findings: Finding[]): void {
 function checkGateHooks(cwd: string, findings: Finding[]): void {
   if (!existsSync(join(cwd, 'hk.pkl'))) return
   if (!existsSync(join(cwd, '.git'))) return
-  if (!existsSync(join(cwd, '.git', 'hooks', 'pre-commit'))) {
+  const state = detectPreCommitHook(cwd)
+  if ('error' in state) {
+    findings.push({
+      level: 'WARNING',
+      check: 'gate-hooks',
+      message: `could not determine whether git hooks are installed: ${state.error}`,
+      remedy:
+        'check that git works in this directory (e.g. safe.directory), then re-run `cospec doctor`',
+    })
+  } else if (!state.installed) {
     findings.push({
       level: 'WARNING',
       check: 'gate-hooks',
