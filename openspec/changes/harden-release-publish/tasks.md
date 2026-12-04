@@ -21,7 +21,7 @@
 
 ## 2. Docs
 
-- [ ] 2.1 Update `docs/release.md` (jobs 1, 5 and 6, the new "Recovering a
+- [x] 2.1 Update `docs/release.md` (jobs 1, 5 and 6, the new "Recovering a
       failed release" section, the trusted-publishing paragraph, the "Adding a
       platform package" rewrite and the secrets row) and verify
       `gh run rerun <run-id> --failed` is documented there, no "re-dispatching
@@ -30,7 +30,7 @@
 
 ## 3. Gates
 
-- [ ] 3.1 Run actionlint on `release.yml`, `mise run format:check` and
+- [x] 3.1 Run actionlint on `release.yml`, `mise run format:check` and
       `mise run test:changed -- --staged unit` (table-shape stays green), and
       verify each exits 0. A Release dispatch is irreversible and can only run
       from main after merge, so the real-runner check is the next release. The

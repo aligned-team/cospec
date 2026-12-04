@@ -13,13 +13,13 @@
 ## 3. The resume path is re-running failed jobs
 
 - [x] 3.1 @integration (agent) run the `release-state` block with `TAG=v0.12.1` and with `TAG=v0.0.0-none` -> observed: v0.12.1 published=true (release 463791651), v0.0.0-none published=false, both exit 0
-- [ ] 3.2 @unit (agent) grep release.yml and docs/release.md for "re-dispatch at the same version" and "re-dispatching at the same version" -> zero matches, and `gh run rerun <run-id> --failed` documented under "Recovering a failed release"
-- [ ] 3.3 @unit (agent) confirm docs/release.md carries the "Recovering a failed release" and "Adding a platform package" sections and no apps/docs page owns a changed fact -> sections present, apps/docs unchanged
+- [x] 3.2 @unit (agent) grep release.yml and docs/release.md for "re-dispatch at the same version" and "re-dispatching at the same version" -> observed: zero matches in both files; `gh run rerun <run-id> --failed` documented in the "Recovering a failed release" section
+- [x] 3.3 @unit (agent) confirm docs/release.md carries the "Recovering a failed release" and "Adding a platform package" sections and no apps/docs page owns a changed fact -> observed: both sections present; apps/docs and .agents/shared.md unchanged (no user-facing fact changed)
 
 ## 4. Workflow and docs are well-formed
 
 - [x] 4.1 @unit (agent) run `mise exec -- actionlint .github/workflows/release.yml` -> observed: exit 0, no output
-- [ ] 4.2 @unit (agent) run `mise run format:check` and `mise run test:changed -- --staged unit` -> format clean and table-shape green
+- [x] 4.2 @unit (agent) run `mise run format:check` and `mise run test:changed -- --staged unit` -> observed: format clean; 1 test file reached, 29 pass, 0 fail
 
 ## 5. Runs in the real runner
 
