@@ -1,15 +1,7 @@
 import { type Dirent, existsSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
-/**
- * True when `abs` is the root of a nested git working tree distinct from the project's
- * own: a worktree checkout (`git worktree add` writes `.git` there as a *file* pointing at
- * the real gitdir) or an embedded clone (`.git` as a directory). Checked by existence only,
- * never `isDirectory()`, so the worktree-file case is caught too.
- */
-function isNestedWorktreeRoot(abs: string): boolean {
-  return existsSync(join(abs, '.git'))
-}
+import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
 
 /**
  * True when `abs` does NOT resolve (symlinks followed) to somewhere inside `cwdReal`

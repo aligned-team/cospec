@@ -13,6 +13,13 @@
 // an early failure, which exits 1), each change adding cospec's harness `row`
 // and the `reason` it would change. Unlike `--check`, a pending change is not a
 // failure: the dry run exits 0.
+//
+// Without a `path`, the installation is the nearest qualifying root at or above the
+// working directory (`findInstallations`, shared with `doctor`): two or more get a
+// numbered prompt on a terminal, else the nearest is acted on and the others are named on
+// stderr. An explicit `path` is used as given and never walked up from. Every run names
+// the installation and its settings source on two `Installation:`/`Settings:` lines, and
+// `--json` carries them as an appended `installation` key (core/installation.ts).
 
 import {
   existsSync,
@@ -30,7 +37,16 @@ import type { CommandContext } from '../cli.ts'
 import { openspecDir } from '../core/change.ts'
 import { hasFlag } from '../core/command-table.ts'
 import { isolatedWriteFailure } from '../core/errno.ts'
-import { readGlobalProfile } from '../core/global-profile.ts'
+import { readGlobalSettings } from '../core/global-profile.ts'
+import {
+  canPromptInstallation,
+  chooseInstallation,
+  type InstallationChoice,
+  installationDocument,
+  installationLines,
+  type InstallationSettings,
+  othersNotice,
+} from '../core/installation.ts'
 import { isInteractive } from '../core/interactive.ts'
 import {
   computeContentHash,
@@ -45,6 +61,7 @@ import {
   writeManifest,
   type WriteResult,
 } from '../core/managed-files.ts'
+import { assertInvocationDirectory, findInstallations, RootSelectionError } from '../core/root.ts'
 import { composeAllTypes, TYPE_TABLE } from '../core/schema-compose.ts'
 import {
   adapterFor,
@@ -809,23 +826,68 @@ const DRIFT_OUTCOMES = new Set<WriteResult['outcome']>([
   'removed',
 ])
 
+/** Whether the directory exists; any other stat failure propagates. */
+function invocationDirectoryExists(cwd: string): boolean {
+  try {
+    assertInvocationDirectory(cwd)
+    return true
+  } catch (error) {
+    if (error instanceof RootSelectionError && error.diagnostic.code === 'directory_not_found')
+      return false
+    throw error
+  }
+}
+
 export async function run(ctx: CommandContext): Promise<number> {
   const { flags, parsed } = ctx
-  // `update [path]`: the project the path names, as upstream's `update` takes it.
-  const cwd = resolve(ctx.cwd, parsed!.positionals[0] ?? '.')
+  // `update [path]`: the project the path names, as upstream's `update` takes it. Without one,
+  // the nearest installation at or above the working directory.
+  const explicit = parsed!.positionals[0]
   const dryRun = hasFlag(parsed!, '--dry-run')
   const force = hasFlag(parsed!, '--force')
   if (dryRun && hasFlag(parsed!, '--check')) return dryRunFailure(flags.json, DRY_RUN_WITH_CHECK)
   // Neither mode writes: `--check` is the drift gate, `--dry-run` the plan.
   const check = hasFlag(parsed!, '--check') || dryRun
 
-  if (!existsSync(openspecDir(cwd))) {
+  let cwd = resolve(ctx.cwd, explicit ?? '.')
+  let choice: InstallationChoice = { path: cwd, chosenBy: 'path', found: [] }
+  let settings: InstallationSettings | undefined
+  if (explicit === undefined && invocationDirectoryExists(cwd)) {
+    // A missing directory skips discovery and takes the refusal below: reading the settings
+    // spawns the wrapped binary there. Read before the choice: the prompt's global line and the header both need it.
+    settings = await readGlobalSettings(cwd, { warn: true })
+    const found = findInstallations(cwd)
+    choice = chooseInstallation({
+      cwd,
+      found,
+      settings,
+      prompt: canPromptInstallation({ json: flags.json, check }),
+    })
+    if (choice.path !== null) cwd = choice.path
+    for (const line of othersNotice(choice, 'cospec update <path>')) {
+      process.stderr.write(`${line}\n`)
+    }
+  }
+
+  if (choice.path === null || !existsSync(openspecDir(cwd))) {
     // Upstream's message, spelled through cospec.
-    if (dryRun)
-      return dryRunFailure(flags.json, "No OpenSpec directory found. Run 'cospec init' first.")
+    if (dryRun) {
+      // The settings read spawns the binary, so a missing directory reads from where cospec
+      // runs; the machine-global config is the same from either.
+      const failedSettings =
+        settings ??
+        (await readGlobalSettings(invocationDirectoryExists(cwd) ? cwd : process.cwd(), {
+          warn: true,
+        }))
+      return dryRunFailure(flags.json, "No OpenSpec directory found. Run 'cospec init' first.", {
+        choice: { ...choice, path: null, chosenBy: 'none' },
+        settings: failedSettings,
+      })
+    }
     process.stderr.write(`cospec: no openspec/ directory at ${cwd} — run 'cospec init' first\n`)
     return 1
   }
+  settings ??= await readGlobalSettings(cwd, { warn: true })
   const priorManifest = dryRun ? readManifest(cwd) : undefined
 
   // Upstream's order: legacy tool roots move before detection, so a renamed tool's files
@@ -848,7 +910,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   // A profile or delivery applies only when the user set one in the machine-global config;
   // upstream's built-in default is not a choice they made, so a repo that sets nothing keeps
   // every workflow and both surfaces.
-  const selection = selectWorkflows(undefined, await readGlobalProfile(cwd, { warn: true }))
+  const selection = selectWorkflows(undefined, settings.global)
   const generated = generate(cwd, {
     harnesses,
     force,
@@ -895,8 +957,18 @@ export async function run(ctx: CommandContext): Promise<number> {
     })
     process.stdout.write(
       flags.json
-        ? `${JSON.stringify({ version: 1, mode: 'dry-run', harnesses, ...plan }, null, 2)}\n`
-        : renderPlan(plan),
+        ? `${JSON.stringify(
+            {
+              version: 1,
+              mode: 'dry-run',
+              harnesses,
+              ...plan,
+              installation: installationDocument(choice, settings),
+            },
+            null,
+            2,
+          )}\n`
+        : `${installationLines(choice, settings).join('\n')}\n${renderPlan(plan)}`,
     )
     return exitCode
   }
@@ -917,6 +989,7 @@ export async function run(ctx: CommandContext): Promise<number> {
           files: results,
           failed,
           migration: [...migration, ...legacyMoveEntries(moves)],
+          installation: installationDocument(choice, settings),
         },
         null,
         2,
@@ -925,6 +998,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     return exitCode
   }
 
+  for (const line of installationLines(choice, settings)) process.stdout.write(`${line}\n`)
   renderHuman(results, {
     check,
     harnesses,
@@ -1113,8 +1187,16 @@ export interface UpdatePlan {
   failures: { tool: string; error: string; path: string; row: string | null }[]
 }
 
-/** The early-failure document (`status`, exit 1), or its message on stderr outside `--json`. */
-function dryRunFailure(json: boolean, message: string): number {
+/**
+ * The early-failure document (`status`, exit 1), or its message on stderr outside `--json`.
+ * `installation` is passed once discovery has run, so a consumer can tell no installation from
+ * a selected target.
+ */
+function dryRunFailure(
+  json: boolean,
+  message: string,
+  installation?: { choice: InstallationChoice; settings: InstallationSettings },
+): number {
   if (json) {
     const doc = {
       version: 1,
@@ -1123,6 +1205,9 @@ function dryRunFailure(json: boolean, message: string): number {
       notes: [],
       failures: [],
       status: [{ severity: 'error', code: 'update_error', message }],
+      ...(installation === undefined
+        ? {}
+        : { installation: installationDocument(installation.choice, installation.settings) }),
     }
     process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`)
   } else process.stderr.write(`cospec update: ${message}\n`)

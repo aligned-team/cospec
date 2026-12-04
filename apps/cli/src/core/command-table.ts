@@ -356,7 +356,8 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       upstreamArg({
         name: 'path',
         required: false,
-        description: 'The project to update (default: the current directory)',
+        description:
+          'The project to update (default: the nearest installation at or above the current directory)',
       }),
     ],
     flags: [
