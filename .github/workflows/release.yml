@@ -9,7 +9,12 @@
 #                   --dry-run`, no manifest edit, no commit), derive the tag
 #                   `v<n>.<n>.<n>`, and fail fast if that tag already exists
 #                   on origin.
-#   2. bump       — stamp that ONE version into `apps/cli/package.json` (and
+#   2. bump       — require main's CI to have passed and every package the
+#                   release publishes (derived from apps/cli/package.json +
+#                   apps/cli/npm/*/package.json of THIS checkout) to already
+#                   exist on npm — trusted publishing cannot authenticate a
+#                   package that was never published — then stamp that ONE
+#                   version into `apps/cli/package.json` (and
 #                   the matching `bun.lock` workspace entry) with
 #                   `mise run release:set-version`, then run `mise run
 #                   generate` so every managed file's `generatedBy` provenance
@@ -74,14 +79,17 @@
 #                   `npm publish` is irreversible (a version can never be
 #                   republished), so nothing fallible may run after it —
 #                   everything reversible (the GitHub release) happens first.
-#   6. cleanup    — on failure only: delete the tag via the REST API and the
-#                   release, draft or already-published (both best-effort).
-#                   This is always safe even if some platform packages already
-#                   published: the publish loop is idempotent (`npm view` skips
-#                   what is live), so a re-dispatch at the SAME version recreates
-#                   the tag + release and resumes publishing only the gaps + the
-#                   main package. main and the bump commit are left intact
-#                   (never force-pushed).
+#                   A `gh run rerun <run-id> --failed` re-runs this job: when
+#                   the tag's release is already published (`release-state`),
+#                   the notes, create and flip steps are skipped and only the
+#                   npm publishes remain.
+#   6. cleanup    — on failure only: delete this tag's DRAFT releases. Never a
+#                   published release (immutable releases: deleting one burns
+#                   the tag), never the tag, and it never consults npm. Resume
+#                   is `gh run rerun <run-id> --failed`, which skips the live
+#                   packages and the published release (docs/release.md,
+#                   "Recovering a failed release"). main and the bump commit
+#                   are left intact (never force-pushed).
 #   7. pin-flake  — after publish: rewrite nix/release.json from the published
 #                   SHA256SUMS (`release:flake-pin`) and commit it to main via
 #                   the same app-token createCommitOnBranch path as `bump`, so
@@ -105,6 +113,10 @@
 # writes the tag's semver into the manifest. cog.toml stays compute-only (no
 # manifest rewrite); this workflow owns the commit and tag.
 #
+# Runs are serialized (workflow `concurrency`, never cancelled), so two
+# dispatches cannot compute the same tag and one run's `cleanup` cannot touch
+# the other's draft.
+#
 # See docs/release.md for the full secrets/variables list and the two-ruleset
 # model that lets the app's API-created bump commit land on `main`.
 
@@ -125,6 +137,13 @@ on:
 
 permissions:
   contents: read
+
+# One release run at a time, never cancelled: two overlapping runs can compute
+# the same tag, and one run's `cleanup` must never delete a draft the other is
+# about to publish. A rerun of a run's failed jobs queues in the same group.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   # ── Compute the next version (no side effects; the tag is NOT pushed here) ──
@@ -176,51 +195,13 @@ jobs:
           fi
           TAG="v${VERSION}"
 
-          # ── Tag-exists state machine (resume support) ──────────────────
-          # A tag can already exist on origin in two very different states:
-          #   1. Genuine conflict — a DIFFERENT commit was tagged ${TAG}
-          #      (e.g. two dispatches raced, or history diverged). Always
-          #      fail: resuming here would silently rewrite what the tag
-          #      means.
-          #   2. Safe resume — THIS exact dispatch already ran the `bump`
-          #      job (so the tag points at the commit `cog bump` would
-          #      produce again) and `publish` never got the main npm
-          #      package live. This is exactly the state a prior failed
-          #      dispatch leaves behind (see the `cleanup` job): the tag +
-          #      bump commit survive on purpose so a re-dispatch can finish
-          #      the npm publishes the first run didn't reach. Proceed —
-          #      `bump` is idempotent (skips the commit if already at this
-          #      version) and `publish`'s `publish_if_absent()` skips
-          #      whatever is already live.
-          # Query origin directly rather than relying on locally fetched
-          # refs. Peeled (`^{}`) line wins when present (annotated tags,
-          # which is what the `bump` job creates) — it names the commit,
-          # not the tag object.
-          TAG_SHA=$(
-            git ls-remote --tags origin "refs/tags/${TAG}" |
-              awk -v ref="refs/tags/${TAG}" '$2 == ref"^{}" { print $1; found=1 } END { if (!found) print "" }'
-          )
-          if [ -z "${TAG_SHA}" ]; then
-            TAG_SHA=$(
-              git ls-remote --tags origin "refs/tags/${TAG}" |
-                awk -v ref="refs/tags/${TAG}" '$2 == ref { print $1 }'
-            )
-          fi
-          if [ -n "${TAG_SHA}" ]; then
-            EXPECTED_SHA=$(git rev-parse HEAD)
-            MAIN_LIVE=""
-            if npm view "@aligned-team/cospec@${VERSION}" version >/dev/null 2>&1; then
-              MAIN_LIVE=1
-            fi
-            if [ "${TAG_SHA}" != "${EXPECTED_SHA}" ]; then
-              echo "::error::tag ${TAG} already exists on origin and points at a different commit (${TAG_SHA}, expected ${EXPECTED_SHA}) — this is a genuine conflict, not a resumable release" >&2
-              exit 1
-            fi
-            if [ -n "${MAIN_LIVE}" ]; then
-              echo "::error::tag ${TAG} already exists AND @aligned-team/cospec@${VERSION} is already live on npm — nothing left to resume" >&2
-              exit 1
-            fi
-            echo "tag ${TAG} already exists but resolves to the current commit and @aligned-team/cospec@${VERSION} is not yet live on npm — resuming a prior incomplete dispatch"
+          # A new dispatch never resumes an earlier release: at a tagged bump
+          # commit cog computes the NEXT version, and the bump job is not
+          # idempotent across dispatches. A failed release is finished by
+          # re-running that run's failed jobs, which never re-runs this job.
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            echo "::error::tag ${TAG} already exists on origin. To finish a failed release, re-run its failed jobs (gh run rerun <run-id> --failed); see docs/release.md, \"Recovering a failed release\"."
+            exit 1
           fi
           echo "Next version: ${TAG}"
           {
@@ -263,6 +244,45 @@ jobs:
             exit 1
           fi
           echo "main's CI passed for ${SHA}."
+
+      # npm trusted publishing (OIDC) can only authenticate a package that
+      # already exists on the registry, and `publish` cannot be undone once its
+      # first package is live (run 45510000794 burned v0.12.0 on a platform
+      # package that had never been published). So before the bump commit and
+      # tag, require every package this release publishes to exist: the main
+      # package plus each apps/cli/npm/<platform>, read from the manifests so a
+      # new platform is checked the moment its template lands. It runs here, in
+      # the checkout `bump` builds and tags from (moving main), not in `version`
+      # (the dispatch ref), so a package added to main since the dispatch is
+      # checked too. The registry answers 200 for any existing package (a
+      # staged placeholder's `0.0.0-stage` stub included) and 404 for one never
+      # published.
+      - name: Require every package to already exist on npm
+        run: |
+          # A standalone assignment, so a jq failure on any manifest (a process
+          # substitution would not) fails the step before a partial list can pass.
+          NAMES=$(jq -r '.name // error("a manifest has no name")' apps/cli/package.json apps/cli/npm/*/package.json)
+          mapfile -t PACKAGES <<< "${NAMES}"
+          if [ "${#PACKAGES[@]}" -lt 2 ]; then
+            echo "::error::could not read the package names from apps/cli/package.json and apps/cli/npm/*/package.json"
+            exit 1
+          fi
+          missing=0
+          for pkg in "${PACKAGES[@]}"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${pkg/\//%2f}")
+            case "${code}" in
+              200) echo "${pkg} exists on npm" ;;
+              404)
+                echo "::error::${pkg} has never been published, and npm trusted publishing cannot authenticate a package that does not exist yet. Bootstrap it first: docs/release.md, \"Adding a platform package\"."
+                missing=1
+                ;;
+              *)
+                echo "::error::could not check ${pkg} on npm (HTTP ${code})"
+                missing=1
+                ;;
+            esac
+          done
+          exit "${missing}"
 
       - uses: ./.github/actions/setup-mise
       - run: bun install --frozen-lockfile
@@ -709,7 +729,7 @@ jobs:
       # package — no long-lived npm token anywhere. The same identity signs the
       # provenance attestations. Requires a trusted publisher configured on npm
       # for EACH of the nine packages (repo aligned-team/cospec, workflow
-      # release.yml) — see docs/release.md.
+      # release.yml, no environment) — see docs/release.md.
       id-token: write
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -775,7 +795,30 @@ jobs:
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS
 
+      # `gh run rerun <id> --failed` re-runs this whole job. If the earlier
+      # attempt already published the release, it is immutable (deleting it
+      # would burn the tag for good), so only the npm publishes remain: skip
+      # the notes, create and flip steps.
+      - name: Find whether this tag's release is already published
+        id: release-state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          # releases/tags/<tag> returns only a published release (404 otherwise)
+          # and is read-after-write consistent, unlike the releases list.
+          if OUT=$(gh api "repos/${{ github.repository }}/releases/tags/${TAG}" --jq '.id' 2>&1); then
+            echo "release ${OUT} for ${TAG} is already published; resuming at the npm publishes"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${OUT}" == *"HTTP 404"* ]]; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::could not read the release for ${TAG}: ${OUT}"
+            exit 1
+          fi
+
       - name: Generate release notes (communique)
+        if: steps.release-state.outputs.published != 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_COMMUNIQUE }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -786,14 +829,17 @@ jobs:
       # (the tag is already on origin from the bump job). `npm publish` is
       # IRREVERSIBLE (a version can never be republished once live), so it is the
       # last thing this job does — everything reversible (the GitHub release
-      # create + flip to published) happens first, and `cleanup` deletes it on
-      # any failure here, draft or already-published, leaving a clean slate for
-      # re-dispatch. The publish step itself is NOT atomic (8 per-package
+      # create + flip to published) happens first. The release is published
+      # BEFORE the first npm publish on purpose, and `cleanup` only ever deletes
+      # a DRAFT, never a published release (with immutable releases that would
+      # burn the tag). The publish step itself is NOT atomic (nine per-package
       # publishes), so it is made idempotent instead: each publish is guarded by
       # `npm view`, so a mid-loop failure that leaves the first N platform
-      # packages live is fully recoverable — a re-dispatch at the same version
-      # skips the live packages and resumes with the rest + main.
+      # packages live is finished by `gh run rerun <run-id> --failed`, which
+      # skips the live packages and, through `release-state`, the already
+      # published release.
       - name: Create draft release with notes and all assets
+        if: steps.release-state.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -807,6 +853,7 @@ jobs:
             dist/install.sh dist/install.ps1
 
       - name: Publish the draft (by release id — drafts aren't addressable by tag)
+        if: steps.release-state.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -871,13 +918,14 @@ jobs:
           # Publishing 9 packages is NOT atomic — npm publish is irreversible and
           # per-package, so a mid-loop failure (transient 5xx, per-package
           # token/OIDC hiccup) can leave the first N packages live while the rest,
-          # and the main package, never ship. Make each publish idempotent so a
-          # re-dispatch at the SAME version cleanly resumes instead of wedging:
-          # `cog bump --auto` recomputes the same X (the bump commit stays on
-          # main), and re-publishing an already-live version 403s. Guard every
-          # publish with `npm view <name>@<version>`: skip what is already live,
-          # publish only the gaps, then main. name+version come from the tarball's
-          # own package/package.json so this holds regardless of file naming.
+          # and the main package, never ship. Make each publish idempotent so
+          # re-running the failed jobs (`gh run rerun <run-id> --failed`) cleanly
+          # resumes instead of wedging: re-publishing an already-live version
+          # 403s. Guard every publish with `npm view <name>@<version>`: skip what
+          # is already live (a rerun comes minutes later, so the registry has
+          # caught up), publish only the gaps, then main. name+version come from
+          # the tarball's own package/package.json so this holds regardless of
+          # file naming.
           publish_if_absent() {
             tgz="$1"
             name=$(tar -xzOf "${tgz}" package/package.json | jq -r '.name')
@@ -1054,134 +1102,51 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0
 
-  # ── On failure only: roll back, but ONLY if nothing went public ────────────
-  #
-  # Publish-phase-aware state machine (see incident run 28853072821, which
-  # this job's original unconditional delete-both logic got exactly
-  # backwards — it deleted the LIVE published release while a branch
-  # ruleset blocked the tag delete, leaving a public-looking void behind):
-  #
-  #   The `publish` job's ordering is: create draft → flip to published →
-  #   npm publish (platforms, then main), each npm publish independently
-  #   guarded by `npm view` for idempotent resume. That means a failure can
-  #   land here in any of these observable states:
-  #
-  #     A. release still draft, nothing on npm            → safe to delete
-  #        the tag + release; a re-dispatch starts clean.
-  #     B. release published, nothing on npm yet           → the flip
-  #        succeeded but every npm publish failed before the first one
-  #        landed (this is exactly what happened in the incident: `publish`
-  #        failed on the FIRST npm publish call). Still safe to delete —
-  #        nothing external depends on this release yet.
-  #     C. release published, ≥1 npm package live          → do NOT delete
-  #        anything. The release is publicly visible and/or npm packages are
-  #        live; tearing down the tag or release here would either dangle a
-  #        live npm package with no matching GitHub release/tag, or (per
-  #        the incident) delete a release users may already be looking at.
-  #        The correct move is to leave it all in place — the `version`
-  #        job's resume guard (above) lets a re-dispatch at the same version
-  #        finish the remaining npm publishes without recreating anything.
-  #
-  #   So: delete iff no package for this version is live on npm. Whether the
-  #   release is draft or published does not change that call — it is
-  #   determined solely by npm state, since that is the irreversible half.
+  # ── On failure only: delete this tag's DRAFT releases, nothing else ─────────
+  # Run 45510000794 is why this job is so narrow: it judged "nothing is live"
+  # from a registry lookup seconds after six platform packages published (the
+  # registry had not propagated them), then deleted the PUBLISHED release.
+  # This repo has GitHub immutable releases, so a tag whose published release
+  # is deleted can never get a published release again — v0.12.0 was burned.
+  # So:
+  #   - a published release is never deleted, and npm is never consulted: npm
+  #     publishing only starts after the flip to published, so once anything
+  #     is on npm there is no draft left to delete;
+  #   - the tag is never deleted: main's ruleset refuses it (422), and a
+  #     re-run of the failed jobs needs it;
+  #   - a draft is deleted (re-read by id first), so a re-run's `publish`
+  #     creates exactly one fresh draft.
+  # Recovery is `gh run rerun <run-id> --failed` — see docs/release.md,
+  # "Recovering a failed release".
   cleanup:
-    name: Roll back on failure
+    name: Clean up on failure
     needs: [version, bump, build, smoke-musl, smoke-windows, stage-npm, publish]
     if: failure()
     runs-on: ubuntu-latest
-    # contents: write is for the GITHUB_TOKEN release deletion below; the tag
-    # deletion rides the cospec-release app token (the tag was created by the
-    # app, and ref deletion on the protected tree goes through the same
-    # bypass-actor identity).
     permissions:
-      contents: write
+      contents: write # deletes draft releases with GITHUB_TOKEN
     steps:
-      - name: Mint app installation token
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
-      # Single source of truth for "is it safe to delete": has ANY of the
-      # nine packages (main + eight platform packages, matching the
-      # `build` job's matrix) for this version reached npm? `npm view` is a
-      # public read, no token needed. Checked once here and passed to both
-      # delete steps below so they never disagree with each other. This
-      # deliberately checks every package, not just main: `publish`
-      # publishes platform packages FIRST, so a mid-loop failure typically
-      # leaves platform packages live while main is not — the case the
-      # incident's "cleanup only reachable when npm publish has not
-      # succeeded" assumption missed. A failing `npm publish` step does not
-      # mean nothing published; it means the LOOP didn't finish.
-      - name: Determine whether any npm package for this version is live
-        id: npm-state
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          PACKAGES=(
-            "@aligned-team/cospec"
-            "@aligned-team/cospec-linux-x64-gnu"
-            "@aligned-team/cospec-linux-x64-musl"
-            "@aligned-team/cospec-linux-arm64-gnu"
-            "@aligned-team/cospec-linux-arm64-musl"
-            "@aligned-team/cospec-darwin-x64"
-            "@aligned-team/cospec-darwin-arm64"
-            "@aligned-team/cospec-win32-x64"
-            "@aligned-team/cospec-win32-arm64"
-          )
-          LIVE=""
-          if [ -n "${VERSION}" ]; then
-            for pkg in "${PACKAGES[@]}"; do
-              if npm view "${pkg}@${VERSION}" version >/dev/null 2>&1; then
-                echo "${pkg}@${VERSION} is live on npm"
-                LIVE=1
-              fi
-            done
-          fi
-          if [ -n "${LIVE}" ]; then
-            echo "at least one package@${VERSION} is already live on npm — will NOT delete tag/release"
-          else
-            echo "no package@${VERSION} is live on npm — safe to roll back tag/release"
-          fi
-          echo "live=${LIVE}" >> "$GITHUB_OUTPUT"
-
-      - name: Delete the tag via the GitHub API (best-effort)
-        if: steps.npm-state.outputs.live == ''
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          TAG=${{ needs.version.outputs.tag }}
-          [ -n "${TAG}" ] || { echo "no tag computed; nothing to clean up"; exit 0; }
-          echo "Deleting ${TAG} from origin (best-effort)"
-          gh api --method DELETE "repos/${{ github.repository }}/git/refs/tags/${TAG}" || true
-
-      # Matches on tag_name ONLY (not `.draft`): a failure landing here can
-      # find the release either still draft or already published (see the
-      # state-machine comment above the `cleanup` job). Gated on the SAME
-      # npm-liveness check as the tag delete above — never delete a release
-      # that npm packages might already point users at.
-      - name: Delete the release, if one was created (best-effort)
-        if: steps.npm-state.outputs.live == ''
+      - name: Delete this tag's draft releases (never a published one)
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          TAG=${{ needs.version.outputs.tag }}
-          [ -n "${TAG}" ] || exit 0
-          RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases" \
-            --jq "map(select(.tag_name == \"${TAG}\")) | .[0].id // empty" || true)
-          if [ -n "${RELEASE_ID}" ]; then
-            echo "Deleting release ${RELEASE_ID} (${TAG})"
-            gh api --method DELETE "repos/${{ github.repository }}/releases/${RELEASE_ID}" || true
-          else
-            echo "no release found for ${TAG}; nothing to delete"
-          fi
+          [ -n "${TAG}" ] || { echo "no tag computed; nothing to clean up"; exit 0; }
+          IDS=$(gh api --paginate "repos/${{ github.repository }}/releases" \
+            --jq ".[] | select(.tag_name == \"${TAG}\" and .draft) | .id")
+          [ -n "${IDS}" ] || echo "no draft release for ${TAG}"
+          for id in ${IDS}; do
+            # A standalone assignment, so a failed re-read fails cleanup instead
+            # of reading as "published" inside a test.
+            draft=$(gh api "repos/${{ github.repository }}/releases/${id}" --jq '.draft')
+            if [ "${draft}" = true ]; then
+              echo "Deleting draft release ${id} (${TAG})"
+              gh api --method DELETE "repos/${{ github.repository }}/releases/${id}"
+            else
+              echo "release ${id} (${TAG}) is published; left in place"
+            fi
+          done
 
-      - name: Leave everything in place for resume (npm already live)
-        if: steps.npm-state.outputs.live != ''
+      - name: Say how to resume
         run: |
-          echo "@aligned-team/cospec@${{ needs.version.outputs.version }} is already live on npm."
-          echo "Leaving the tag, bump commit, and GitHub release in place."
-          echo "Re-dispatch this workflow at the same version to resume — the version job's"
-          echo "resume guard and publish's per-package npm-view guard pick up where this run left off."
+          echo "::notice::Fix the cause, then re-run this run's failed jobs: gh run rerun ${{ github.run_id }} --failed (artifacts are reused; live npm packages and an already-published release are skipped). See docs/release.md, \"Recovering a failed release\"."

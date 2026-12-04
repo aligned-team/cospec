@@ -77,20 +77,25 @@ release).
    unless main's own CI passed for that commit: its `ci-gate` check, which on a
    push to `main` runs every CI job and every test suite whole, must have
    completed with success (still running counts as not passed — dispatch again
-   once it is green). Then it runs `mise run release:set-version -- <v>` to
-   stamp the version into **every** manifest — `apps/cli/package.json`
-   (including its `optionalDependencies` pins), all eight
-   `apps/cli/npm/<platform>/package.json`, the matching workspace entry +
-   optional-dependency pins in `bun.lock` (which bun never refreshes on
-   install), and the `"npm:@aligned-team/cospec"` pin in the commit-gate
-   template `apps/cli/src/canon/gate/mise.toml.tpl` (which `cospec init` writes
-   into a user's `mise.toml`) — then runs `mise run generate` so every managed
-   file's `generatedBy: cospec@<version>` provenance stamp (`.claude/`,
-   `.codex/`, `.opencode/`, `openspec/schemas/`) matches the version just
-   stamped. This ordering is load-bearing: `generate` reads `COSPEC_VERSION`
-   from `apps/cli/package.json` at process start, so it must run **after**
-   `release:set-version`. Only then does the job mint a short-lived installation
-   token from the `cospec-release` GitHub App
+   once it is green). Before anything is committed or tagged it then requires
+   every package the release publishes (`apps/cli/package.json` plus each
+   `apps/cli/npm/<platform>/package.json` of that same checkout) to already
+   exist on npm, because trusted publishing cannot authenticate a package that
+   does not exist yet (see "Adding a platform package"); an unreadable manifest
+   fails the step rather than shortening the list. Then it runs
+   `mise run release:set-version -- <v>` to stamp the version into **every**
+   manifest — `apps/cli/package.json` (including its `optionalDependencies`
+   pins), all eight `apps/cli/npm/<platform>/package.json`, the matching
+   workspace entry + optional-dependency pins in `bun.lock` (which bun never
+   refreshes on install), and the `"npm:@aligned-team/cospec"` pin in the
+   commit-gate template `apps/cli/src/canon/gate/mise.toml.tpl` (which
+   `cospec init` writes into a user's `mise.toml`) — then runs
+   `mise run generate` so every managed file's `generatedBy: cospec@<version>`
+   provenance stamp (`.claude/`, `.codex/`, `.opencode/`, `openspec/schemas/`)
+   matches the version just stamped. This ordering is load-bearing: `generate`
+   reads `COSPEC_VERSION` from `apps/cli/package.json` at process start, so it
+   must run **after** `release:set-version`. Only then does the job mint a
+   short-lived installation token from the `cospec-release` GitHub App
    (`actions/create-github-app-token`, variable `RELEASE_APP_ID` + secret
    `RELEASE_APP_PRIVATE_KEY`) and create the commit via GitHub's GraphQL
    `createCommitOnBranch` mutation and the annotated tag via the REST
@@ -153,33 +158,64 @@ release).
    package last** — as the job's **last** step: `npm publish` is irreversible (a
    version can never be republished), so nothing fallible runs after it, and
    publishing platforms before the main package means its `optionalDependencies`
-   resolve the instant it goes live. Everything reversible — creating and
-   publishing the GitHub release — happens first, so a failure anywhere before
-   `npm publish` always leaves a clean slate for `cleanup` to roll back. The
-   publish step itself is **not atomic** (nine per-package publishes), so it is
-   made **idempotent** instead: each publish is guarded by
+   resolve the instant it goes live. The GitHub release is created and published
+   first, so a failure before the flip leaves only a draft, which `cleanup`
+   deletes. The publish step itself is **not atomic** (nine per-package
+   publishes), so it is made **idempotent** instead: each publish is guarded by
    `npm view <name>@<version>`, skipping any package already live. A mid-loop
    failure that leaves the first N platform packages published is therefore
-   recoverable — a re-dispatch at the same version skips the live packages and
-   resumes with the remaining packages + the main launcher.
-6. **`cleanup`** — runs only `if: failure()`. It may run after some platform
-   packages have already published (the loop is not atomic); deleting the tag +
-   release is still safe because the publish loop is idempotent, so a
-   re-dispatch at the same version recreates them and resumes only the gaps.
-   Best-effort deletes the tag via the REST API (app token) and the release
-   (`GITHUB_TOKEN`) — draft or already-published — if either was created. It
+   recoverable: re-running the failed jobs (`gh run rerun <run-id> --failed`)
+   skips the live packages and resumes with the remaining packages + the main
+   launcher. When the tag's release is already published (a `release-state` step
+   checks), a rerun skips the notes, create and flip steps and goes straight to
+   npm.
+6. **`cleanup`** — runs only `if: failure()`. It deletes only this tag's
+   **draft** releases, re-reading each by id. It never deletes a published
+   release (with immutable releases, deleting one burns its tag for good), never
+   deletes the tag (the ruleset refuses it, and a rerun needs it), and never
+   checks npm, so it carries no package list. A failed re-read of a draft fails
+   the job instead of passing as "published". It prints the rerun command, and
    never touches `main` or the bump commit.
-7. **`pin-flake`** — after `publish`, downloads the release's `SHA256SUMS`,
-   rewrites `nix/release.json` with `mise run release:flake-pin` (the version
-   plus each Nix system's archive name and SHA-256), and commits it to `main`
-   through the same app-token `createCommitOnBranch` path as `bump`, as
-   `chore(release): pin the nix flake to v<version>`. The hashes only exist
-   after `build`, so they cannot ride the bump commit, and the tag therefore
-   never carries its own pin. The job is not in `cleanup`'s `needs`: npm is
-   already live, so a failure (usually `main` moving under `expectedHeadOid`) is
-   fixed by re-running the job, or by running
-   `mise run release:flake-pin -- <version>` in a PR. `build-docs` and
-   `deploy-docs` run alongside it.
+
+Release runs are serialized by a workflow-level `concurrency` group (`release`,
+never cancelled), so two dispatches cannot overlap: one cannot compute the same
+tag as another, and one run's `cleanup` cannot delete a draft another run is
+about to publish. A second dispatch, or a rerun, waits for the running one. 7.
+**`pin-flake`** — after `publish`, downloads the release's `SHA256SUMS`,
+rewrites `nix/release.json` with `mise run release:flake-pin` (the version plus
+each Nix system's archive name and SHA-256), and commits it to `main` through
+the same app-token `createCommitOnBranch` path as `bump`, as
+`chore(release): pin the nix flake to v<version>`. The hashes only exist after
+`build`, so they cannot ride the bump commit, and the tag therefore never
+carries its own pin. The job is not in `cleanup`'s `needs`: npm is already live,
+so a failure (usually `main` moving under `expectedHeadOid`) is fixed by
+re-running the job, or by running `mise run release:flake-pin -- <version>` in a
+PR. `build-docs` and `deploy-docs` run alongside it.
+
+## Recovering a failed release
+
+Fix the cause, then re-run only the failed jobs of the same run:
+
+```sh
+gh run rerun <run-id> --failed
+```
+
+This re-runs the failed jobs and their dependents against the same tag and bump
+commit, and reuses the run's artifacts within the artifact-retention window.
+Live npm packages and an already-published release are skipped.
+
+A re-run uses the run's original commit and workflow file, and GitHub allows it
+only within 30 days of the original run. If the cause is in `release.yml`
+itself, or the run is too old or its artifacts have expired, abandon the version
+(leave its tag) and dispatch the next one.
+
+- **Do not re-dispatch to resume.** At the tagged bump commit,
+  `cog bump --auto --dry-run` computes the next patch, and `version` refuses an
+  existing tag.
+- **Never delete a published release by hand.** With immutable releases, its tag
+  can never get a published release again (v0.12.0, run 45510000794).
+- **To abandon a failed version,** leave its tag. The next dispatch cuts the
+  next version.
 
 ## Signed commits without a bypass actor
 
@@ -222,11 +258,11 @@ been suppressed.
 
 ## Required secrets and variables
 
-| name                           | kind     | purpose                                                                       |
-| ------------------------------ | -------- | ----------------------------------------------------------------------------- |
-| `RELEASE_APP_ID`               | variable | app id of the `cospec-release` GitHub App                                     |
-| `RELEASE_APP_PRIVATE_KEY`      | secret   | the app's private key; mints short-lived installation tokens for bump/cleanup |
-| `ANTHROPIC_API_KEY_COMMUNIQUE` | secret   | lets `communique` generate AI release notes                                   |
+| name                           | kind     | purpose                                                                         |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------- |
+| `RELEASE_APP_ID`               | variable | app id of the `cospec-release` GitHub App                                       |
+| `RELEASE_APP_PRIVATE_KEY`      | secret   | the app's private key; mints short-lived installation tokens for bump/pin-flake |
+| `ANTHROPIC_API_KEY_COMMUNIQUE` | secret   | lets `communique` generate AI release notes                                     |
 
 npm publishing needs **no secret**: the `publish` job authenticates via trusted
 publishing (OIDC) — see below. (`NPM_TOKEN` has been retired; delete the repo
@@ -271,9 +307,10 @@ This requires one-time registry-side configuration for **each** of the nine
 packages (`@aligned-team/cospec` + the eight `@aligned-team/cospec-<platform>`):
 in the package's npm settings, add a **GitHub Actions trusted publisher** with
 organization `aligned-team`, repository `cospec`, and workflow filename
-`release.yml` (no environment). A package without a trusted publisher fails its
-`npm publish` with an auth error; the publish loop is idempotent, so configuring
-the missing package and re-dispatching at the same version resumes cleanly.
+`release.yml` (no environment). The `bump` preflight refuses a release whose
+package does not exist on npm. An existing package without a trusted publisher
+still fails its `npm publish` with an auth error (npm has no public API to check
+this), so configure the publisher and re-run the failed jobs.
 
 Note the workflow-filename coupling: renaming `release.yml` breaks publishing
 until all nine trusted-publisher entries are updated to the new filename.
@@ -281,26 +318,26 @@ until all nine trusted-publisher entries are updated to the new filename.
 ### Adding a platform package
 
 npm only offers trusted-publisher settings on a package that already exists, so
-a new platform package cannot ship through OIDC on its first release.
-`@aligned-team/cospec-win32-arm64` (added with the Windows arm64 target) needs
-this before the first release that includes it:
+a new platform package cannot ship through OIDC on its first release. Before the
+first release that includes it:
 
-1. From a maintainer machine, publish a placeholder once:
-   `npm publish --access public` from a copy of `apps/cli/npm/win32-arm64/` with
-   its version set to `0.0.0` and no binary (the package is only ever resolved
-   at the release version, so `0.0.0` is never installed).
-2. In that package's npm settings, add the GitHub Actions trusted publisher
-   (organization `aligned-team`, repository `cospec`, workflow `release.yml`).
-
-If a release runs before this is done, `npm publish` fails on that package with
-an auth error after the earlier platform packages are live; `cleanup` then
-leaves the tag and release in place, and a re-dispatch at the same version after
-steps 1–2 resumes the remaining packages and the main one.
+1. As an `aligned-team` org owner, publish a placeholder once from a copy of
+   `apps/cli/npm/<platform>/` with version `0.0.0` and no binary, using
+   `npm publish --access public`. npm may stage it; the registry then shows a
+   `0.0.0-stage` stub, which is enough. The package only needs to exist, and
+   `0.0.0` is never installed because the launcher pins the release version.
+2. In the package's npm settings, add a GitHub Actions trusted publisher:
+   organization `aligned-team`, repository `cospec`, workflow `release.yml`, no
+   environment.
+3. Complete a CI publish (the next Release dispatch) within npm's two-day window
+   for a new trusted-publisher configuration.
 
 Adding a platform also means a new `build` matrix leg, a launcher entry in
 `apps/cli/bin/cospec.js`, an `optionalDependencies` pin, the platform list in
-`release:set-version` (and its test), `cleanup`'s package list, and the
-`publish` asset-set check.
+`release:set-version` (and its test), and the `publish` asset-set check. The
+`bump` preflight reads the new `apps/cli/npm/<platform>/package.json` on its own
+and refuses a release until step 1 is done, so such a release is stopped before
+anything is tagged.
 
 ## Nix flake pin
 
