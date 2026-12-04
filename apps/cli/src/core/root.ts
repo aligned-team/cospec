@@ -26,6 +26,10 @@
 // Every store selection is verified on disk (identity metadata, then root
 // health) before it is used, and announced on stderr in human mode.
 //
+// `update` and `doctor` also list every qualifying root (`findInstallations`),
+// by the same walk and the same predicate (`isQualifyingRoot`), so the first
+// entry is always the root `findQualifyingRoot` selects.
+//
 // A `references:` list in config.yaml is read-only upstream context (openspec
 // surfaces it in `instructions`) and is deliberately NOT a root override — it
 // never redirects where a change is created or gated.
@@ -35,6 +39,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { parse as parseYaml } from 'yaml'
 
+import { isNestedWorktreeRoot } from './nested-checkout.ts'
 import {
   openspecStoreList,
   type Root,
@@ -395,6 +400,13 @@ export async function initPointerCheck(target: string): Promise<InitPointerCheck
   return { integrationsOnly: true, store: pointer.value, pointerFile: pointer.filePath }
 }
 
+/** Whether `dir` (canonical) has an `openspec/` with a planning shape or a config file. */
+function isQualifyingRoot(dir: string): boolean {
+  return (
+    isDirectory(join(dir, 'openspec')) && (hasPlanningShape(dir) || configFilePath(dir) !== null)
+  )
+}
+
 /**
  * The nearest canonical ancestor of `cwd` whose `openspec/` directory has a
  * planning shape or a config file; `null` when none does.
@@ -402,13 +414,36 @@ export async function initPointerCheck(target: string): Promise<InitPointerCheck
 function findQualifyingRoot(cwd: string): string | null {
   let dir = canonicalStart(cwd)
   while (true) {
-    if (
-      isDirectory(join(dir, 'openspec')) &&
-      (hasPlanningShape(dir) || configFilePath(dir) !== null)
-    )
-      return canonicalize(dir)
+    if (isQualifyingRoot(dir)) return canonicalize(dir)
     const parent = dirname(dir)
     if (parent === dir) return null
+    dir = parent
+  }
+}
+
+/** A qualifying root found by `findInstallations`. */
+export interface Installation {
+  /** The canonical directory holding `openspec/`. */
+  path: string
+  /** A directory between the cwd and this root has its own `.git`: another git checkout. */
+  otherCheckout: boolean
+}
+
+/**
+ * Every qualifying root at or above `cwd`, nearest first, by the walk and the
+ * predicate `findQualifyingRoot` uses (its result is always the first entry).
+ * A parent repo of a nested worktree is listed and marked `otherCheckout`
+ * rather than hidden, so the walk never forks from root selection.
+ */
+export function findInstallations(cwd: string): Installation[] {
+  const found: Installation[] = []
+  let otherCheckout = false
+  let dir = canonicalStart(cwd)
+  while (true) {
+    if (isQualifyingRoot(dir)) found.push({ path: canonicalize(dir), otherCheckout })
+    const parent = dirname(dir)
+    if (parent === dir) return found
+    if (isNestedWorktreeRoot(dir)) otherCheckout = true
     dir = parent
   }
 }
@@ -658,6 +693,14 @@ export async function readGlobalConfigDocument(
   cwd: string,
   opts: { warn?: boolean } = {},
 ): Promise<Record<string, unknown> | undefined> {
+  return (await readGlobalConfig(cwd, opts)).document
+}
+
+/** The machine-global config path the binary reports, and its document when it has one. */
+export async function readGlobalConfig(
+  cwd: string,
+  opts: { warn?: boolean } = {},
+): Promise<{ path: string; document?: Record<string, unknown> }> {
   const result = await runOpenspec(['config', 'path'], {
     cwd,
     expect: {
@@ -666,15 +709,15 @@ export async function readGlobalConfigDocument(
     },
   })
   const configPath = result.stdout.slice(0, -1)
-  if (!exists(configPath)) return undefined
+  if (!exists(configPath)) return { path: configPath }
   let body: string | null
   try {
     body = readText(configPath)
   } catch (error) {
     if (!(error instanceof RawSelectionError)) throw error
-    return undefined
+    return { path: configPath }
   }
-  if (body === null) return undefined
+  if (body === null) return { path: configPath }
   let doc: unknown
   try {
     doc = JSON.parse(body)
@@ -684,10 +727,10 @@ export async function readGlobalConfigDocument(
       warnedInvalidJsonPaths.add(configPath)
       printOwnLine(`Warning: Invalid JSON in ${configPath}, using defaults`)
     }
-    return undefined
+    return { path: configPath }
   }
-  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return undefined
-  return doc as Record<string, unknown>
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return { path: configPath }
+  return { path: configPath, document: doc as Record<string, unknown> }
 }
 
 /**

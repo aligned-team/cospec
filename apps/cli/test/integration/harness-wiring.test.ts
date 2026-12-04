@@ -308,7 +308,13 @@ describe('doctor findings', () => {
     compareOrWriteGolden(
       'doctor/human.json',
       `${JSON.stringify(
-        { exitCode: human.exitCode, stdout: normalize(human.stdout, root) },
+        {
+          exitCode: human.exitCode,
+          // The `Settings:` line names the isolated global config's path.
+          stdout: normalize(human.stdout, root)
+            .split(realpathSync(env.XDG_CONFIG_HOME))
+            .join('<XDG>'),
+        },
         null,
         2,
       )}\n`,

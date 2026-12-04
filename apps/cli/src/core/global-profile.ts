@@ -5,7 +5,7 @@
 
 import type { Delivery } from '../harness/delivery.ts'
 import type { Profile } from '../harness/workflow-set.ts'
-import { readGlobalConfigDocument } from './root.ts'
+import { readGlobalConfig } from './root.ts'
 
 export interface GlobalProfile {
   /** Present iff the file holds a `profile` key, whatever its value: `custom`, else `core`. */
@@ -25,13 +25,34 @@ export async function readGlobalProfile(
   cwd: string,
   opts: { warn?: boolean } = {},
 ): Promise<GlobalProfile> {
-  const raw = await readGlobalConfigDocument(cwd, { warn: opts.warn === true })
+  return (await readGlobalSettings(cwd, opts)).global
+}
+
+/** The settings and the config file path they were read from (present or not). */
+export async function readGlobalSettings(
+  cwd: string,
+  opts: { warn?: boolean } = {},
+): Promise<{ global: GlobalProfile; configPath: string }> {
+  const { path: configPath, document: raw } = await readGlobalConfig(cwd, {
+    warn: opts.warn === true,
+  })
   const out: GlobalProfile = {}
-  if (raw === undefined) return out
-  if (raw.profile !== undefined) out.profile = raw.profile === 'custom' ? 'custom' : 'core'
-  if (raw.workflows !== undefined) out.workflows = raw.workflows
-  if (raw.delivery !== undefined) {
-    out.delivery = raw.delivery === 'skills' || raw.delivery === 'commands' ? raw.delivery : 'both'
+  if (raw !== undefined) {
+    if (raw.profile !== undefined) out.profile = raw.profile === 'custom' ? 'custom' : 'core'
+    if (raw.workflows !== undefined) out.workflows = raw.workflows
+    if (raw.delivery !== undefined) {
+      out.delivery =
+        raw.delivery === 'skills' || raw.delivery === 'commands' ? raw.delivery : 'both'
+    }
   }
-  return out
+  return { global: out, configPath }
+}
+
+/**
+ * Where the installed-workflow and delivery settings come from: `global` only when the machine-
+ * global config sets a `profile` or a `delivery` (the test `checkGlobalProfile` uses; a
+ * `workflows` list alone is not a choice), else this project's defaults.
+ */
+export function settingsSource(global: GlobalProfile): 'project' | 'global' {
+  return global.profile !== undefined || global.delivery !== undefined ? 'global' : 'project'
 }

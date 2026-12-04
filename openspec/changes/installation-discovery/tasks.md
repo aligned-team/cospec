@@ -2,33 +2,33 @@
 
 ## 1. Discovery
 
-- [ ] 1.1 Add `isQualifyingRoot`, `findInstallations` and `readGlobalConfig` to
+- [x] 1.1 Add `isQualifyingRoot`, `findInstallations` and `readGlobalConfig` to
       `core/root.ts` and export `isNestedWorktreeRoot` from
       `harness/scan-walk.ts`, with
       `test/unit/core/installation-discovery.test.ts` (fails before the fix) and
       verify by `mise run test:changed -- --staged unit` or a unit run of that
       file
-- [ ] 1.2 Add `readGlobalSettings` and `settingsSource` to
+- [x] 1.2 Add `readGlobalSettings` and `settingsSource` to
       `core/global-profile.ts` and verify by the unit test and
       `mise run typecheck`
-- [ ] 1.3 Add `core/installation.ts` (`chooseInstallation`, notice, lines, JSON
+- [x] 1.3 Add `core/installation.ts` (`chooseInstallation`, notice, lines, JSON
       value) and verify by its unit rows with an injected `ask`
 
 ## 2. Commands
 
-- [ ] 2.1 Wire `update` (path pin, discovery, header lines, notice,
+- [x] 2.1 Wire `update` (path pin, discovery, header lines, notice,
       `installation` key) and verify by `mise run typecheck` and the update
       integration rows
-- [ ] 2.2 Wire `doctor` (discovery, chosen root, header lines, notice,
+- [x] 2.2 Wire `doctor` (discovery, chosen root, header lines, notice,
       `installation` key) and verify by `mise run typecheck` and the doctor
       integration rows
-- [ ] 2.3 Update the `update` path description in `core/command-table.ts` and
+- [x] 2.3 Update the `update` path description in `core/command-table.ts` and
       pin `.` in `mise.toml` `generate` and `generate:check`, and verify by
       `mise run generate:check` and the reachability contract test
 
 ## 3. Tests
 
-- [ ] 3.1 Add `test/integration/installation-discovery.test.ts` (cwd table,
+- [x] 3.1 Add `test/integration/installation-discovery.test.ts` (cwd table,
       regression, explicit-path, settings and pty rows) and verify by
       `mise run test:changed -- contract integration` passing
 

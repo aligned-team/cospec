@@ -2,28 +2,28 @@
 
 ## 1. Discovery [critical]
 
-- [ ] 1.1 @regression (agent) run `update --check` from a nested worktree without `openspec/` and from `src/deep`; fails on main with `no openspec/ directory` -> exits 0 and prints `Installation:` naming the parent root
-- [ ] 1.2 @integration (agent) cwd table (root, subdir, worktree with and without `openspec/`, plain subdir) over `update --check --json`, `update --dry-run --json`, `doctor --json` -> equal `installation.path` and `found`, notice only on two-candidate rows
-- [ ] 1.3 @unit (agent) `findInstallations` order, `otherCheckout` flags, bare-`openspec/` skip and the `findQualifyingRoot` invariant -> all assertions pass
+- [x] 1.1 @regression (agent) run `update --check` from a nested worktree without `openspec/` and from `src/deep`; fails on main with `no openspec/ directory` -> exit 0 for both; stdout carries `Installation: <repo> (another git checkout)` from the bare worktree and `Installation: <repo>` from `src/deep` (installation-discovery integration test, regression row; both cwds were refused before the fix)
+- [x] 1.2 @integration (agent) cwd table (root, subdir, worktree with and without `openspec/`, plain subdir) over `update --check --json`, `update --dry-run --json`, `doctor --json` -> 5 cwd rows pass: `installation.path`, `chosenBy` and `found` equal across the three commands, `doctor`'s folded `root.path` equals it, notice only on the two worktree rows
+- [x] 1.3 @unit (agent) `findInstallations` order, `otherCheckout` flags, bare-`openspec/` skip and the `findQualifyingRoot` invariant -> 21 unit assertions pass in test/unit/core/installation-discovery.test.ts, including the `resolveRoot` equality for four cwds
 
 ## 2. Prompt
 
-- [ ] 2.1 @e2e (agent) pty `update` answering `2` then the default -> the chosen tree is regenerated and the other tree's hash is unchanged
-- [ ] 2.2 @e2e (agent) pty `doctor` answering `2` -> output names the parent installation and reports its drift
-- [ ] 2.3 @e2e (agent) pty `update --check` -> no `Which installation?` text and the stderr notice is present
-- [ ] 2.4 @unit (agent) `chooseInstallation` with an injected `ask` (invalid answer, EOF, default) -> picks as specified
+- [x] 2.1 @e2e (agent) pty `update` answering `2` then the default -> `2` regenerated the parent (`.cospec-new` written, worktree hash unchanged, list order `1) <wt>` before `2) <repo>  (another git checkout)`); `\r` acted on the worktree with the parent hash unchanged
+- [x] 2.2 @e2e (agent) pty `doctor` answering `2` -> terminal shows `Installation: <repo> (another git checkout)` and a `cospec-propose` drift finding
+- [x] 2.3 @e2e (agent) pty `update --check` -> exit 1 on drift, no `Which installation?` text, the `installations found; acting on the nearest` notice and `Installation: <wt>` present
+- [x] 2.4 @unit (agent) `chooseInstallation` with an injected `ask` (invalid answer, EOF, default) -> `chooseInstallation` unit rows pass: empty answer, number, invalid then valid, EOF to nearest plus notice, no prompt, single candidate, bare-cwd fallback
 
 ## 3. Explicit target
 
-- [ ] 3.1 @integration (agent) `update .` and `update <repo>` from the worktree -> no notice and only the target tree changes; the `update ./missing` row stays green
+- [x] 3.1 @integration (agent) `update .` and `update <repo>` from the worktree -> `update .` and `update <repo>` from the worktree print no notice and write a `.cospec-new` only in the target; the other tree hash is unchanged; `update ./src` is refused with the unchanged message; contract/upstream-spellings stays green
 
 ## 4. Settings source
 
-- [ ] 4.1 @integration (agent) global `delivery: skills` versus nothing set across update, check and doctor -> `Settings: machine-global config <path> (delivery skills)` with source `global`, versus `project defaults` with source `project`
+- [x] 4.1 @integration (agent) global `delivery: skills` versus nothing set across update, check and doctor -> global `delivery: skills` prints `Settings: machine-global config <path> (delivery skills)` on update, update --check and doctor with source `global` and removes the command files on `update`; nothing set or `workflows` alone prints `project defaults` with source `project`
 
 ## 5. JSON additivity
 
-- [ ] 5.1 @integration (agent) key-oracle dry-run row, doctor-parity rows and profiles rows under `mise run test:changed -- contract integration` -> only the extra `installation` key differs
+- [x] 5.1 @integration (agent) key-oracle dry-run row, doctor-parity rows and profiles rows under `mise run test:changed -- contract integration` -> contract suite 3285 pass after one fix (doctor `--cwd <missing>` refusal now runs before the settings read), key-oracle, reachability, doctor-parity and profiles rows green; integration suite green
 
 ## 6. Docs
 

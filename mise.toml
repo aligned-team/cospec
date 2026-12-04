@@ -178,14 +178,15 @@ run = ["bun run --filter '*' typecheck", "bun check -p e2e/tsconfig.json"]
 # Both run with HOME and the machine-global config at an empty directory (scripts/generate-self):
 # the repo's managed files are the same skills and commands whatever `delivery` the host's config
 # sets, and a home-scoped skills root (~/.minimax) the host holds is neither drift-checked nor
-# rewritten.
+# rewritten. Both pass `.` as `update`'s path: a run from a nested worktree under this repo acts on
+# that checkout alone, never on a parent installation the discovery walk would offer.
 [tasks.generate]
 description = "Regenerate managed files from canon (self-repo)"
-run = "bash scripts/generate-self update"
+run = "bash scripts/generate-self update ."
 
 [tasks."generate:check"]
 description = "Fail if any managed file drifts from canon (CI/pre-commit gate)"
-run = "bash scripts/generate-self update --check"
+run = "bash scripts/generate-self update --check ."
 
 [tasks.lock]
 description = "Regenerate mise.lock with the mise release min_version names (the one CI pins)"

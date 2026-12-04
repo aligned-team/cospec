@@ -14,6 +14,12 @@
 // diagnostics in (read-only, never repair — WI-8), its `root`, `store`,
 // `references` and `status` keys carried in cospec's `--json` document and
 // each line of its stderr (config warnings) a WARNING finding.
+//
+// Without `--store`, the root is discovered through the same `findInstallations` walk
+// `update` uses: two or more candidates get a numbered prompt on a terminal, else the
+// nearest is checked and the others are named on stderr. The run names its installation
+// and settings source on two header lines and, in `--json`, an appended `installation`
+// key (core/installation.ts); neither is a finding, so the counts are unchanged.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -28,7 +34,16 @@ import {
   resolveSchema,
 } from '../core/change.ts'
 import { detectPreCommitHook } from '../core/git-hooks.ts'
-import { readGlobalProfile } from '../core/global-profile.ts'
+import { readGlobalProfile, readGlobalSettings } from '../core/global-profile.ts'
+import {
+  canPromptInstallation,
+  chooseInstallation,
+  type InstallationChoice,
+  installationDocument,
+  installationLines,
+  type InstallationSettings,
+  othersNotice,
+} from '../core/installation.ts'
 import {
   CURRENT_GENERATED_BY,
   readManifest,
@@ -48,7 +63,13 @@ import {
 } from '../core/openspec.ts'
 import { readConfigFile } from '../core/project-config-read.ts'
 import { respellRemedies } from '../core/remedies.ts'
-import { type ResolvedRoot, resolveRoot, RootSelectionError } from '../core/root.ts'
+import {
+  assertInvocationDirectory,
+  findInstallations,
+  type ResolvedRoot,
+  resolveRoot,
+  RootSelectionError,
+} from '../core/root.ts'
 import { configRulesIssues } from '../core/rules/config.ts'
 import {
   adapterFor,
@@ -999,18 +1020,36 @@ export async function run(ctx: CommandContext): Promise<number> {
   // both the relationship section (WI-8) and cospec's own checks target the
   // OPERATING ROOT, so `cospec doctor --store <id>` checks the store even from
   // a bare workspace with no `openspec/` of its own.
-  const selection = await selectRoot(ctx)
+  assertInvocationDirectory(cwd)
+  const settings = await readGlobalSettings(cwd)
+  let choice: InstallationChoice = { path: null, chosenBy: 'store', found: [] }
+  if (flags.store === undefined) {
+    choice = chooseInstallation({
+      cwd,
+      found: findInstallations(cwd),
+      settings,
+      prompt: canPromptInstallation({ json: flags.json, check: false }),
+    })
+    for (const line of othersNotice(choice, 'cospec doctor --cwd <path>')) {
+      process.stderr.write(`${line}\n`)
+    }
+  }
+  // A prompt-chosen installation is checked from its own directory; every other choice is
+  // the nearest one, which root selection finds from the invocation directory.
+  const target = choice.chosenBy === 'prompt' && choice.path !== null ? choice.path : cwd
+  const selection = await selectRoot({ ...ctx, cwd: target })
   const selected = selection instanceof RootSelectionError ? undefined : selection
+  if (flags.store !== undefined) choice = { ...choice, path: selected?.base ?? null }
   const root: Root = selected ?? {
-    base: cwd,
-    cwd,
+    base: target,
+    cwd: target,
     storeArgs: flags.store === undefined ? [] : ['--store', flags.store],
   }
   // The local checks read the resolved root: the enclosing root the walk
   // found from a subdirectory, and the store an explicit `--store`, a declared
   // `store:` pointer or the global `defaultStore` selects. The invocation cwd
   // stays the base only for an implicit root, or none selected.
-  const base = selected !== undefined && RESOLVED_BASE.has(selected.source) ? selected.base : cwd
+  const base = selected !== undefined && RESOLVED_BASE.has(selected.source) ? selected.base : target
 
   // With no root selected there is nothing for cospec's own checks to read
   // (the directory may not even be readable); a selection that failed for any
@@ -1022,12 +1061,12 @@ export async function run(ctx: CommandContext): Promise<number> {
     findings.push({
       level: 'ERROR',
       check: 'initialized',
-      message: `no openspec/ directory at ${cwd}`,
+      message: `no openspec/ directory at ${target}`,
       remedy: 'run `cospec init` to scaffold cospec',
     })
   } else if (initialized) {
     checkOpenspecVersion(findings)
-    const profile = selectWorkflows(undefined, await readGlobalProfile(base))
+    const profile = selectWorkflows(undefined, settings.global)
     checkLegacyLayout(checkDrift(base, findings, profile), findings)
     const mdFiles = harnessMarkdownFiles(base)
     checkStaleness(mdFiles, findings)
@@ -1043,7 +1082,7 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   const relationship = await checkOpenspecRelationship(root, base, findings, initialized)
 
-  return report(findings, flags.json, relationship)
+  return report(findings, flags.json, relationship, choice, settings)
 }
 
 /**
@@ -1063,7 +1102,13 @@ async function selectRoot(ctx: CommandContext): Promise<ResolvedRoot | RootSelec
   }
 }
 
-function report(findings: Finding[], json: boolean, relationship: RelationshipReport): number {
+function report(
+  findings: Finding[],
+  json: boolean,
+  relationship: RelationshipReport,
+  choice: InstallationChoice,
+  settings: InstallationSettings,
+): number {
   const errors = findings.filter((f) => f.level === 'ERROR').length
   const warnings = findings.filter((f) => f.level === 'WARNING').length
   const infos = findings.filter((f) => f.level === 'INFO').length
@@ -1071,7 +1116,13 @@ function report(findings: Finding[], json: boolean, relationship: RelationshipRe
   if (json) {
     process.stdout.write(
       `${JSON.stringify(
-        { version: 1, findings, summary: { errors, warnings, infos }, ...relationship },
+        {
+          version: 1,
+          findings,
+          summary: { errors, warnings, infos },
+          ...relationship,
+          installation: installationDocument(choice, settings),
+        },
         null,
         2,
       )}\n`,
@@ -1079,7 +1130,7 @@ function report(findings: Finding[], json: boolean, relationship: RelationshipRe
     return errors > 0 ? 1 : 0
   }
 
-  const lines: string[] = ['cospec doctor', '']
+  const lines: string[] = ['cospec doctor', ...installationLines(choice, settings), '']
   if (findings.length === 0) {
     lines.push('All checks passed.')
   } else {
