@@ -7,6 +7,7 @@
 - [x] 1.3 @unit (agent) `findInstallations` order, `otherCheckout` flags, bare-`openspec/` skip and the `findQualifyingRoot` invariant -> 21 unit assertions pass in test/unit/core/installation-discovery.test.ts, including the `resolveRoot` equality for four cwds
 
 - [x] 1.4 @regression (agent) `update --cwd <missing>` and `doctor` with a global `defaultStore` and no local installation -> `update --cwd <missing>` prints `no openspec/ directory at <missing>` and exits 1 (spawn ENOENT before the fix); `doctor --json` reports `installation.path` equal to `root.path` with `chosenBy: store`, and the human header names the store, never `none`; both rows failed with the fixes reverted
+- [x] 1.5 @regression (agent) review threads: `doctor` from a bare `openspec/` directory with a global `defaultStore`, and `update --dry-run --json` from a directory with no installation -> `doctor --json` reports `installation.path` equal to `root.path` (the store) with `chosenBy: store`, and the header names the store, not the bare directory; the dry-run refusal document ends with `installation` `{path: null, chosenBy: none, found: []}`; both rows failed with the source fixes reverted
 
 ## 2. Prompt
 

@@ -227,6 +227,13 @@ describe('discovery from every working directory', () => {
     expect(doctor.exitCode).toBe(1)
     const doc = json(doctor.stdout)
     expect(doc.installation).toMatchObject({ path: null, chosenBy: 'none', found: [] })
+
+    // The dry-run refusal is still a document, and carries the same installation key.
+    const dry = await run(l, empty, ['update', '--dry-run', '--json'])
+    expect(dry.exitCode).toBe(1)
+    const failure = json(dry.stdout)
+    expect(failure.installation).toMatchObject({ path: null, chosenBy: 'none', found: [] })
+    expect(Object.keys(failure).at(-1)).toBe('installation')
   }, 120_000)
 
   test('update --cwd <missing> keeps the refusal instead of failing to spawn the binary', async () => {
@@ -267,6 +274,20 @@ describe('discovery from every working directory', () => {
     const human = await run(l, empty, ['doctor'])
     expect(human.stdout).toContain(`Installation: ${realpathSync(store)}\n`)
     expect(human.stdout).not.toContain('Installation: none')
+
+    // A bare `openspec/` directory is the fallback installation, but root selection skips it
+    // for the store, so the store is still what is checked and named.
+    const bare = join(l.s.root, 'bare-openspec')
+    mkdirSync(join(bare, 'openspec'), { recursive: true })
+    const fromBare = json((await run(l, bare, ['doctor', '--json'])).stdout)
+    expect(fromBare.root?.path).toBe(realpathSync(store))
+    expect(fromBare.installation).toMatchObject({
+      path: realpathSync(store),
+      chosenBy: 'store',
+      found: [],
+    })
+    const bareHuman = await run(l, bare, ['doctor'])
+    expect(bareHuman.stdout).toContain(`Installation: ${realpathSync(store)}\n`)
   }, 120_000)
 })
 

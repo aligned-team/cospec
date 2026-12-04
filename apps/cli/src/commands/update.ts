@@ -871,8 +871,19 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   if (choice.path === null || !existsSync(openspecDir(cwd))) {
     // Upstream's message, spelled through cospec.
-    if (dryRun)
-      return dryRunFailure(flags.json, "No OpenSpec directory found. Run 'cospec init' first.")
+    if (dryRun) {
+      // The settings read spawns the binary, so a missing directory reads from where cospec
+      // runs; the machine-global config is the same from either.
+      const failedSettings =
+        settings ??
+        (await readGlobalSettings(invocationDirectoryExists(cwd) ? cwd : process.cwd(), {
+          warn: true,
+        }))
+      return dryRunFailure(flags.json, "No OpenSpec directory found. Run 'cospec init' first.", {
+        choice: { ...choice, path: null, chosenBy: 'none' },
+        settings: failedSettings,
+      })
+    }
     process.stderr.write(`cospec: no openspec/ directory at ${cwd} — run 'cospec init' first\n`)
     return 1
   }
@@ -1176,8 +1187,16 @@ export interface UpdatePlan {
   failures: { tool: string; error: string; path: string; row: string | null }[]
 }
 
-/** The early-failure document (`status`, exit 1), or its message on stderr outside `--json`. */
-function dryRunFailure(json: boolean, message: string): number {
+/**
+ * The early-failure document (`status`, exit 1), or its message on stderr outside `--json`.
+ * `installation` is passed once discovery has run, so a consumer can tell no installation from
+ * a selected target.
+ */
+function dryRunFailure(
+  json: boolean,
+  message: string,
+  installation?: { choice: InstallationChoice; settings: InstallationSettings },
+): number {
   if (json) {
     const doc = {
       version: 1,
@@ -1186,6 +1205,9 @@ function dryRunFailure(json: boolean, message: string): number {
       notes: [],
       failures: [],
       status: [{ severity: 'error', code: 'update_error', message }],
+      ...(installation === undefined
+        ? {}
+        : { installation: installationDocument(installation.choice, installation.settings) }),
     }
     process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`)
   } else process.stderr.write(`cospec update: ${message}\n`)

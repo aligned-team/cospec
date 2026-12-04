@@ -1047,9 +1047,15 @@ export async function run(ctx: CommandContext): Promise<number> {
   const selection = await selectRoot({ ...ctx, cwd: target })
   const selected = selection instanceof RootSelectionError ? undefined : selection
   if (flags.store !== undefined) choice = { ...choice, path: selected?.base ?? null }
-  // With no local installation, root selection may still land on a store (the global
-  // `defaultStore`, a declared pointer): the header names the root checked, not `none`.
-  else if (choice.path === null && selected !== undefined && STORE_SOURCES.has(selected.source))
+  // With no qualifying installation (none found, or only the bare `openspec/` directory
+  // `chooseInstallation` falls back to, which root selection skips), root selection may still
+  // land on a store (the global `defaultStore`, a declared pointer): the header and
+  // `installation.path` name the root checked, not `none` or the bare directory.
+  else if (
+    choice.found.length === 0 &&
+    selected !== undefined &&
+    STORE_SOURCES.has(selected.source)
+  )
     choice = { ...choice, path: selected.base, chosenBy: 'store' }
   const root: Root = selected ?? {
     base: target,
