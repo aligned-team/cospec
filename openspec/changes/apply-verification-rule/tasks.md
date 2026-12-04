@@ -14,9 +14,11 @@
 - [x] 2.1 Reword the replacement `tasksInstruction` in
       `types/{build,ci,fix,perf,refactor,revert,style,test}.yaml` to state the
       rule (`ci`, `revert`, `style` and `refactor` drop "plus one verification
-      task" / "then verify"), delete the test's exemption list so every composed
-      tasks instruction must satisfy the rule, and verify the test passes for
-      all 11 types and fails against the old ci/revert wording
+      task" / "then verify"; `refactor` asks for its no-behavior-change task
+      only when several implementation tasks exist and otherwise keeps the check
+      inside the task), delete the test's exemption list so every composed tasks
+      instruction must satisfy the rule, and verify the test passes for all 11
+      types and fails against the old ci/revert wording
 
 ## 3. Regenerate
 

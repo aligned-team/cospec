@@ -122,9 +122,11 @@ artifacts:
     description: Implementation checklist tracked during apply
     template: tasks.md
     instruction: |
-      Order tasks by dependency. Include a final no-behavior-change verification
-      task (the existing tests pass unchanged) that spans all the refactor's tasks.
-      `## N. Group` + `- [ ] N.M task` exactly — the checkbox format is parsed.
+      Order tasks by dependency. When the refactor has several implementation tasks,
+      end the list with a no-behavior-change verification task (the existing tests
+      pass unchanged) over all of them; a refactor with a single implementation task
+      runs that check inside the task. `## N. Group` + `- [ ] N.M task` exactly —
+      the checkbox format is parsed.
       Every task states how its own completion is verified inside its checkbox
       description. Reserve a separate verification task for integration or system
       behavior that spans several implementation tasks, not for checking one task

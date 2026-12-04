@@ -22,7 +22,8 @@ const RESERVED_SEPARATE =
   /\bseparate verification task\b[^.]*\b(?:integration|system) behavior\b[^.]*\bspan(?:s|ning)? several\b/i
 
 /** A standalone verification task prescribed for a single code task ("plus one verification task"). */
-const STANDALONE_VERIFICATION = /\bplus one verification task\b|,\s*then verify\b/i
+const STANDALONE_VERIFICATION =
+  /\bplus one verification task\b|,\s*then verify\b|\binclude a (?:final )?no-behavior-change verification task\b/i
 
 /** Every way a text contradicts or omits the shared rule, each as a short reason. */
 function ruleViolations(text: string): string[] {
@@ -62,7 +63,9 @@ describe('the rule scanner', () => {
   test('flags a replacement tasks instruction that prescribes a standalone verification task', () => {
     const ci = 'Usually one group: the edits plus one verification task. '
     const revert = 'One group: revert the change, then verify (tests/build green). '
-    for (const old of [ci, revert]) {
+    const refactor =
+      "Include a final no-behavior-change verification task that spans all the refactor's tasks. "
+    for (const old of [ci, revert, refactor]) {
       expect(ruleViolations(`${old}${TASKS_SENTENCE}`)).toEqual([
         'prescribes a standalone verification task for a code task',
       ])

@@ -5,7 +5,7 @@
 - [x] 1.1 @regression (agent) run the new verification-task-rule unit test against the pre-fix apply.md, then post-fix -> fails pre-fix on the pairing sentence (apply body: pairs a code task with a verification task, no own-verification or reserved-separate wording), passes post-fix (pairing sentence flagged pre-fix; whole test file passes post-fix)
 - [x] 1.2 @unit (agent) run the test's scanner self-tests -> the old pairing sentence is flagged and the new wording and the tasks instruction pass (4 self-tests pass)
 
-- [x] 1.3 @unit (agent) run the test's rule check over the composed tasks instruction of all 11 types, with scanner self-tests for the old ci "plus one verification task" and revert "then verify" wording -> every type satisfies the rule (no exemption list), the old ci and revert wordings are flagged (unit canon + schemas 143 pass, 0 fail)
+- [x] 1.3 @unit (agent) run the test's rule check over the composed tasks instruction of all 11 types, with scanner self-tests for the old ci "plus one verification task" and revert "then verify" wording -> every type satisfies the rule (no exemption list), the old ci and revert wordings are flagged (unit canon + schemas 143 pass, 0 fail); the self-tests also flag refactor's old "Include a final no-behavior-change verification task" wording
 
 ## 2. Regenerated output stays consistent
 

@@ -40,7 +40,7 @@
     "openspec/schemas/perf/templates/spec.md": "sha256:c471a42905c6440bd98902dba67f5944817127f6c7ce0b3b3bb02d0577b680c0",
     "openspec/schemas/perf/templates/design.md": "sha256:e3e91eb9a804edcd8ff4a02bbf836f4bfa5f325a1336cb3e0cfe67fef26c7bc4",
     "openspec/schemas/perf/templates/verification.md": "sha256:32216bcde9e8c9c4a5d3d64a21d3d500fd2ccba31c3d02577ffa0e82e0ffe660",
-    "openspec/schemas/refactor/schema.yaml": "sha256:81b6babe81b8c787ca55f0b3c6f0372975ec1f68c028a3232f241cf84b924fc3",
+    "openspec/schemas/refactor/schema.yaml": "sha256:489ab64a1383951e631cdb5dab0f261c47055df3f0fb228d59778b00cd00e075",
     "openspec/schemas/refactor/templates/proposal.md": "sha256:979f5e86784064901b1915075543a6187e482a8d6b1e37d1c3848340d319c89c",
     "openspec/schemas/refactor/templates/blocking-changes.md": "sha256:1ca785485ecf0b2e8373fda2d0afbdba927442a72077d8442fb867c20507bf31",
     "openspec/schemas/refactor/templates/tasks.md": "sha256:068e4983ebd23f48730fa2ca5b30a220287e832eb5e485f4bb5dbb9273ebd8a0",
