@@ -27,9 +27,14 @@ verificationInstruction: |
   environment. Rows: `- [ ] N.M @<layer> (<owner>) <probe> -> <result>`. A `[x]`
   row needs observed evidence after ` -> `; defer as `[~] … -> defer: <reason>`.
 tasksInstruction: |
-  Usually one group: the edits plus one verification task (e.g.
-  "- [ ] 1.2 actionlint passes / workflow dry-run"). Use `## N. Group` and
-  `- [ ] N.M task` exactly — the checkbox format is parsed.
+  Usually one group: each edit task carries its own check (e.g.
+  "- [ ] 1.1 pin the runner image and verify actionlint passes / workflow
+  dry-run"). Use `## N. Group` and `- [ ] N.M task` exactly — the checkbox
+  format is parsed.
+  Every task states how its own completion is verified inside its checkbox
+  description. Reserve a separate verification task for integration or system
+  behavior that spans several implementation tasks, not for checking one task
+  you just wrote.
   Archiving is not a task: `cospec archive` validates the change and moves it, and a task
   describing it can only be completed by the step that refuses it while the change is open.
   End the list at the last implementation or documentation task. Where the repo's flow lands

@@ -28,6 +28,10 @@ verificationInstruction: |
 tasksInstruction: |
   Include a lockfile-regeneration task where applicable. `## N. Group` +
   `- [ ] N.M task` exactly — the checkbox format is parsed.
+  Every task states how its own completion is verified inside its checkbox
+  description. Reserve a separate verification task for integration or system
+  behavior that spans several implementation tasks, not for checking one task
+  you just wrote.
   Archiving is not a task: `cospec archive` validates the change and moves it, and a task
   describing it can only be completed by the step that refuses it while the change is open.
   End the list at the last implementation or documentation task. Where the repo's flow lands

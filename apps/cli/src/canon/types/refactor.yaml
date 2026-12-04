@@ -39,9 +39,13 @@ verificationInstruction: |
   @regression @equivalence @benchmark @eval. A `[x]` row needs observed evidence
   after ` -> `; defer as `[~] … -> defer: <reason>`.
 tasksInstruction: |
-  Order tasks by dependency. Include a no-behavior-change verification task
-  (the existing tests pass unchanged). `## N. Group` + `- [ ] N.M task` exactly
-  — the checkbox format is parsed.
+  Order tasks by dependency. Include a final no-behavior-change verification
+  task (the existing tests pass unchanged) that spans all the refactor's tasks.
+  `## N. Group` + `- [ ] N.M task` exactly — the checkbox format is parsed.
+  Every task states how its own completion is verified inside its checkbox
+  description. Reserve a separate verification task for integration or system
+  behavior that spans several implementation tasks, not for checking one task
+  you just wrote.
   Archiving is not a task: `cospec archive` validates the change and moves it, and a task
   describing it can only be completed by the step that refuses it while the change is open.
   End the list at the last implementation or documentation task. Where the repo's flow lands

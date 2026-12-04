@@ -21,11 +21,17 @@ const OWN_VERIFICATION = /\bown (?:completion is verified|verification)\b/i
 const RESERVED_SEPARATE =
   /\bseparate verification task\b[^.]*\b(?:integration|system) behavior\b[^.]*\bspan(?:s|ning)? several\b/i
 
+/** A standalone verification task prescribed for a single code task ("plus one verification task"). */
+const STANDALONE_VERIFICATION = /\bplus one verification task\b|,\s*then verify\b/i
+
 /** Every way a text contradicts or omits the shared rule, each as a short reason. */
 function ruleViolations(text: string): string[] {
   const flat = squash(text)
   const violations: string[] = []
   if (PAIRING_RULE.test(flat)) violations.push('pairs a code task with a verification task')
+  if (STANDALONE_VERIFICATION.test(flat)) {
+    violations.push('prescribes a standalone verification task for a code task')
+  }
   if (!OWN_VERIFICATION.test(flat)) violations.push('does not state own-task verification')
   if (!RESERVED_SEPARATE.test(flat)) {
     violations.push('does not reserve a separate verification task for spanning behavior')
@@ -53,6 +59,16 @@ describe('the rule scanner', () => {
     expect(ruleViolations(TASKS_SENTENCE)).toEqual([])
   })
 
+  test('flags a replacement tasks instruction that prescribes a standalone verification task', () => {
+    const ci = 'Usually one group: the edits plus one verification task. '
+    const revert = 'One group: revert the change, then verify (tests/build green). '
+    for (const old of [ci, revert]) {
+      expect(ruleViolations(`${old}${TASKS_SENTENCE}`)).toEqual([
+        'prescribes a standalone verification task for a code task',
+      ])
+    }
+  })
+
   test('flags a text that states neither half of the rule', () => {
     expect(ruleViolations('Work through the tasks in order.')).toEqual([
       'does not state own-task verification',
@@ -60,23 +76,6 @@ describe('the rule scanner', () => {
     ])
   })
 })
-
-/**
- * Types whose own `tasksInstruction` replaces the base tasks guidance, so their composed
- * instruction does not restate the rule (ci.yaml asks for "one verification task", refactor.yaml
- * for a no-behavior-change one). That is type-specific wording outside this rule's scope, tracked
- * as a follow-up; the list is pinned so a type that starts or stops carrying the rule fails here.
- */
-const OVERRIDES_BASE_TASKS_GUIDANCE: string[] = [
-  'build',
-  'ci',
-  'fix',
-  'perf',
-  'refactor',
-  'revert',
-  'style',
-  'test',
-]
 
 const tasksInstructions = COSPEC_TYPES.flatMap((type) => {
   const tasks = composeSchema(type).artifacts.find((a) => a.id === 'tasks')
@@ -93,24 +92,9 @@ describe('the canon states one verification-task rule', () => {
     expect(tasksInstructions.map((t) => t.type)).toEqual([...COSPEC_TYPES])
   })
 
-  test("no type's tasks instruction pairs every task with a verification task", () => {
+  test('every type composes a tasks instruction that states the rule', () => {
     for (const { type, instruction } of tasksInstructions) {
-      expect({ type, pairs: PAIRING_RULE.test(squash(instruction)) }).toEqual({
-        type,
-        pairs: false,
-      })
+      expect({ type, violations: ruleViolations(instruction) }).toEqual({ type, violations: [] })
     }
-  })
-
-  test('the types that keep the base tasks guidance state the rule', () => {
-    const keeping = tasksInstructions.filter((t) => ruleViolations(t.instruction).length === 0)
-    expect(keeping.length).toBeGreaterThan(0)
-    const keepingTypes = new Set<string>(keeping.map((t) => t.type))
-    expect(
-      tasksInstructions
-        .filter((t) => !keepingTypes.has(t.type))
-        .map((t): string => t.type)
-        .toSorted(),
-    ).toEqual(OVERRIDES_BASE_TASKS_GUIDANCE)
   })
 })
