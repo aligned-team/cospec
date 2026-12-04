@@ -3,7 +3,7 @@
 // and the command runs to its end with later output discarded.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { spawnClosedReader } from '../fixtures/early-close.ts'
@@ -12,6 +12,8 @@ import { cleanupAll, CLI_ENTRY, cospec, mkTempRepo, oracleEnv } from '../fixture
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/doctor.ts'
 import '../../src/commands/init.ts'
+import '../../src/commands/new.ts'
+import '../../src/commands/status.ts'
 import '../../src/commands/update.ts'
 
 afterAll(cleanupAll)
@@ -35,7 +37,7 @@ async function drifted(): Promise<Repo> {
   return r
 }
 
-const closed = (r: Repo, args: string[], close: 'stdout' | 'both') =>
+const closed = (r: Repo, args: string[], close: 'stdout' | 'stderr' | 'both') =>
   spawnClosedReader(['bun', CLI_ENTRY, ...args], { cwd: r.dir, env: r.env, close })
 
 let repo: Repo
@@ -63,6 +65,28 @@ describe('a closed stdout reader', () => {
     const open = await cospec(['doctor'], { cwd: repo.dir, env: repo.env })
     const res = await closed(repo, ['doctor'], 'stdout')
     expect(res.stderr).toBe('')
+    expect(res.exitCode).toBe(open.exitCode)
+  })
+})
+
+describe('a closed stderr reader', () => {
+  test('status still writes its stderr warning and exits as with an open reader', async () => {
+    const r = { dir: mkTempRepo({ git: true }), env: oracleEnv(mkTempRepo()) }
+    const init = await cospec(['init', '--yes', '--harness', 'claude', '--no-gate'], {
+      cwd: r.dir,
+      env: r.env,
+    })
+    expect(init.exitCode, init.stderr).toBe(0)
+    const created = await cospec(['new', 'chore', 'epipe-warn'], { cwd: r.dir, env: r.env })
+    expect(created.exitCode, created.stderr).toBe(0)
+    // An unknown metadata key makes `status` print a `Warning:` line on stderr.
+    appendFileSync(join(r.dir, 'openspec/changes/epipe-warn/.openspec.yaml'), 'bogus: 1\n')
+
+    const args = ['status', '--change', 'epipe-warn']
+    const open = await cospec(args, { cwd: r.dir, env: r.env })
+    expect(open.stderr).toContain('Warning:')
+    expect(open.exitCode).toBe(0)
+    const res = await closed(r, args, 'stderr')
     expect(res.exitCode).toBe(open.exitCode)
   })
 })

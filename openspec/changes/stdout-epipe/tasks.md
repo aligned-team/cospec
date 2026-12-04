@@ -14,8 +14,8 @@
 
 - [x] 2.1 Add `test/fixtures/early-close.ts` and
       `test/integration/stdout-epipe.test.ts` (`update`, `update --check`,
-      `doctor`, both streams closed) and verify the rows fail without the
-      `index.ts` call and pass with it
+      `doctor`, `status` with a closed stderr reader, both streams closed) and
+      verify the rows fail without the `index.ts` call and pass with it
 - [x] 2.2 Add an early-close row to `test/integration/pack-standalone.test.ts`
       and verify it passes with empty stderr and the normal exit code
 
