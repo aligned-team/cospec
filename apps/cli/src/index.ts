@@ -1,5 +1,8 @@
 import { run } from './cli.ts'
+import { ignoreBrokenPipe } from './core/broken-pipe.ts'
 import { EXIT } from './core/exit.ts'
+
+ignoreBrokenPipe()
 
 try {
   process.exitCode = await run(process.argv.slice(2))

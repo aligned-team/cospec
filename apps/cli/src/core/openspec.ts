@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
 
+import { isBrokenPipe } from './broken-pipe.ts'
 import type { ReferenceEntry } from './instructions-render.ts'
 import { type DrawTarget, noRedrawEnv } from './interactive.ts'
 import { extractEmbeddedOpenspec } from './openspec-embedded.ts'
@@ -305,11 +306,6 @@ async function spawnRaw(
   await reader.cancel()
   await forwarding
   return { stdout: out, stderr, exitCode }
-}
-
-/** Whether `error` is the broken pipe of a write to a child that has exited. */
-function isBrokenPipe(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === 'EPIPE'
 }
 
 /**

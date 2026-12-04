@@ -14,6 +14,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
+import { spawnClosedReader } from '../fixtures/early-close.ts'
 import {
   cleanupAll,
   emptyMachineStateEnv,
@@ -197,6 +198,19 @@ describe('standalone pack smoke (bun-less)', () => {
     const list = run([bin, 'list'], target, path, emptyMachineStateEnv())
     expect(list.code, list.stderr).toBe(0)
     expect(list.stdout).toContain('smoke-change')
+
+    // A reader that closes before the first write ends quietly with the exit code an open reader
+    // gets, through the compiled binary behind the Node launcher (`bun build --compile` and the
+    // npm launcher both sit between the pipe and `core/broken-pipe.ts`).
+    const machine = emptyMachineStateEnv()
+    const normal = run([bin, 'doctor'], target, path, machine)
+    const early = await spawnClosedReader([bin, 'doctor'], {
+      cwd: target,
+      env: { PATH: path, NO_COLOR: '1', ...machine },
+      close: 'stdout',
+    })
+    expect(early.stderr).toBe('')
+    expect(early.exitCode).toBe(normal.code)
 
     // `config`, `completion`, and `feedback` must dispatch from the compiled
     // binary too (not just from `bun run src/index.ts`) — literal `import()`
