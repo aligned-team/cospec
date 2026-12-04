@@ -4,9 +4,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "forgecode",
-    "contentHash": "sha256:6ade88390b64d12c9831b7ca4345b5a42d830d3c62d822c3e61b28a862a5ccf5",
-    "bytes": 6445,
-    "sha256": "13ff84babbe99c105b4051b53bb3d5f23a69d01a96b9d3441e3a0640cd6dd238"
+    "contentHash": "sha256:ba6057973ef4b6988b4394338d0f1d97935b1c68fbd7d6f24f3c2c589874f18f",
+    "bytes": 6664,
+    "sha256": "d138b99acfb3ff9d971a32e7f0471ed8b897e5e6f5d0c6cede472db4c7259817"
   },
   {
     "path": ".forge/skills/cospec-archive-change/SKILL.md",

@@ -3,7 +3,7 @@ description: Run the apply gate for a change and implement its tasks, obeying th
 metadata:
   author: cospec
   generatedBy: cospec@0.12.1
-  contentHash: sha256:1172221c5f2d1d68f5ce6fa433835656559ad62399c7f05199bb17ea8eb3df01
+  contentHash: sha256:d5ef73763d56114d962066dc3873e7c9166a3461e1a01f1a7b04c423b3661b74
 ---
 
 Run the deterministic apply gate for a change, then implement its tasks. The
@@ -73,8 +73,11 @@ Obey the exit code:
 - **exit 0 — clear.** Read the returned `apply.contextFiles` and `apply.tasks`.
   Work through the pending tasks in order, marking each `- [x]` in `tasks.md`
   only once the behavior the specs and tasks describe is actually implemented —
-  a partial or narrowed implementation is not a checked box. Pair every code
-  task with its test/verification task. The `gate.synced` list shows blocker
+  a partial or narrowed implementation is not a checked box. Run each task's
+  own verification (the test, command or check its description names) before
+  ticking it. Do not add a separate verification task for a single code task;
+  a separate verification task is reserved for integration or system behavior
+  spanning several tasks. The `gate.synced` list shows blocker
   boxes the command auto-checked because their dependency is already archived —
   trust it over a manual read of the file.
 

@@ -4,9 +4,9 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "trae",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6351,
-    "sha256": "de918a4203c78942775d7de24d34dc8101e4c5d38d5ce75bc7b1541262f93aa9"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6570,
+    "sha256": "ccbf24d1b3f848a3a36a1669f166f9e50a6ff5e0b37950837ab1d8b632146c7f"
   },
   {
     "path": ".trae/commands/cospec-archive.md",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "trae",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6431,
-    "sha256": "1e7e88cae29a346d8927522c24605017f9c3549a535d56681c0088f3b24f137b"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6650,
+    "sha256": "b71f1e7a627bf9be9ffd339b535bf18d5a719a7336c0d5ca7d6b939b17dd6126"
   },
   {
     "path": ".trae/skills/cospec-archive-change/SKILL.md",

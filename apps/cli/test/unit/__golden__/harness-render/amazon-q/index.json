@@ -4,9 +4,9 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "amazon-q",
-    "contentHash": "sha256:238eff1be50e3f9ed301ad6c5221949aa3b78fe27ae337b56a5a4c22b15f75bf",
-    "bytes": 6329,
-    "sha256": "6942fee29e63fbef9da45892973207200264ba5078e98a6c064b61f97701a14d"
+    "contentHash": "sha256:761325211492809d444e22c9bf0d684c83e864b66dec9625595161f1cdd1fcb6",
+    "bytes": 6548,
+    "sha256": "c09d609b729949b095f7db4932464267dfc9a3d65f8e8e5ea59c373e991721c2"
   },
   {
     "path": ".amazonq/prompts/cospec-archive.md",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "amazon-q",
-    "contentHash": "sha256:238eff1be50e3f9ed301ad6c5221949aa3b78fe27ae337b56a5a4c22b15f75bf",
-    "bytes": 6431,
-    "sha256": "a2d2c52a6d11e2ee7683742f4950044122cb682ec31b6af0d396339f7fd62be6"
+    "contentHash": "sha256:761325211492809d444e22c9bf0d684c83e864b66dec9625595161f1cdd1fcb6",
+    "bytes": 6650,
+    "sha256": "7b0c2456bdb967cd34987276ee19aa9bcec4b1835cb9dc1b7daecf47a655c980"
   },
   {
     "path": ".amazonq/skills/cospec-archive-change/SKILL.md",

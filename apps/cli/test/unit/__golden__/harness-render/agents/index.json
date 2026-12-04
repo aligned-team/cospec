@@ -4,7 +4,7 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "agents",
-    "contentHash": "sha256:11111d585143922ed5a6b04394626e143bb2274811feec4f2e686f778612e46e"
+    "contentHash": "sha256:99de12cf876f75f3299774243a87bb81a73af847c7f38f5929f94a506c569e30"
   },
   {
     "path": ".agents/skills/cospec-archive-change/SKILL.md",

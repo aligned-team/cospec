@@ -4,9 +4,9 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "atomcode",
-    "contentHash": "sha256:1172221c5f2d1d68f5ce6fa433835656559ad62399c7f05199bb17ea8eb3df01",
-    "bytes": 6399,
-    "sha256": "a8eaa69f303819839d2f02a14b617bd77539a181543e657ba62d5cd24fe0d9d1"
+    "contentHash": "sha256:d5ef73763d56114d962066dc3873e7c9166a3461e1a01f1a7b04c423b3661b74",
+    "bytes": 6618,
+    "sha256": "d43b687fb24f360eaa3cbca92dea62498a786da16a6667a5916ea9345a73d67a"
   },
   {
     "path": ".atomcode/commands/cospec-archive.md",
@@ -112,9 +112,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "atomcode",
-    "contentHash": "sha256:cd03b86b4c63bd3088a00cf111bc5ec06a30de927d4c40e9072d38e222d5b3eb",
-    "bytes": 6431,
-    "sha256": "1e7e88cae29a346d8927522c24605017f9c3549a535d56681c0088f3b24f137b"
+    "contentHash": "sha256:b7a5cc3620f928d93cebfc61d0490dda39ca22522077d515007b0db89d9fa2dd",
+    "bytes": 6650,
+    "sha256": "b71f1e7a627bf9be9ffd339b535bf18d5a719a7336c0d5ca7d6b939b17dd6126"
   },
   {
     "path": ".atomcode/skills/cospec-archive-change/SKILL.md",

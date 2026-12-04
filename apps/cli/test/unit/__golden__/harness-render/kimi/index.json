@@ -4,9 +4,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "kimi",
-    "contentHash": "sha256:e7fa08a64ad8c991f11b0a36afae64a94c4945f9e0937596efc34263ddea7dc9",
-    "bytes": 6457,
-    "sha256": "227e7291a9ef22a20ea040ea423730e9b7038e17a6729cdc92bc6f4028c644de"
+    "contentHash": "sha256:f6c93c1bb81cb8e079f1bd79833e87f075850d986325b9459dcc84f20161ec88",
+    "bytes": 6676,
+    "sha256": "30018604762365e6521089b9ba35e9d052148d89d6fb9d9254c582c36bdf06da"
   },
   {
     "path": ".kimi-code/skills/cospec-archive-change/SKILL.md",

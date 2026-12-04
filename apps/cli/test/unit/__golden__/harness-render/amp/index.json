@@ -4,9 +4,9 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "amp",
-    "contentHash": "sha256:11111d585143922ed5a6b04394626e143bb2274811feec4f2e686f778612e46e",
-    "bytes": 6542,
-    "sha256": "ee11a69422ca0325f784e8e2eaa664e3d3c370a55a8c7d699212f919ee3e48a7"
+    "contentHash": "sha256:99de12cf876f75f3299774243a87bb81a73af847c7f38f5929f94a506c569e30",
+    "bytes": 6761,
+    "sha256": "684a7c4fa1449529d02e19a0f8001951bdf3c2f0222cacf41ac4d894599555f6"
   },
   {
     "path": ".agents/skills/cospec-archive-change/SKILL.md",

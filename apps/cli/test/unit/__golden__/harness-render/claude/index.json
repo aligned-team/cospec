@@ -4,7 +4,7 @@
     "kind": "command",
     "workflow": "apply",
     "harness": "claude",
-    "contentHash": "sha256:8b3fcc8b300d860b358bd86a46a6d56a8eb044701975f23f48a657a2d1f18d3f"
+    "contentHash": "sha256:5f970745b3cd265d714792c4ff625a339480069fd462083fa3ab82560c6be033"
   },
   {
     "path": ".claude/commands/cospec/archive.md",
@@ -88,7 +88,7 @@
     "kind": "skill",
     "workflow": "apply",
     "harness": "claude",
-    "contentHash": "sha256:8b3fcc8b300d860b358bd86a46a6d56a8eb044701975f23f48a657a2d1f18d3f"
+    "contentHash": "sha256:5f970745b3cd265d714792c4ff625a339480069fd462083fa3ab82560c6be033"
   },
   {
     "path": ".claude/skills/cospec-archive-change/SKILL.md",
