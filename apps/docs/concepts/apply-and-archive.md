@@ -24,6 +24,14 @@ by reading files yourself.
 There is no code that means "probably fine." If `apply` doesn't exit `0`, stop
 and resolve what it reported before writing code.
 
+A reader that closes stdout or stderr early (`cospec update --check | head -2`,
+a pager that quits) never changes the exit code and prints no stack trace. The
+command runs to its end, output written after the reader left is discarded, and
+the exit status is the one it would have returned with the reader still open. To
+read the command's own status through a pipe, use `pipefail` or
+`${PIPESTATUS[0]}`. No new code is introduced, and any other stream error still
+fails the command.
+
 ## `cospec apply <change> [--allow-soft] [--json]`
 
 In order:
