@@ -27,4 +27,4 @@
 
 ## 6. Docs
 
-- [ ] 6.1 @manual (agent) `commands.md` update/doctor rows, `configuration.md`, `docs/stores.md` updated and `shared.md` synced -> `mise run agents:check` and `mise run docs:build` pass
+- [x] 6.1 @manual (agent) `commands.md` update/doctor rows, `configuration.md`, `docs/stores.md` updated and `shared.md` synced -> commands.md update/doctor rows, configuration.md, docs/stores.md and shared.md updated; agents:sync, agents:check and docs:build pass

@@ -34,7 +34,7 @@
 
 ## 4. Docs
 
-- [ ] 4.1 Update `apps/docs/reference/commands.md`,
+- [x] 4.1 Update `apps/docs/reference/commands.md`,
       `reference/configuration.md`, `docs/stores.md` and `.agents/shared.md`,
       run `mise run agents:sync`, and verify by `mise run agents:check` and
       `mise run docs:build`. The archive commit follows this one

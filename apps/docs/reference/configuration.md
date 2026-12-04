@@ -316,6 +316,11 @@ never set `profile` keeps all twelve workflows.
 | `workflows` | a list of workflow ids       | Read only with `custom`. Ids are spelled as upstream spells them (`sync` means `sync-specs`); unknown ids are dropped, and `sync-specs` is added before `archive` or `bulk-archive` when it is missing. |
 | `delivery`  | `skills`, `commands`, `both` | Which surface each workflow is written to. Unset means `both`. Any other present value acts as `both`.                                                                                                  |
 
+`cospec update` and `cospec doctor` print which settings they read on a
+`Settings:` line, either the machine-global config path with its `profile` and
+`delivery`, or `project defaults` when no key is set, and carry the same facts
+in `installation.settings` under `--json`.
+
 `cospec init --profile core|custom` overrides the `profile` key for that one
 run. The `workflows` list still comes from the file. The flag is not saved: a
 later `cospec update` with no `profile` key writes all twelve workflows, and
