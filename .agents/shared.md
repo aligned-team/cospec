@@ -381,6 +381,12 @@ never gets an archive row. No canon body carries a bare `openspec` command.
 cases; let unexpected exceptions propagate. Fixes must change observable
 behavior, not relabel exceptions.
 
+**A closed reader is not a failure** — cospec's own stdout/stderr EPIPE is
+handled once at boot (`core/broken-pipe.ts`, `ignoreBrokenPipe()` first in
+`index.ts`): only EPIPE is swallowed, every other stream error propagates, and
+the command runs to completion with its exit code intact. Commands never add
+their own EPIPE handlers or `process.exit` on a closed reader.
+
 **Scope discipline** — touch only files related to the current change. Surface
 out-of-scope issues as a proposed follow-up, not a silent fix.
 

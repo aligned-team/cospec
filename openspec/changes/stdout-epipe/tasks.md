@@ -21,16 +21,16 @@
 
 ## 3. Docs
 
-- [ ] 3.1 Add the closed-reader paragraph to the exit codes section of
+- [x] 3.1 Add the closed-reader paragraph to the exit codes section of
       `apps/docs/concepts/apply-and-archive.md` and verify with
       `mise run docs:build`
-- [ ] 3.2 Add the architecture paragraph and module-map line to
+- [x] 3.2 Add the architecture paragraph and module-map line to
       `docs/architecture.md`, add the `.agents/shared.md` bullet, run
       `mise run agents:sync`, and verify with `mise run agents:check`
 
 ## 4. Verification evidence
 
-- [ ] 4.1 Run the verification ledger commands sequentially, record each result
+- [x] 4.1 Run the verification ledger commands sequentially, record each result
       in `verification.md`, and confirm
       `mise run cospec -- validate stdout-epipe --strict` passes. The archive
       commit follows this one

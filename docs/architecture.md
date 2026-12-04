@@ -521,6 +521,22 @@ suite pins both keys against the binary under Node on a real pseudo-terminal
 Linux alike; a terminal hangup is left unpinned, as the binary answers it
 differently per OS.
 
+**cospec's own stdout and stderr** have one guard, installed once at boot
+(`ignoreBrokenPipe()` from `core/broken-pipe.ts`, called first in `index.ts`): a
+no-op `error` listener on `process.stdout` and `process.stderr` that swallows
+EPIPE only and rethrows every other error. A write to a stream whose reader has
+gone fails as the stream's `error` event, never a throw, so `index.ts`'s
+`try`/`catch` cannot see it and an unlistened event is an uncaught error (a Bun
+trace, exit 1). The command is not aborted: the pending exit code is only set
+after `run()` returns, so exiting from the listener would lose it, and a command
+such as `update` writes files before it reports, so stopping at the first failed
+write would leave it half done. It runs to completion with later output dropped
+and exits with the code it would have returned with an open reader, never
+`process.exit` and never a SIGPIPE-style 141. This is distinct from the handover
+preload above (the wrapped child's streams) and from the stdin-pump EPIPE in
+`core/openspec.ts`, which shares the `isBrokenPipe` predicate. Handovers inherit
+fd-level stdio, so the listener is inert there.
+
 What the binary can still print naming a bare `openspec` command after all that
 is the residual of a live interactive session, on the terminal it was handed:
 `config profile`'s menu path (its drift warning, its apply guidance and its
@@ -708,6 +724,7 @@ apps/cli/src/
 ├── commands/               one file per subcommand
 ├── core/
 │   ├── global-profile.ts   the one reader of the global profile, workflows and delivery keys
+│   ├── broken-pipe.ts      isBrokenPipe + ignoreBrokenPipe (boot-time stdout/stderr EPIPE guard)
 │   ├── openspec.ts         spawn wrapper, version assert, passthroughOpenspec runner
 │   ├── readdir-preload.ts  the preload every wrapped call runs behind (Node's
 │   │                       readdir order); preload-file.ts writes it to the cache

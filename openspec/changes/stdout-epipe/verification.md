@@ -13,3 +13,7 @@
 ## 3. Terminal handovers are unchanged
 
 - [x] 3.1 @integration (agent) handover-prevalidation contract test, handover-preload unit test and the pty suites -> `handover-prevalidation.test.ts`, `handover-preload.test.ts`, `zero-width-pty.test.ts`, `config.test.ts`, `workset.test.ts` and the other pty-using suites: 184 pass, 0 fail; `test:integration` 475 pass, `test:contract` 3285 pass, 0 fail
+
+## 4. Docs, suites and gates are clean
+
+- [x] 4.1 @manual (agent) closed-reader paragraph in `apps/docs/concepts/apply-and-archive.md`, architecture paragraph and module-map line, `.agents/shared.md` bullet then `mise run agents:sync` -> `agents:check` OK (CLAUDE.md, AGENTS.md in sync), `docs:build` complete, `format:check` clean
