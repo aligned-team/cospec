@@ -626,6 +626,22 @@ written before the current delta format legally carry this shape.
 - **THEN** `cospec validate` reports the WARNING and the non-strict exit code is
   unchanged
 
+#### Scenario: A commented-out requirement above the first section is no orphan
+
+- **WHEN** a delta opens with `<!-- ### Requirement: Old draft … -->` above its
+  `## ADDED Requirements` section
+- **THEN** `cospec validate --strict` reports no `deltas/orphaned-requirement`
+  and passes, and `cospec archive` archives the change, as the pinned binary's
+  `validate --strict` and `archive` do
+
+#### Scenario: A section header inside a comment still bounds the orphan scan
+
+- **WHEN** an HTML comment inside a delta's `## ADDED Requirements` section
+  holds a `## Notes` line, and an uncommented `### Requirement: Foo` block
+  follows the comment
+- **THEN** `Foo` is reported as an orphan under `## Notes`, because section
+  headers are read verbatim, as the pinned binary reads them
+
 ### Requirement: Delta-shaped files at unread paths are reported
 
 cospec SHALL report a named ERROR for a markdown file under a change's `specs/`
