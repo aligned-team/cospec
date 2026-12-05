@@ -589,6 +589,13 @@ export const SCHEMA_LINES: readonly {
       "- Keep each requirement's description (the text between `### Requirement:` and its first scenario) to 500 characters or fewer. `cospec validate` flags longer descriptions in ADDED requirements and in the main spec. This is a warning: normal validation still passes, but `cospec validate --strict` fails on it. When writing a new requirement, state one behavior per requirement: move examples and edge cases into scenarios, and split a requirement that covers several behaviors into separate `### Requirement:` blocks, each with its own scenarios. Under MODIFIED, keep the existing requirement block whole; never split, trim or rewrite existing text just to meet the length. Split an existing long requirement only when the user asks for it, in a change made for that purpose: under MODIFIED, keep its header and every scenario and cut its description down to one behavior without changing its meaning, then add each behavior you removed as its own ADDED requirement with its own scenarios.",
   },
   {
+    id: 'spec-driven/specs-scenario-steps',
+    upstream:
+      '- Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its outcome). A scenario with only AND lines or plain prose still counts as a scenario, but `openspec validate` flags it as a warning: normal validation still passes, but `openspec validate --strict` fails on it.',
+    cospec:
+      '- Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its outcome). A scenario with only AND lines or plain prose still counts as a scenario, but `cospec validate` flags it as a warning: normal validation still passes, but `cospec validate --strict` fails on it.',
+  },
+  {
     id: 'spec-driven/specs-skip-validate',
     upstream: 'sets `skip_specs: true` (no spec-level behavior change) - `openspec validate`',
     cospec: 'sets `skip_specs: true` (no spec-level behavior change) - `cospec validate`',

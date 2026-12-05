@@ -14,7 +14,7 @@ marketplace plugin could be layered later without changing this contract.
 Twelve workflows — `propose`, `new`, `continue`, `ff`, `apply`, `verify`,
 `archive`, `bulk-archive`, `sync-specs`, `explore`, `onboard`, `update` —
 single-sourced in `canon/workflows/*.md` and rendered per harness. This is
-cospec's full opsx 1.15.0 parity set: every live opsx workflow (`propose`,
+cospec's full opsx 1.17.0 parity set: every live opsx workflow (`propose`,
 `new`, `explore`, `continue`, `apply`, `ff`, `sync`, `archive`, `bulk-archive`,
 `verify`, `onboard`, `update`) has a cospec-adapted counterpart — `sync` maps to
 `sync-specs` (see below). By default every configured harness gets the full
@@ -101,7 +101,12 @@ list for a permission or path-type errno is handed to the walker's
 `onUnreadable` callback: `init` reports it under `Failed:` (and exits 1) rather
 than hiding it, and without a callback the error propagates. After the files go,
 a `legacyCommandPaths` directory entry's folder is removed once nothing is left
-in it, never recursively, and never when it is a link or leaves the project.
+in it, never recursively, and never when it is a link or leaves the project. The
+pre-opsx releases wrote three commands (`openspec-proposal.md`,
+`openspec-apply.md`, `openspec-archive.md`) straight into `.clinerules/` and
+`.qwen/commands/`; the `cline` and `qwen` rows name them by exact path
+(`LEGACY_THREE_COMMAND_FILES` in `harness/adapters.ts`), never a wildcard,
+because `.clinerules/` also holds the user's own rules.
 
 Two behaviours sit outside the table on purpose. Init merges cospec's permission
 into `.claude/settings.json` only when `claude` is selected, and selects

@@ -11,7 +11,7 @@ import { readdirPreload } from './readdir-preload.ts'
  * `package.json` dependency and the `mise.toml` tool). The contract suite runs
  * against exactly this build; the version tripwire holds it equal to the pin.
  */
-export const PINNED_OPENSPEC_VERSION = '1.15.0'
+export const PINNED_OPENSPEC_VERSION = '1.17.0'
 
 /** Inclusive floor of the accepted runtime range. */
 export const OPENSPEC_VERSION_FLOOR = '1.0.0'

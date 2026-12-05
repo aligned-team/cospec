@@ -240,6 +240,16 @@ proves OpenSpec wrote it. A legacy folder SHALL be removed only once empty.
 - **THEN** it is reported as a leftover, and a
   `.cursor/commands/openspec-notes.md` without the markers is not
 
+#### Scenario: pre-opsx Cline and Qwen commands are found
+
+- **WHEN** `.clinerules/openspec-proposal.md` and
+  `.qwen/commands/openspec-apply.md` carry the OpenSpec markers, the paths the
+  1.17.0 binary's `LEGACY_SLASH_COMMAND_PATHS` adds for `cline` and `qwen`
+- **THEN** `cospec doctor` names each in an `opsx-leftover` finding and
+  `cospec init --remove-opsx` removes both, while a
+  `.clinerules/openspec-archive.md` without the markers is neither listed nor
+  removed
+
 #### Scenario: the shared-root ownership marker goes with its skills
 
 - **WHEN** `.agents/skills/.openspec-target` names `codex`, the root holds

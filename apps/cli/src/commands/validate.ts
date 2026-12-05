@@ -1027,7 +1027,8 @@ export async function validateChange(
     const schema = cospecSchemaInfo(y.schema, y.schemaVersion ?? 1, y.skipSpecs === true)
     const issues = runChangeRules(load, schema, ctx, opts)
     // Delegate to openspec only for spec-bearing cospec changes that have a
-    // proposal (openspec is blind to artifact-less changes — probe §5.3).
+    // proposal: a change without one is not delegated, so the binary's own
+    // findings (the scenario-step WARNING included) wait until it exists.
     if (
       schema.declared.has('specs') &&
       load.deltaFiles.length > 0 &&

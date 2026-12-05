@@ -16,7 +16,11 @@ const ALIASES_PATH = `${here}../../cli/src/canon/parity/aliases.yaml`
 const PENDING_PATH = `${here}../../cli/test/contract/parity-pending.yaml`
 
 interface RawException {
-  readonly upstream: { readonly kind: string; readonly path: readonly string[] }
+  readonly upstream: {
+    readonly kind: string
+    readonly path: readonly string[]
+    readonly surface?: string
+  }
   readonly reason: string
 }
 
@@ -143,7 +147,11 @@ export default defineLoader({
 
     return {
       exceptions: exceptions.map((entry) => ({
-        surface: commandSurface(entry.upstream.path),
+        // Two entries share `update`, so the declined surface is part of the label.
+        surface:
+          entry.upstream.surface === undefined
+            ? commandSurface(entry.upstream.path)
+            : `${commandSurface(entry.upstream.path)} (${entry.upstream.surface})`,
         reason: entry.reason.trim(),
       })),
       deprecated: deprecated.map((entry) => ({

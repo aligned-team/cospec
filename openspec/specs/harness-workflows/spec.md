@@ -1255,8 +1255,9 @@ proposal guidance.
 #### Scenario: Port ledger
 
 - **WHEN** the port ledger test runs
-- **THEN** every ported passage names its upstream template and pin 1.15.0, and
-  no generated body names bare `openspec`
+- **THEN** every ported passage names its upstream template and the pinned
+  version, 1.17.0, after a re-diff against that version's template, and no
+  generated body names bare `openspec`
 
 #### Scenario: Removed requirement verified against baseline
 

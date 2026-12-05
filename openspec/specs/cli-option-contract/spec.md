@@ -1044,8 +1044,10 @@ nowhere or twice SHALL fail the test.
 #### Scenario: exceptions.yaml holds one entry
 
 - **WHEN** the test reads `exceptions.yaml`
-- **THEN** it holds exactly one entry: upstream `update`'s offer to self-upgrade
-  the wrapped binary
+- **THEN** it holds one entry for each surface cospec declines on upstream's
+  `update`, two in all: its offer to self-upgrade the wrapped binary, and its
+  notice that command files go away in OpenSpec 2.0, which cospec never prints;
+  any other entry, or either one missing, fails the test
 
 #### Scenario: Alias resolution is two-way
 

@@ -148,4 +148,46 @@ describe('pre-opsx leftovers at every LEGACY_SLASH_COMMAND_PATHS entry that has 
     expect(readdirSync(join(dir, '.claude/commands/openspec'))).toEqual(['mine.md'])
     expect(readFileSync(join(dir, '.claude/commands/openspec/mine.md'), 'utf8')).toBe(MARKED)
   }, 60_000)
+
+  test('Cline and Qwen exact-named files: only the marker-carrying ones are leftovers', async () => {
+    const planted: Planted = { leftovers: new Map(), decoys: new Map(), folders: [] }
+    planted.leftovers.set('.clinerules/openspec-proposal.md', MARKED)
+    planted.leftovers.set('.qwen/commands/openspec-apply.md', MARKED)
+    // A legacy name without OpenSpec's markers is the user's own rule, and so is any other file.
+    planted.decoys.set('.clinerules/openspec-archive.md', USER_TEXT)
+    planted.decoys.set('.clinerules/own-rules.md', USER_TEXT)
+    const expected = [...planted.leftovers.keys()].toSorted()
+    const { dir, env } = repoWith(planted)
+
+    const doctor = await cospec(['doctor', '--json'], { cwd: dir, env })
+    const findings = (JSON.parse(doctor.stdout) as DoctorJson).findings.filter(
+      (f) => f.check === 'opsx-leftover',
+    )
+    expect(findings).toHaveLength(expected.length)
+    for (const rel of expected)
+      expect(findings.some((f) => f.message.includes(` ${rel} `))).toBe(true)
+    for (const rel of planted.decoys.keys()) {
+      expect(findings.some((f) => f.message.includes(rel))).toBe(false)
+    }
+
+    const listed = await cospec(['init', '--harness', 'none', '--no-gate', '--json'], {
+      cwd: dir,
+      env,
+    })
+    expect(listed.exitCode).toBe(0)
+    expect(
+      (JSON.parse(listed.stdout) as { opsx: { found: string[] } }).opsx.found.toSorted(),
+    ).toEqual(expected)
+    for (const rel of expected) expect(existsSync(join(dir, rel))).toBe(true)
+
+    const removed = await cospec(
+      ['init', '--harness', 'none', '--no-gate', '--remove-opsx', '--json'],
+      { cwd: dir, env },
+    )
+    expect(removed.exitCode).toBe(0)
+    for (const rel of expected) expect(existsSync(join(dir, rel))).toBe(false)
+    for (const [rel, text] of planted.decoys) {
+      expect(readFileSync(join(dir, rel), 'utf8')).toBe(text)
+    }
+  }, 120_000)
 })

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { canonFile } from '../../src/canon/embedded.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
 import { TYPE_TABLE } from '../../src/core/schema-compose.ts'
 import {
   readWorkflowManifest,
@@ -365,7 +366,7 @@ describe('the fragment replaces each body’s own grounding (design D3, task 8.2
 })
 
 describe('ported provenance in harness.yaml (design D10, task 8.3)', () => {
-  const PINNED = '1.15.0'
+  const PINNED = PINNED_OPENSPEC_VERSION
   const entry = (passage: string, file: string) => ({
     passage,
     file: `dist/core/templates/workflows/${file}`,
@@ -465,7 +466,7 @@ describe('ported provenance in harness.yaml (design D10, task 8.3)', () => {
 
   test('an entry missing its file or pin fails the read, naming the workflow', () => {
     const yaml = readFileSync(join(CANON, 'harness.yaml'), 'utf8').replace(
-      /        pin: 1\.15\.0\n/,
+      /        pin: \d+\.\d+\.\d+\n/,
       '',
     )
     const dir = canonWith({ 'harness.yaml': yaml })

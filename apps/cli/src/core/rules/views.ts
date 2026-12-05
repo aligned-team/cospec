@@ -41,11 +41,19 @@ export interface AdvisoryIssue extends Issue {
 
 /**
  * Findings that read the verbatim document but apply the binary's own comment
- * rule, ported with it: `deltas/dropped-text` is openspec 1.14.2's
- * `findUnappliedContent`, where a commented line holds no text yet a `## `
- * inside a comment is still the section boundary the merge reads. It reads
- * neither view's parse — only the raw text — and it is a WARNING the binary
- * raises on exactly the same lines (`test/unit/parsers/deltas.test.ts` runs
- * both over one fixture set), so it can never refuse what the binary accepts.
+ * rule, ported with it. In each, a `## ` inside a comment is still the section
+ * boundary the merge reads, and each is a finding the binary raises on exactly
+ * the same lines (`test/unit/parsers/deltas.test.ts` runs both over one
+ * fixture set), so neither can refuse what the binary accepts:
+ *
+ * - `deltas/dropped-text` is openspec 1.14.2's `findUnappliedContent`, where a
+ *   commented line holds no text. It reads neither view's parse — only the
+ *   raw text.
+ * - `deltas/orphaned-requirement` is openspec 1.16.1's
+ *   `findOrphanedRequirements`, where a commented-out `### Requirement:`
+ *   header is no requirement. It reads the verbatim parse, whose orphan scan
+ *   matches the header on the comment-masked line (`readDelta` in
+ *   `core/deltas.ts`). Proven against the pinned binary by
+ *   `test/contract/validation-parity.test.ts` section 38.
  */
-export const BINARY_COMMENT_RULES = ['deltas/dropped-text'] as const
+export const BINARY_COMMENT_RULES = ['deltas/dropped-text', 'deltas/orphaned-requirement'] as const

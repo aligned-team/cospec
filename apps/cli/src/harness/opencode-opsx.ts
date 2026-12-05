@@ -5,7 +5,7 @@
 import { splitFrontmatter } from '../core/managed-files.ts'
 
 /**
- * The 12 workflow file names the pinned 1.13.1 dist ever writes, across every adapter (dist
+ * The 12 workflow file names the pinned dist ever writes, across every adapter (dist
  * `core/command-generation/workflowIdsByFileName`, confirmed against the vendored bundle):
  * `opsx-<id>.md` for exactly these `<id>`s, never an arbitrary `opsx-*` spelling. Matching the
  * id list, not a bare `opsx-[^/]+` wildcard, is itself part of the provenance — a user's own
@@ -28,7 +28,7 @@ const OPENCODE_OPSX_IDS = [
 ] as const
 
 /**
- * The exact path the pinned 1.13.1 OpenCode command adapter (dist
+ * The exact path the pinned OpenCode command adapter (dist
  * `core/command-generation/adapters/opencode.js`) writes to: `.opencode/commands/opsx-<id>.md`
  * for one of `OPENCODE_OPSX_IDS`. cospec's own OpenCode commands live at
  * `.opencode/commands/cospec-<id>.md` and never match this.

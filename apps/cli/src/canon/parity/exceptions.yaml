@@ -1,10 +1,15 @@
 # Upstream OpenSpec capabilities cospec deliberately never implements.
-# Exactly one entry: cospec pins the wrapped binary, so upstream `update`'s
-# offer to self-upgrade it past that pin is out of scope for the life of
-# this pin. Read by apps/cli/test/contract/reachability.test.ts (which
-# asserts this file has exactly one entry) and the docs data loader
-# (apps/docs/.vitepress/parity.data.ts).
+# Exactly two entries, both surfaces of upstream `update`: the offer to
+# self-upgrade the wrapped binary past cospec's pin, and the notice that
+# OpenSpec's command files go away in 2.0. Read by
+# apps/cli/test/contract/reachability.test.ts (which asserts this file holds
+# exactly those two) and the docs data loader (apps/docs/.vitepress/parity.data.ts).
 - upstream: { kind: command, path: [update], surface: self-upgrade-offer }
   reason: >-
     upstream update offers to install a newer OpenSpec and re-run; cospec pins
     the wrapped binary and the contract suite runs against that pin.
+- upstream: { kind: command, path: [update], surface: command-deprecation-notice }
+  reason: >-
+    upstream update announces OpenSpec's own 2.0 roadmap for its /opsx command
+    files; cospec does not generate those files, and its own /cospec:* commands
+    are not scheduled for removal.

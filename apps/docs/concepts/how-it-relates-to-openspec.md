@@ -25,7 +25,7 @@ cospec adds typed schemas, a real gate, and a verified archive on top.
 cospec accepts OpenSpec **`>=1.0.0 <2.0.0`** at runtime — that range is asserted
 the first time cospec calls out to it in a process, and an out-of-range binary
 is refused outright. cospec's own dev and CI pin one exact build inside that
-range, **`1.15.0`**, which is the version its contract test suite runs against.
+range, **`1.17.0`**, which is the version its contract test suite runs against.
 Those two numbers are meant to drift apart over time (the accepted range is
 wide; the pin is narrow and load-bearing, and the floor is deliberately not
 raised just because the pin moved) but never to fall out of sync with each other
@@ -209,6 +209,20 @@ print a verdict and a payload that disagree — see
 [Commands](/reference/commands). `cospec status --schema <name>`, by contrast,
 takes OpenSpec's own meaning: a schema override for every change it reports, not
 a filter.
+
+## The OpenSpec 2.0 notice
+
+OpenSpec 1.17.0's `update` ends by announcing that its generated command files
+are deprecated and go away in OpenSpec 2.0 (its skills stay). cospec prints no
+such notice: it never runs upstream's `update`, and the announcement is about
+OpenSpec's own `/opsx` command files, which cospec does not generate. cospec's
+`/cospec:*` commands are its own and are unaffected. Nothing changes for the
+version range either: cospec accepts OpenSpec `>=1.0.0 <2.0.0`. To install
+skills only, run `cospec config set delivery skills && cospec update`; the
+[delivery key](/reference/configuration#installed-workflows-and-delivery) owns
+the details. See
+[OpenSpec's tracking issue](https://github.com/Fission-AI/OpenSpec/issues/2022).
+It is recorded as a named exception below.
 
 ## Named exceptions
 

@@ -567,12 +567,12 @@ other `archive/added-exists` arm SHALL report that operation again.
 
 ### Requirement: Archive preconditions read what the archive merges
 
-cospec SHALL scan each delta and living spec once, finding fences first so no
-HTML comment opens or closes on a fenced line, yielding a verbatim view (fences
-masked, comments kept) and a masked view (comments masked too). Every
-`archive/*` rule, every gate-affecting `deltas/*` finding, and the hard
-scenario-preservation gate SHALL read the verbatim view; the masked view SHALL
-feed only `deltas/skipped-header`, `deltas/scenario-depth` and
+cospec SHALL scan each delta and living spec once, finding fences first, into a
+verbatim view (fences masked, comments kept) and a masked view (comments masked
+too). Every `archive/*` rule, gate-affecting `deltas/*` finding and the
+scenario-preservation gate SHALL read the verbatim view, except the
+`BINARY_COMMENT_RULES` pair, which applies the binary's comment rule. The masked
+view SHALL feed only `deltas/skipped-header`, `deltas/scenario-depth` and
 `specs/purpose-tbd`.
 
 #### Scenario: A comment opener inside a fenced example hides nothing
@@ -1132,3 +1132,27 @@ document. The single human-mode delegation SHALL be kept.
 - **WHEN** retirement cleanup fails after the move
 - **THEN** cospec verifies the move on disk, still fans out blocker sync, and
   exits nonzero with that code
+
+### Requirement: Two delta findings apply the binary's own comment rule
+
+`deltas/dropped-text` and `deltas/orphaned-requirement` SHALL be the exception
+to the verbatim-view rule. Each SHALL read `## ` section boundaries verbatim and
+treat text inside an HTML comment as absent, because that is how the pinned
+binary's readers for those findings work. Both SHALL be registered in
+`BINARY_COMMENT_RULES` (`core/rules/views.ts`), and the rule-view unit test
+SHALL prove the comment rule for each.
+
+#### Scenario: The rule-view test proves the comment rule
+
+- **WHEN** `test/unit/rules/views.test.ts` runs
+- **THEN** it proves, for `deltas/dropped-text` and
+  `deltas/orphaned-requirement`, that a commented copy of the triggering text
+  produces no finding while the uncommented text does
+
+#### Scenario: A commented orphan matches the binary
+
+- **WHEN** the validation-parity contract rows run a delta whose only orphan
+  requirement sits inside an HTML comment above the first section, on the
+  delegated and the never-delegated lane
+- **THEN** `cospec validate --strict` and `cospec archive` accept it, exactly as
+  the pinned binary's `validate --strict` and `archive` do

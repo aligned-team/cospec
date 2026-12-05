@@ -19,7 +19,7 @@ SHALL make no network request without `--check`.
 
 - **WHEN** a user runs `cospec version` from the compiled standalone binary
 - **THEN** it prints the cospec version, install type `standalone`, and the
-  embedded OpenSpec version `1.15.0`, and exits 0
+  embedded OpenSpec version `1.17.0`, and exits 0
 
 #### Scenario: Top-level --version is unchanged
 

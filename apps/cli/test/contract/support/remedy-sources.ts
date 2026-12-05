@@ -1,4 +1,4 @@
-// Every line of the pinned dist (`@fission-ai/openspec` 1.15.0) that names a
+// Every line of the pinned dist (`@fission-ai/openspec` 1.17.0) that names a
 // bare `openspec <command>`, keyed by module and trimmed source line (never by
 // line number, so a pin that only shifts lines passes and one that adds or
 // rewords a remedy fails), with where its text goes: the id of the
@@ -134,6 +134,16 @@ export const REMEDY_SOURCES: readonly (readonly [file: string, line: string, whe
   [
     'core/update.js',
     'this.log(chalk.dim(`Run \\`openspec config profile\\` to add ${pronoun}, or \\`openspec config profile core\\` to use the core set.`));',
+    notRelayed.UPDATE,
+  ],
+  [
+    'core/update.js',
+    '\'other projects may still use them. Run "openspec update --force" to remove them.\'));',
+    notRelayed.UPDATE,
+  ],
+  [
+    'core/command-surface.js',
+    "'  Switch now: openspec config set delivery skills && openspec update',",
     notRelayed.UPDATE,
   ],
   [
@@ -934,6 +944,11 @@ export const REMEDY_SOURCES: readonly (readonly [file: string, line: string, whe
     'spec-driven/specs-requirement-length',
   ],
   [
+    'schemas/spec-driven/schema.yaml',
+    '- Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its outcome). A scenario with only AND lines or plain prose still counts as a scenario, but `openspec validate` flags it as a warning: normal validation still passes, but `openspec validate --strict` fails on it.',
+    'spec-driven/specs-scenario-steps',
+  ],
+  [
     'schemas/spec-driven/templates/proposal.md',
     'must set `skip_specs: true` in its .openspec.yaml - openspec validate rejects',
     'spec-driven/template-proposal-validate',
@@ -1044,6 +1059,12 @@ export const REACHABLE_OWNED: readonly (readonly [
   [
     'schemas/spec-driven/schema.yaml',
     "- Keep each requirement's description (the text between `### Requirement:` and its first scenario) to 500 characters or fewer. `openspec validate` flags longer descriptions in ADDED requirements and in the main spec. This is a warning: normal validation still passes, but `openspec validate --strict` fails on it. When writing a new requirement, state one behavior per requirement: move examples and edge cases into scenarios, and split a requirement that covers several behaviors into separate `### Requirement:` blocks, each with its own scenarios. Under MODIFIED, keep the existing requirement block whole; never split, trim or rewrite existing text just to meet the length. Split an existing long requirement only when the user asks for it, in a change made for that purpose: under MODIFIED, keep its header and every scenario and cut its description down to one behavior without changing its meaning, then add each behavior you removed as its own ADDED requirement with its own scenarios.",
+    'instructions',
+    'upstream-spellings',
+  ],
+  [
+    'schemas/spec-driven/schema.yaml',
+    '- Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its outcome). A scenario with only AND lines or plain prose still counts as a scenario, but `openspec validate` flags it as a warning: normal validation still passes, but `openspec validate --strict` fails on it.',
     'instructions',
     'upstream-spellings',
   ],

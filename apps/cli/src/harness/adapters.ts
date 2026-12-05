@@ -164,6 +164,13 @@ const LEGACY_DIRECTORY_COMMAND_FILES = ['proposal.md', 'apply.md', 'archive.md']
 const LEGACY_GEMINI_COMMAND_FILES = ['proposal.toml', 'apply.toml', 'archive.toml'] as const
 
 /**
+ * The three commands every pre-opsx release wrote as `openspec-<name>.md`, by exact name:
+ * `.clinerules/` also holds the user's own rules, so a wildcard there would over-match.
+ */
+const LEGACY_THREE_COMMAND_FILES = (dir: string): string[] =>
+  ['proposal', 'apply', 'archive'].map((name) => `${dir}/openspec-${name}.md`)
+
+/**
  * The Kilo Code workflow files OpenSpec wrote before its commands moved to `.kilo/command/`
  * (upstream's `LEGACY_KILOCODE_COMMAND_FILES`): every opsx workflow plus the three pre-opsx
  * commands, by exact name, so a user's own file in `.kilocode/workflows/` is never matched.
@@ -405,7 +412,15 @@ export const HARNESS_TABLE = [
       extension: '.md',
       serializer: 'markdown-header',
     },
-    legacyCommandPaths: [{ type: 'files', patterns: ['.clinerules/workflows/openspec-*.md'] }],
+    legacyCommandPaths: [
+      {
+        type: 'files',
+        patterns: [
+          '.clinerules/workflows/openspec-*.md',
+          ...LEGACY_THREE_COMMAND_FILES('.clinerules'),
+        ],
+      },
+    ],
     invocationPrefix: '/',
     bodyDialect: 'flat',
     requiresIdeRestart: true,
@@ -949,7 +964,14 @@ export const HARNESS_TABLE = [
       frontmatter: buildOpencodeCommandFrontmatter,
     },
     legacyCommandPaths: [
-      { type: 'files', patterns: ['.qwen/commands/opsx-*.toml', '.qwen/commands/openspec-*.toml'] },
+      {
+        type: 'files',
+        patterns: [
+          '.qwen/commands/opsx-*.toml',
+          '.qwen/commands/openspec-*.toml',
+          ...LEGACY_THREE_COMMAND_FILES('.qwen/commands'),
+        ],
+      },
     ],
     invocationPrefix: '/',
     bodyDialect: 'flat',

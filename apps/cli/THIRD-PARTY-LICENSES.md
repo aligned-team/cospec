@@ -11,7 +11,7 @@ never edit it by hand.
 pinned openspec; a superset of what the minified bundle retains).
 
 
-## @fission-ai/openspec@1.15.0 — MIT
+## @fission-ai/openspec@1.17.0 — MIT
 
 ```
 MIT License

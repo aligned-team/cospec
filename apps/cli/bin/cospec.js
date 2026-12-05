@@ -11,7 +11,7 @@
 // fails on Debian/Ubuntu, so one Linux binary cannot cover both (the
 // oxlint/swc pattern, not the "static musl" one).
 //
-// This file must run on stock Node >=18, Deno (node-compat), and Bun with NO
+// This file must run on stock Node (the package's `engines.node` floor), Deno (node-compat), and Bun with NO
 // dependencies and NO bundler — it is published verbatim. It resolves the
 // installed platform binary, runs it with argv passthrough and inherited
 // stdio, and propagates the child's exit code and terminating signal.
