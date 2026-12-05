@@ -1,4 +1,4 @@
-// `cospec archive` end to end from source against the pinned 1.15.0 binary, for the archive rows
+// `cospec archive` end to end from source against the pinned binary, for the archive rows
 // of openspec-1-15-parity's verification ledger: a plain-bullet `## Workflow follow-up` section
 // is not a task (2.2), a retirement whose backup cleanup fails is still an archive the disk
 // shows (4.7), and the merge keeps CRLF, follows a symlinked specs dir in or out of the project

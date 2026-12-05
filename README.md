@@ -44,9 +44,12 @@ it with its own bun runtime, so every wrapped command (`new`, `validate`,
 ### Package managers
 
 Works with Node, Deno, and Bun — the launcher execs the prebuilt binary for your
-platform. With a project install, wrapped commands use your project's
-`node_modules` `@fission-ai/openspec` (any `>=1.0.0 <2.0.0`) as before; the
-embedded copy is the fallback when none is installed:
+platform. The Node requirement for npm installs, and the installs that need no
+Node, are in the
+[installation guide](https://cospec.aligned.team/guide/installation#package-managers).
+With a project install, wrapped commands use your project's `node_modules`
+`@fission-ai/openspec` (any `>=1.0.0 <2.0.0`) as before; the embedded copy is
+the fallback when none is installed:
 
 ```sh
 npm  i -D @aligned-team/cospec && npx cospec init
@@ -72,7 +75,7 @@ clean tree stays clean.
 ## What is this
 
 cospec is an opinionated superset of, and drop-in replacement for,
-[OpenSpec](https://github.com/Fission-AI/OpenSpec) `1.15.0` that maps the
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) `1.17.0` that maps the
 spec-driven workflow onto your conventional-commit type. One schema per type;
 the heavier the type, the more the workflow asks of you.
 
@@ -203,7 +206,7 @@ Details and a per-harness smoke checklist:
 
 ## How it relates to OpenSpec
 
-cospec pins `@fission-ai/openspec` `1.15.0` for its own dev/CI and accepts any
+cospec pins `@fission-ai/openspec` `1.17.0` for its own dev/CI and accepts any
 `>=1.0.0 <2.0.0` at runtime (the range is asserted at startup; the pin is the
 build the contract suite is probed against) and adds, on top of it:
 

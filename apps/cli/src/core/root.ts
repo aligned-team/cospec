@@ -3,10 +3,12 @@
 // and then threads it: `root.base` to the filesystem readers, `root` to the
 // wrapped openspec calls (which thread `root.storeArgs`, set only for an
 // explicit `--store`, right after the command path). The selection is a port of
-// upstream's `resolveOpenSpecRoot` (`dist/core/root-selection.js`, pinned
-// 1.13.1), so cospec and bare openspec agree on which root a command targets
-// from any directory; `test/contract/root-resolution.test.ts` pins the port to
-// the binary fixture by fixture:
+// upstream's `resolveOpenSpecRoot` (`dist/core/root-selection.js`), ported at
+// 1.13.1 and re-read at 1.17.0, whose only change there is the no-root store
+// suggestion (owned by `store-suggestion`), so cospec and bare openspec agree
+// on which root a command targets from any directory;
+// `test/contract/root-resolution.test.ts` pins the port to the binary fixture
+// by fixture:
 //
 //   1. an explicit `--store <id>` selects that store (`store`), else
 //   2. the qualifying ancestor walk: from the canonical cwd upward, the nearest

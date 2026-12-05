@@ -1,5 +1,5 @@
 {
-  "openspec": "1.15.0",
+  "openspec": "1.17.0",
   "argv": ["--no-color", "init", "--tools", "crush"],
   "globalConfig": {
     "profile": "custom",
@@ -123,97 +123,97 @@
       "path": ".crush/skills/openspec-apply-change/SKILL.md",
       "scope": "project",
       "bytes": 11139,
-      "sha256": "b67a9d125afc1d4ba976c969e15b85461ffdb416e84e1839d4275057d1198a92",
+      "sha256": "cf2aca204dbd22c36406b08a3a8dcdf3ec3a185a93b7dd644237d5bf4c775955",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-apply-change\ndescription: Implement tasks from an OpenSpec change. Use when the user wants to start implementing, continue implementation, or work through tasks. Also use when the user says \"openspec apply\", \"opsx apply\", or \"openspec implement\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-apply-change\ndescription: Implement tasks from an OpenSpec change. Use when the user wants to start implementing, continue implementation, or work through tasks. Also use when the user says \"openspec apply\", \"opsx apply\", or \"openspec implement\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-archive-change/SKILL.md",
       "scope": "project",
       "bytes": 16583,
-      "sha256": "3189aca95867ad4a870e37ebb8421c9cca2d9b152276dee3c5cbd0ea15b87845",
+      "sha256": "80f48f6846e93623f4e1ed3ad83284f4d29e9875f98353289b876bfa3e6a8340",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-archive-change\ndescription: Archive a completed OpenSpec change in the experimental workflow. Use when the user wants to finalize and archive a change after implementation is complete. Also use when the user says \"openspec archive\" or \"opsx archive\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-archive-change\ndescription: Archive a completed OpenSpec change in the experimental workflow. Use when the user wants to finalize and archive a change after implementation is complete. Also use when the user says \"openspec archive\" or \"opsx archive\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-bulk-archive-change/SKILL.md",
       "scope": "project",
       "bytes": 22320,
-      "sha256": "898dd2135d4c05833794200261c3e3544c7079042a9eeb9ce0cda5c6ef1bc914",
+      "sha256": "60a658544b6f55226e7aede7afbc0e1a25a246687c527c8b4925dba30df8dd71",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-bulk-archive-change\ndescription: Archive multiple completed OpenSpec changes at once. Use when archiving several parallel changes. Also use for a plural archive request - \"openspec bulk-archive\", \"opsx bulk-archive\", \"openspec archive all\", or \"openspec archive these changes\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-bulk-archive-change\ndescription: Archive multiple completed OpenSpec changes at once. Use when archiving several parallel changes. Also use for a plural archive request - \"openspec bulk-archive\", \"opsx bulk-archive\", \"openspec archive all\", or \"openspec archive these changes\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-continue-change/SKILL.md",
       "scope": "project",
       "bytes": 10707,
-      "sha256": "1b7eb1eafa3a97f7aca8740d00b2f67825568f30bce6117af80aa8ed6e5d0967",
+      "sha256": "fd6d346b81c6422456ca11da32db564910d4eeb77ba48b018c13cdd9125c3d92",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-continue-change\ndescription: Continue working on an OpenSpec change by creating the next artifact. Use when the user wants to progress their change, create the next artifact, or continue their workflow. Also use when the user says \"openspec continue\" or \"opsx continue\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-continue-change\ndescription: Continue working on an OpenSpec change by creating the next artifact. Use when the user wants to progress their change, create the next artifact, or continue their workflow. Also use when the user says \"openspec continue\" or \"opsx continue\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-explore/SKILL.md",
       "scope": "project",
       "bytes": 23471,
-      "sha256": "b8cb9ccc5534fef2bf850fbaf48533fe9586d82f9aa7318b244929e5df6f8079",
+      "sha256": "64a42a906c0f5cd054ccb7fa6ea6832ae06951e5e83fc137f70509cf6995f930",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-explore\ndescription: Enter OpenSpec explore mode - a thinking partner for exploring ideas, investigating problems, and clarifying requirements in a project that uses OpenSpec. Use when the user wants to think through something before or during an OpenSpec change. Also use when the user says \"openspec explore\" or \"opsx explore\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-explore\ndescription: Enter OpenSpec explore mode - a thinking partner for exploring ideas, investigating problems, and clarifying requirements in a project that uses OpenSpec. Use when the user wants to think through something before or during an OpenSpec change. Also use when the user says \"openspec explore\" or \"opsx explore\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-ff-change/SKILL.md",
       "scope": "project",
       "bytes": 11624,
-      "sha256": "4047adc2528f1023fe97d3f3e901f1284f0deda22ef56eafe786d25588fb3bf5",
+      "sha256": "38e7b917a8ff7440ad38f7f11a3d977276711b996a332a60f76f9dfd8ccd8cda",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-ff-change\ndescription: Fast-forward through OpenSpec artifact creation. Use when the user wants to quickly create all artifacts needed for implementation without stepping through each one individually. Also use when the user says \"openspec ff\" or \"opsx ff\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-ff-change\ndescription: Fast-forward through OpenSpec artifact creation. Use when the user wants to quickly create all artifacts needed for implementation without stepping through each one individually. Also use when the user says \"openspec ff\" or \"opsx ff\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-new-change/SKILL.md",
       "scope": "project",
       "bytes": 5894,
-      "sha256": "dc058f0e3d0529f3da4186923ab0bf2e8aa4a5ba63a133e460655561e6760c7a",
+      "sha256": "9b75a12785b459ada41fe9b5301f626c62165f4a6442af22c2b4a7ded68d7199",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-new-change\ndescription: Start a new OpenSpec change using the experimental artifact workflow. Use when the user wants to create a new feature, fix, or modification with a structured step-by-step approach. Also use when the user says \"openspec new change\" or \"opsx new\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-new-change\ndescription: Start a new OpenSpec change using the experimental artifact workflow. Use when the user wants to create a new feature, fix, or modification with a structured step-by-step approach. Also use when the user says \"openspec new change\" or \"opsx new\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-onboard/SKILL.md",
       "scope": "project",
       "bytes": 18244,
-      "sha256": "5ef4effec4d8d6bd71ea759c046d0fdac4cc57be33db5e5f7cc0bbe99b75dd37",
+      "sha256": "1cb082857230a9ed09363e85772396819c235333bf0ca7364c215ae648bddd86",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-onboard\ndescription: Guided onboarding for OpenSpec - walk through a complete workflow cycle with narration and real codebase work. Also use when the user says \"openspec onboard\" or \"opsx onboard\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-onboard\ndescription: Guided onboarding for OpenSpec - walk through a complete workflow cycle with narration and real codebase work. Also use when the user says \"openspec onboard\" or \"opsx onboard\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-propose/SKILL.md",
       "scope": "project",
       "bytes": 16689,
-      "sha256": "e8edfbb0ec679fe1e3efc0c5f216a08c915fa015a3c73e449d7895295fc612d5",
+      "sha256": "3c70dde33408ddf5a17ab4c85e844250dccbdf58cf820425c3c8ad9736c1edc0",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-propose\ndescription: Propose a new OpenSpec change with all artifacts generated in one step. Use when the user wants to quickly describe what they want to build and get a complete proposal with design, specs, and tasks ready for implementation. Also use when the user says \"openspec propose\" or \"opsx propose\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-propose\ndescription: Propose a new OpenSpec change with all artifacts generated in one step. Use when the user wants to quickly describe what they want to build and get a complete proposal with design, specs, and tasks ready for implementation. Also use when the user says \"openspec propose\" or \"opsx propose\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-sync-specs/SKILL.md",
       "scope": "project",
       "bytes": 15769,
-      "sha256": "b3cf8e44692bae2155d28a0894a6f7ff91731573eb1bb1adae24d549486841c2",
+      "sha256": "c34d6750512ef7b137c98dbea7fe2dd130c7699a2f29d507e15163ddc53fd130",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-sync-specs\ndescription: Sync delta specs from an OpenSpec change to main specs. Use when the user wants to update main specs with changes from a delta spec, without archiving the change. Also use when the user says \"openspec sync\" or \"opsx sync\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-sync-specs\ndescription: Sync delta specs from an OpenSpec change to main specs. Use when the user wants to update main specs with changes from a delta spec, without archiving the change. Also use when the user says \"openspec sync\" or \"opsx sync\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-update-change/SKILL.md",
       "scope": "project",
       "bytes": 11088,
-      "sha256": "57d354fdf47d2f24e57fb99da32a6c42802692a801c887e0fe6ea6ac3a2e3b5f",
+      "sha256": "90b51b54b3c9da4665ed4eaf3231fc07532110072c32249207df775bd54030df",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-update-change\ndescription: Update an OpenSpec change by revising its existing planning artifacts and keeping them coherent with one another. Use when the user wants to revise a change's plan, fold new decisions into it, or reconcile its artifacts after an edit. Also use when the user says \"openspec update change\" or \"opsx update\". If the user means the openspec update CLI command, which refreshes generated files, run that command instead. Never edits code.\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-update-change\ndescription: Update an OpenSpec change by revising its existing planning artifacts and keeping them coherent with one another. Use when the user wants to revise a change's plan, fold new decisions into it, or reconcile its artifacts after an edit. Also use when the user says \"openspec update change\" or \"opsx update\". If the user means the openspec update CLI command, which refreshes generated files, run that command instead. Never edits code.\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": ".crush/skills/openspec-verify-change/SKILL.md",
       "scope": "project",
       "bytes": 20469,
-      "sha256": "9ead475d8ba35fe2b11597cac21b7522eb4a5036c759d0d322df108739f0ec94",
+      "sha256": "dde0169a080371d3a9bae222d9f7867220edccf12a82a392c5e08250a53392b2",
       "headRule": "yaml-frontmatter",
-      "head": "---\nname: openspec-verify-change\ndescription: Verify implementation matches OpenSpec change artifacts. Use when the user wants to validate that implementation is complete, correct, and coherent before archiving. Also use when the user says \"openspec verify\" or \"opsx verify\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.15.0\"\n---\n"
+      "head": "---\nname: openspec-verify-change\ndescription: Verify implementation matches OpenSpec change artifacts. Use when the user wants to validate that implementation is complete, correct, and coherent before archiving. Also use when the user says \"openspec verify\" or \"opsx verify\".\nallowed-tools: Bash(openspec:*)\nlicense: MIT\ncompatibility: Requires openspec CLI.\nmetadata:\n  author: openspec\n  version: \"1.0\"\n  generatedBy: \"1.17.0\"\n---\n"
     },
     {
       "path": "openspec/changes/archive/.gitkeep",

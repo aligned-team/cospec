@@ -71,6 +71,11 @@ artifacts:
       validate` rejects three) — with WHEN/THEN bullets. MODIFIED must carry the
       full updated requirement content.
 
+      Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its
+      outcome). A scenario with only AND lines or plain prose still counts as a
+      scenario, but `cospec validate` flags it as a warning: normal validation still
+      passes, but `cospec validate --strict` fails on it.
+
       Keep each requirement's description (the text between `### Requirement:` and
       its first scenario) to 500 characters or fewer: `cospec validate --strict`
       fails on a longer one in an ADDED requirement or the living spec. Write a new

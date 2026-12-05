@@ -2,7 +2,7 @@
 
 cospec is a wrapper. It owns no spec-format logic of its own that OpenSpec
 already implements correctly — it constrains, validates, and verifies OpenSpec
-`1.15.0`, and closes the specific failure modes that make raw OpenSpec unsafe to
+`1.17.0`, and closes the specific failure modes that make raw OpenSpec unsafe to
 hand to an agent.
 
 ## The wrapping boundary
@@ -83,7 +83,7 @@ cospec spawns OpenSpec; it never imports it.
   a refusal message naming the range and a `COSPEC_ALLOW_OPENSPEC_DRIFT=1`
   override for the brave (which makes cospec version-blind but does not make an
   out-of-range binary safe to wrap). Separately, the repo pins one exact build
-  for dev/CI — `PINNED_OPENSPEC_VERSION` (`1.15.0`), the version the contract
+  for dev/CI — `PINNED_OPENSPEC_VERSION` (`1.17.0`), the version the contract
   suite is probed against. The dep pin, the `mise.toml` pin, that constant, and
   the live binary are held coherent by the version tripwire contract test (the
   pin is exact and in range; the binary reports it and satisfies the range), so
@@ -113,16 +113,19 @@ cospec spawns OpenSpec; it never imports it.
   `--`, which Bun drops after the script path, and a row that pins a runtime gap
   cospec closes against the binary under Node itself (the handover keys, the
   readdir order). That Node is the `mise.toml` `node` pin, for tests and CI only
-  — cospec itself never runs Node. Errno failures are compared by errno code,
-  syscall (`statx` read as `stat`) and path (`test/fixtures/errno.ts`), never by
-  the sentence, which varies by runtime and kernel. The self-hosting tasks are
-  isolated the same way from outside the test runner: `scripts/generate-self`
-  (`mise run generate` and `generate:check`) runs `update` with HOME,
-  USERPROFILE, `CODEX_HOME` and the XDG dirs at one empty temporary directory,
-  so neither the host's global config (its `delivery`) nor a home-scoped skills
-  root under its real home reaches the run or is written by it
-  (`test/integration/generate-self-home.test.ts` guards it, and records the
-  seven variables the script sets plus its completion-tip settings).
+  — cospec itself never runs Node. That pin must satisfy the Node floor the
+  wrapped package declares, which cospec's published `engines.node`
+  (`>=22.12.0`) must not undercut (`test/unit/core/engines-floor.test.ts`).
+  Errno failures are compared by errno code, syscall (`statx` read as `stat`)
+  and path (`test/fixtures/errno.ts`), never by the sentence, which varies by
+  runtime and kernel. The self-hosting tasks are isolated the same way from
+  outside the test runner: `scripts/generate-self` (`mise run generate` and
+  `generate:check`) runs `update` with HOME, USERPROFILE, `CODEX_HOME` and the
+  XDG dirs at one empty temporary directory, so neither the host's global config
+  (its `delivery`) nor a home-scoped skills root under its real home reaches the
+  run or is written by it (`test/integration/generate-self-home.test.ts` guards
+  it, and records the seven variables the script sets plus its completion-tip
+  settings).
 
 ## The command table and the reachability test
 
@@ -203,10 +206,12 @@ path, positional, flag and flag value), `dist/core/config.js`'s `AI_TOOLS` and
 from those four sources must resolve to exactly one of five places: the command
 table, `apps/cli/src/canon/parity/aliases.yaml` (cospec spellings of upstream
 names that already work), `exceptions.yaml` (capabilities cospec deliberately
-never implements — today exactly one: the wrapped binary's self-upgrade offer,
-out of scope because cospec pins it), `deprecated.yaml` (upstream noun groups
-upstream itself has deprecated, each mark verified against the pinned binary's
-own registry description or runtime stderr rather than asserted), or
+never implements — today exactly two, both surfaces of upstream `update`: its
+offer to self-upgrade the wrapped binary, out of scope because cospec pins it,
+and its notice that OpenSpec's command files go away in 2.0, which cospec never
+prints), `deprecated.yaml` (upstream noun groups upstream itself has deprecated,
+each mark verified against the pinned binary's own registry description or
+runtime stderr rather than asserted), or
 `apps/cli/test/contract/parity-pending.yaml` (a pinned surface owed to a named
 later change). The test fails on an entry that resolves to none of the five, or
 to two of them, and the reverse direction is checked too — every table surface

@@ -177,6 +177,8 @@ const PENDING = readYamlList<PendingEntry>(PENDING_FILE)
 const ALIASES = readYamlList<AliasEntry>(join(PARITY_DIR, 'aliases.yaml'))
 const EXCEPTIONS = readYamlList<ExceptionEntry>(join(PARITY_DIR, 'exceptions.yaml'))
 const DEPRECATED = readYamlList<DeprecatedEntry>(join(PARITY_DIR, 'deprecated.yaml'))
+/** The two surfaces of upstream `update` that cospec declines (exceptions.yaml). */
+const EXCEPTION_SURFACES = ['self-upgrade-offer', 'command-deprecation-notice']
 
 // --- the walk ----------------------------------------------------------------------
 
@@ -596,7 +598,7 @@ function placesOf(model: Model, entry: Entry): string[] {
   if (cospecReaches(model, entry)) places.push('cospec')
   for (const alias of model.aliases)
     if (aliasMatches(alias, entry) && aliasTargetExists(model, alias)) places.push('aliases.yaml')
-  // An exception naming a `surface` (the self-upgrade offer) is not a walked
+  // An exception naming a `surface` (the self-upgrade offer, the 2.0 notice) is not a walked
   // entry; only a whole-command exception would resolve one.
   for (const exc of model.exceptions)
     if (
@@ -819,9 +821,12 @@ function checkReachability(model: Model): string[] {
     }
   }
 
-  // exceptions.yaml: exactly one, and it names a pinned command.
-  if (model.exceptions.length !== 1)
-    failures.push(`exceptions.yaml has ${model.exceptions.length} entries; exactly one is allowed`)
+  // exceptions.yaml: exactly the two declined surfaces of `update`, each on a pinned command.
+  const surfaces = model.exceptions.map((e) => e.upstream.surface).toSorted()
+  if (JSON.stringify(surfaces) !== JSON.stringify(EXCEPTION_SURFACES.toSorted()))
+    failures.push(
+      `exceptions.yaml has ${model.exceptions.length} entries (${surfaces.join(', ')}); exactly ${EXCEPTION_SURFACES.join(' and ')} are allowed`,
+    )
   for (const exc of model.exceptions)
     if (!entries.some((e) => e.kind === 'command' && samePath(exc.upstream.path, e.path)))
       failures.push(
@@ -979,14 +984,13 @@ describe('parity data files', () => {
     expect(bad.map((pe) => label(pe))).toEqual([])
   })
 
-  test('exceptions.yaml holds exactly one entry: the self-upgrade offer on update', () => {
-    expect(EXCEPTIONS).toHaveLength(1)
-    expect(EXCEPTIONS[0]!.upstream).toEqual({
-      kind: 'command',
-      path: ['update'],
-      surface: 'self-upgrade-offer',
-    })
-    expect(EXCEPTIONS[0]!.reason.length).toBeGreaterThan(0)
+  test('exceptions.yaml holds exactly two entries: the self-upgrade offer and the 2.0 notice on update', () => {
+    expect(EXCEPTIONS).toHaveLength(2)
+    expect(EXCEPTIONS.map((e) => e.upstream)).toEqual([
+      { kind: 'command', path: ['update'], surface: 'self-upgrade-offer' },
+      { kind: 'command', path: ['update'], surface: 'command-deprecation-notice' },
+    ])
+    for (const exc of EXCEPTIONS) expect(exc.reason.length).toBeGreaterThan(0)
   })
 
   test('change is marked deprecated in its registry description', () => {
@@ -1102,11 +1106,21 @@ describe('reachability: negative cases (ledger 4.1, 4.3, 4.5)', () => {
     )
   })
 
-  test('a second exceptions.yaml entry fails', () => {
+  test('a third exceptions.yaml entry fails', () => {
     const extra: ExceptionEntry = { upstream: { kind: 'command', path: ['view'] }, reason: 'x' }
-    expect(checkReachability({ ...model, exceptions: [...EXCEPTIONS, extra] })).toContain(
-      'exceptions.yaml has 2 entries; exactly one is allowed',
-    )
+    expect(
+      checkReachability({ ...model, exceptions: [...EXCEPTIONS, extra] }).some((f) =>
+        f.startsWith('exceptions.yaml has 3 entries'),
+      ),
+    ).toBe(true)
+  })
+
+  test('a missing exceptions.yaml entry fails', () => {
+    expect(
+      checkReachability({ ...model, exceptions: EXCEPTIONS.slice(0, 1) }).some((f) =>
+        f.startsWith('exceptions.yaml has 1 entries'),
+      ),
+    ).toBe(true)
   })
 
   test('a blanked deprecation mark is not counted, so its subtree resolves nowhere', () => {

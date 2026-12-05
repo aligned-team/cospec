@@ -1792,6 +1792,9 @@ The system SHALL cache a rendered widget.
 
 #### Scenario: Explain the cache
 
+- **WHEN** a reader asks how the cache works
+- **THEN** the cache is explained with an example
+
 \`\`\`html
 <!-- cache note
 \`\`\`
@@ -4094,6 +4097,74 @@ const COMMENTED_NOTES_DELTA = `<!--
 ${addedPolishing(POLISH_SCENARIO)}-->
 `
 
+// A requirement header outside every delta section, commented out or not, in
+// each position the binary's orphan finder (1.16.1+, #2207) reads differently:
+// it matches the header on the comment-masked line and the `## ` sections on
+// the verbatim ones. Section 38 compares the orphan findings themselves.
+const ORPHAN_DRAFT = '### Requirement: Old draft\n\nThe system SHALL draft.\n'
+const COMMENTED_ORPHAN_BETWEEN_SECTIONS = `${addedPolishing(POLISH_SCENARIO)}
+## Notes
+
+<!--
+${ORPHAN_DRAFT}-->
+
+${MODIFIED_CACHING}`
+const COMMENTED_ORPHAN_UNRECOGNIZED = `${addedPolishing(POLISH_SCENARIO)}
+## DEPRECATED Requirements
+
+<!--
+${ORPHAN_DRAFT}-->
+`
+const COMMENTED_SECTION_AND_ORPHAN = `${addedPolishing(POLISH_SCENARIO)}
+<!--
+## DEPRECATED Requirements
+
+${ORPHAN_DRAFT}-->
+`
+const UNTERMINATED_ORPHAN = `${addedPolishing(POLISH_SCENARIO)}
+## Notes
+
+<!-- parked
+
+${ORPHAN_DRAFT}`
+/** A `<!--` inside a fence is code: the requirement below it stays visible. */
+const FENCED_OPENER_ORPHAN = `${addedPolishing(POLISH_SCENARIO)}
+## Notes
+
+\`\`\`html
+<!-- an example comment
+\`\`\`
+
+${ORPHAN_DRAFT}`
+/**
+ * A fence inside a comment leaves the comment open past it. Its fenced lines
+ * are still text to both tools' dropped-text check, so both refuse this at
+ * `validate --strict`; 38.19 pins the orphan finding itself.
+ */
+const FENCE_INSIDE_COMMENT_ORPHAN = `<!--
+\`\`\`md
+an example
+\`\`\`
+
+${ORPHAN_DRAFT}-->
+
+${addedPolishing(POLISH_SCENARIO)}`
+/** A `## ` inside a comment still ends the ADDED section above it. */
+const COMMENTED_BOUNDARY_ORPHAN = `${addedPolishing(POLISH_SCENARIO)}
+<!--
+## Notes
+-->
+
+${ORPHAN_DRAFT}`
+/** A trailing comment is no part of the orphan's name. */
+const ORPHAN_TRAILING_COMMENT = `${addedPolishing(POLISH_SCENARIO)}
+## Notes
+
+### Requirement: Old draft <!-- parked -->
+
+The system SHALL draft.
+`
+
 const DIFFERENTIAL: [string, string, string, string, Record<string, string>?][] = [
   ['34.1', 'dt-statement-in-comment', CMT_SHALL_PLAIN_SCENARIO, LIVING],
   ['34.2', 'dt-commented-requirement', COMMENTED_REQUIREMENT, LIVING],
@@ -4114,7 +4185,28 @@ const DIFFERENTIAL: [string, string, string, string, Record<string, string>?][] 
     LIVING,
     { 'widgets/notes.md': COMMENTED_NOTES_DELTA },
   ],
+  ['34.14', 'dt-commented-orphan-between-sections', COMMENTED_ORPHAN_BETWEEN_SECTIONS, LIVING],
+  ['34.15', 'dt-commented-orphan-unrecognized', COMMENTED_ORPHAN_UNRECOGNIZED, LIVING],
+  ['34.16', 'dt-commented-section-and-orphan', COMMENTED_SECTION_AND_ORPHAN, LIVING],
+  ['34.17', 'dt-unterminated-orphan', UNTERMINATED_ORPHAN, LIVING],
+  ['34.18', 'dt-fenced-opener-orphan', FENCED_OPENER_ORPHAN, LIVING],
+  ['34.19', 'dt-fence-inside-comment-orphan', FENCE_INSIDE_COMMENT_ORPHAN, LIVING],
+  ['34.20', 'dt-commented-boundary-orphan', COMMENTED_BOUNDARY_ORPHAN, LIVING],
+  ['34.21', 'dt-orphan-trailing-comment', ORPHAN_TRAILING_COMMENT, LIVING],
 ]
+
+/** The rows whose delta places a requirement header outside every delta section. */
+const ORPHAN_ROWS = new Set([
+  '34.12',
+  '34.14',
+  '34.15',
+  '34.16',
+  '34.17',
+  '34.18',
+  '34.19',
+  '34.20',
+  '34.21',
+])
 
 describe('34. differential table: cospec accepts exactly what the binary accepts', () => {
   for (const [id, name, delta, living, extra] of DIFFERENTIAL) {
@@ -4284,6 +4376,331 @@ describe('36. the scenario-depth masked-view exception', () => {
     const path = 'specs/widgets/spec.md'
     const verbatim = parseDeltaSpec(COMMENTED_MISDEPTH_SCENARIO, path, 'widgets')
     expect(verbatim.scenarioDepthIssues.map((d) => d.header)).toEqual(['Scenario: Shallow'])
+  })
+})
+
+// --- 37. a scenario with no trigger or no outcome step is a relayed WARNING -----------------
+//
+// The binary (1.17.0) warns when a counted `Scenario:` block carries no
+// WHEN/GIVEN step, no THEN step, or neither, in a change delta's ADDED/MODIFIED
+// requirement and in a main spec alike. cospec adds no rule of its own for it
+// (it is relayed): each row reads the message off the binary's own report and
+// asserts cospec relays that message at the same level, with plain validate
+// passing and --strict failing. The step shapes are the vectors OpenSpec's own
+// test (Fission-AI/OpenSpec#2079, test/core/validation.scenario-steps.test.ts) pins.
+
+type Missing = 'none' | 'trigger' | 'outcome' | 'both'
+
+const STEP_SHAPES: [id: string, shape: string, body: string, missing: Missing][] = [
+  [
+    '37.1',
+    'well-formed',
+    '- **WHEN** a caller sizes a widget\n- **THEN** the widget is sized',
+    'none',
+  ],
+  [
+    '37.2',
+    'no-trigger',
+    '- **THEN** the widget is sized\n- **AND** the ledger is balanced',
+    'trigger',
+  ],
+  [
+    '37.3',
+    'no-outcome',
+    '- **WHEN** a caller sizes a widget\n- **AND** the ledger is balanced',
+    'outcome',
+  ],
+  ['37.4', 'neither', '- **AND** the ledger is balanced', 'both'],
+  ['37.5', 'prose-only', 'A caller sizes a widget and the widget is sized.', 'both'],
+  ['37.6', 'given-then', '- **GIVEN** a sized widget\n- **THEN** the widget is sized', 'none'],
+  ['37.7', 'given-only', '- **GIVEN** a sized widget\n- **AND** the ledger is balanced', 'outcome'],
+  ['37.8', 'and-only', '- **AND** a sized widget\n- **AND** the ledger is balanced', 'both'],
+  [
+    '37.9',
+    'bold-title-case',
+    '**Given** a caller\n**When** it sizes a widget\n**Then** the widget is sized',
+    'none',
+  ],
+  [
+    '37.10',
+    'bold-colon-inside',
+    '- **When:** a caller sizes a widget\n- **Then:** the widget is sized',
+    'none',
+  ],
+  [
+    '37.11',
+    'underscore-bold',
+    '- __WHEN__ a caller sizes a widget\n- __Then:__ the widget is sized',
+    'none',
+  ],
+  ['37.12', 'bare-uppercase', '- WHEN a caller sizes a widget\n- THEN the widget is sized', 'none'],
+  [
+    '37.13',
+    'lowercase-prose',
+    '- when a caller sizes a widget\n- then the widget is sized',
+    'both',
+  ],
+  [
+    '37.14',
+    'fenced-keywords',
+    '```text\nWHEN a caller sizes a widget THEN the widget is sized\n```',
+    'both',
+  ],
+]
+
+const STEP_FRAGMENT = ': scenario "Size a widget" is missing '
+const STEP_MISSING: Record<Missing, string> = {
+  none: '',
+  trigger: 'a WHEN/GIVEN step.',
+  outcome: 'a THEN step.',
+  both: 'a WHEN/GIVEN step and a THEN step.',
+}
+
+const sizing = (body: string): string => `#### Scenario: Size a widget\n\n${body}\n`
+
+const ADDED_SIZING = (body: string): string => `## ADDED Requirements
+
+### Requirement: Widget sizing
+
+The system SHALL size a widget.
+
+${sizing(body)}`
+
+const MODIFIED_SIZING = (body: string): string => `## MODIFIED Requirements
+
+### Requirement: Widget caching
+
+The system SHALL cache a rendered widget.
+
+${sizing(body)}`
+
+/** A main spec a strict validate passes: the Purpose is past the 50-character bar. */
+const LIVING_SIZING = (body: string): string =>
+  `${LIVING.replace(
+    'Real purpose text for the widgets capability.',
+    'Describes how the widgets capability renders, caches and sizes each widget.',
+  )}\n### Requirement: Widget sizing\n\nThe system SHALL size a widget.\n\n${sizing(body)}`
+
+/** The living `Widget caching` with its one scenario replaced by `Size a widget`. */
+const LIVING_CACHING_SIZING = LIVING.replace(
+  /#### Scenario: Cache a widget\n\n- \*\*WHEN\*\*[^\n]*\n- \*\*THEN\*\*[^\n]*\n/,
+  sizing('- **WHEN** a caller sizes a widget\n- **THEN** the widget is sized'),
+)
+
+describe('37. a scenario missing its trigger or outcome step is a relayed WARNING', () => {
+  /** The step warnings of a report, cospec's or the binary's, by message. */
+  const stepIssues = <T extends { message: string }>(found: T[]): T[] =>
+    found.filter((i) => i.message.includes(STEP_FRAGMENT))
+
+  /** `cospec validate <name> [--type spec] --json`, plain or strict, with its exit code. */
+  async function plainOrStrict(
+    root: string,
+    name: string,
+    strict: boolean,
+    extra: string[] = [],
+  ): Promise<{ report: JsonReport; exitCode: number }> {
+    const res = await cospec(
+      ['validate', name, ...(strict ? ['--strict'] : []), '--json', ...extra],
+      {
+        cwd: root,
+      },
+    )
+    const report = JSON.parse(res.stdout) as JsonReport
+    REPORTS.push({
+      label: `${name} ${strict ? 'strict' : 'plain'}`,
+      key: `${root} ${name}`,
+      report,
+    })
+    return { report, exitCode: res.exitCode }
+  }
+
+  /** The binary's own plain and strict exit codes for the same invocation. */
+  async function binaryExits(
+    root: string,
+    name: string,
+    extra: string[] = [],
+  ): Promise<{ plain: number; strict: number }> {
+    const plain = await openspec(['validate', name, '--json', ...extra], root)
+    const strict = await openspec(['validate', name, '--strict', '--json', ...extra], root)
+    return { plain: plain.exitCode, strict: strict.exitCode }
+  }
+
+  /** Assert one fixture's verdicts and relayed message against the binary's. */
+  async function expectRelayed(
+    root: string,
+    name: string,
+    missing: Missing,
+    extra: string[],
+    binary: BinaryIssue[],
+  ): Promise<void> {
+    const found = stepIssues(binary)
+    const exits = await binaryExits(root, name, extra)
+    const plain = await plainOrStrict(root, name, false, extra)
+    const strict = await plainOrStrict(root, name, true, extra)
+    if (missing === 'none') {
+      expect(found).toEqual([])
+      expect(stepIssues(issues(strict.report))).toEqual([])
+      expect(exits).toEqual({ plain: 0, strict: 0 })
+      expect({ plain: plain.exitCode, strict: strict.exitCode }).toEqual({ plain: 0, strict: 0 })
+      return
+    }
+    expect(found).toHaveLength(1)
+    expect(found[0]?.level).toBe('WARNING')
+    expect(found[0]?.message).toContain(`${STEP_FRAGMENT}${STEP_MISSING[missing]}`)
+    // The binary's verdict triple: plain passes, --strict fails on the warning.
+    expect(exits).toEqual({ plain: 0, strict: 1 })
+    expect({ plain: plain.exitCode, strict: strict.exitCode }).toEqual({ plain: 0, strict: 1 })
+    for (const report of [plain.report, strict.report]) {
+      const relayed = stepIssues(issues(report))
+      expect(relayed.map((i) => [i.level, i.message])).toEqual([
+        ['WARNING', respellRemedies(found[0]!.message)],
+      ])
+    }
+  }
+
+  for (const [id, shape, body, missing] of STEP_SHAPES) {
+    test(`${id} ${shape}: an ADDED requirement's scenario, in a typed change`, async () => {
+      const name = `steps-added-${shape}`
+      const root = mkTempRepo({ git: true })
+      buildFeat(root, name, { 'widgets/spec.md': ADDED_SIZING(body) })
+      await expectRelayed(root, name, missing, [], await binaryIssues(root, name))
+    })
+
+    test(`${id}s ${shape}: a main spec's scenario`, async () => {
+      const root = mkTempRepo({ git: true })
+      writeLivingSpec(root, 'widgets', LIVING_SIZING(body))
+      const res = await openspec(
+        ['validate', 'widgets', '--type', 'spec', '--strict', '--json'],
+        root,
+      )
+      const binary = (
+        JSON.parse(res.stdout) as { items: { issues: BinaryIssue[] }[] }
+      ).items.flatMap((item) => item.issues)
+      await expectRelayed(root, 'widgets', missing, ['--type', 'spec'], binary)
+    })
+  }
+
+  const SUBSET = new Set(['well-formed', 'neither', 'no-outcome'])
+  for (const [id, shape, body, missing] of STEP_SHAPES.filter(([, s]) => SUBSET.has(s))) {
+    test(`${id}m ${shape}: a MODIFIED requirement's scenario, in a typed change`, async () => {
+      const name = `steps-modified-${shape}`
+      const root = mkTempRepo({ git: true })
+      buildFeat(
+        root,
+        name,
+        { 'widgets/spec.md': MODIFIED_SIZING(body) },
+        { living: LIVING_CACHING_SIZING },
+      )
+      await expectRelayed(root, name, missing, [], await binaryIssues(root, name))
+    })
+
+    test(`${id}l ${shape}: an ADDED requirement's scenario, in a legacy spec-driven change`, async () => {
+      const name = `steps-legacy-${shape}`
+      const root = mkTempRepo({ git: true })
+      buildSpecDriven(root, name, { 'widgets/spec.md': ADDED_SIZING(body) })
+      await expectRelayed(root, name, missing, [], await binaryIssues(root, name))
+    })
+  }
+
+  test('37.16 an unlabeled level-4 child is not a scenario the check reads', async () => {
+    const name = 'steps-unlabeled'
+    const root = mkTempRepo({ git: true })
+    const delta = `${ADDED_SIZING('- **WHEN** a caller sizes a widget\n- **THEN** the widget is sized')}
+#### Notes
+
+The sizing is advisory prose.
+`
+    buildFeat(root, name, { 'widgets/spec.md': delta })
+    const binary = await binaryIssues(root, name)
+    expect(stepIssues(binary)).toEqual([])
+    const { report, exitCode } = await cospecValidate(root, name)
+    expect(stepIssues(issues(report))).toEqual([])
+    expect(problems(report)).toEqual([])
+    expect(exitCode).toBe(0)
+  })
+
+  test('37.17 CRLF line endings read the same: one warning for the step-less scenario', async () => {
+    const name = 'steps-crlf'
+    const root = mkTempRepo({ git: true })
+    buildFeat(root, name, {
+      'widgets/spec.md': ADDED_SIZING('- **AND** the ledger is balanced').replace(/\n/g, '\r\n'),
+    })
+    await expectRelayed(root, name, 'both', [], await binaryIssues(root, name))
+  })
+
+  // The `--specs` lane is a different delegation from `<name> --type spec`: the binary validates
+  // every main spec at once and cospec layers its own checks over that answer.
+  for (const [, shape, body, missing] of STEP_SHAPES.filter(([, s]) => SUBSET.has(s))) {
+    test(`37.18 ${shape}: a main spec's scenario through --specs --strict`, async () => {
+      const root = mkTempRepo({ git: true })
+      writeLivingSpec(root, 'widgets', LIVING_SIZING(body))
+      const theirs = await openspec(['validate', '--specs', '--strict', '--json'], root)
+      const binary = (
+        JSON.parse(theirs.stdout) as { items: { issues: BinaryIssue[] }[] }
+      ).items.flatMap((item) => item.issues)
+      const ours = await cospec(['validate', '--specs', '--strict', '--json'], { cwd: root })
+      const relayed = stepIssues(issues(JSON.parse(ours.stdout) as JsonReport))
+      if (missing === 'none') {
+        expect(stepIssues(binary)).toEqual([])
+        expect(relayed).toEqual([])
+        expect([theirs.exitCode, ours.exitCode]).toEqual([0, 0])
+        return
+      }
+      const found = stepIssues(binary)
+      expect(found).toHaveLength(1)
+      expect(found[0]?.message).toContain(`${STEP_FRAGMENT}${STEP_MISSING[missing]}`)
+      expect(relayed.map((i) => [i.level, i.message])).toEqual([
+        ['WARNING', respellRemedies(found[0]!.message)],
+      ])
+      expect([theirs.exitCode, ours.exitCode]).toEqual([1, 1])
+    })
+  }
+})
+
+// --- 38. an orphan is exactly the binary's orphan --------------------------------------------
+//
+// openspec 1.16.1 (#2207) matches an orphaned requirement's header on the
+// comment-masked line and its `## ` section on the verbatim one. For every
+// section-34 fixture that places a header outside the delta sections,
+// `deltas/orphaned-requirement` names the same requirements, at the same
+// lines, levels and places, as the binary's own finding — which cospec then
+// never relays a second time.
+
+describe('38. deltas/orphaned-requirement reports exactly what the binary reports', () => {
+  const where = /is (under ".*"|above the first "## " section), which is not a delta section/
+  const orphanOf = (pattern: RegExp, i: { level: string; line?: number; message: string }) => {
+    const name = i.message.match(pattern)?.[1]
+    return name === undefined
+      ? []
+      : [{ level: i.level, name, line: i.line, where: i.message.match(where)?.[1] }]
+  }
+  const found: Record<string, number> = {}
+  for (const [id, name, delta, living] of DIFFERENTIAL.filter(([row]) => ORPHAN_ROWS.has(row))) {
+    test(`38.${id.slice(3)} ${name}: the same orphans as the binary's`, async () => {
+      const root = mkTempRepo({ git: true })
+      const change = `${name}-orphans`
+      buildFeat(root, change, { 'widgets/spec.md': delta }, { living })
+      const theirs = (await binaryIssues(root, change)).flatMap((i) =>
+        orphanOf(/^Requirement "(.*)" is (?:under|above)/, i),
+      )
+      const { report } = await cospecValidate(root, change)
+      const ours = byRule(report, 'deltas/orphaned-requirement').flatMap((i) =>
+        orphanOf(/^requirement "(.*)" is (?:under|above)/, i),
+      )
+      expect(ours).toEqual(theirs)
+      expect(relayedMessages(report).filter((m) => where.test(m))).toEqual([])
+      found[id] = theirs.length
+    })
+  }
+
+  test('38.0 the rows reach both verdicts, and a commented header is never an orphan', () => {
+    expect(Object.keys(found).toSorted()).toEqual([...ORPHAN_ROWS].toSorted())
+    expect(
+      Object.entries(found)
+        .filter(([, n]) => n > 0)
+        .map(([id]) => id)
+        .toSorted(),
+    ).toEqual(['34.18', '34.20', '34.21'])
   })
 })
 

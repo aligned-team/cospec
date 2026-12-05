@@ -22,4 +22,15 @@ describe('the docs parity loader', () => {
     expect(data.exceptions.length).toBeGreaterThan(0)
     expect(data.aliases.length).toBeGreaterThan(0)
   })
+
+  test('both named exceptions of update are rendered, each under its own surface label', async () => {
+    const data = (await (loader as unknown as { load: () => unknown }).load()) as {
+      exceptions: { surface: string; reason: string }[]
+    }
+    expect(data.exceptions.map((e) => e.surface)).toEqual([
+      'cospec update (self-upgrade-offer)',
+      'cospec update (command-deprecation-notice)',
+    ])
+    expect(data.exceptions[1]!.reason).toContain('2.0')
+  })
 })

@@ -39,7 +39,7 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@fission-ai/openspec": "1.15.0"
+    "@fission-ai/openspec": "1.17.0"
   },
   "devDependencies": {
     "@types/picomatch": "4.0.3",
@@ -60,6 +60,6 @@
     "@aligned-team/cospec-win32-x64": "0.12.1"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12.0"
   }
 }

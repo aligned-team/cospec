@@ -405,7 +405,7 @@ describe("doctor's harness scan collects only the paths cospec generates", () =>
 
 // Verification 3.2 (harness-receipt-and-doctor-scope): upstream's legacy
 // command paths — `.claude/commands/opsx/<id>.md` and
-// `.opencode/commands/opsx-<id>.md`, from the pinned 1.13.1 dist's
+// `.opencode/commands/opsx-<id>.md`, from the pinned dist's
 // `core/command-generation/adapters/{claude,opencode}.js` — are no harness
 // document, yet stay reachable through the leftover scan. The Claude fixture is
 // that adapter's frontmatter; the OpenCode adapter writes `description` only,
@@ -494,7 +494,7 @@ describe('the opsx leftover scan does not cross a nested worktree boundary', () 
 })
 
 // Verification 3.1–3.3 (opsx-leftover-scan-scope): OpenCode's command adapter
-// (pinned 1.13.1 dist's `core/command-generation/adapters/opencode.js`) writes
+// (pinned dist's `core/command-generation/adapters/opencode.js`) writes
 // frontmatter with only `description` — no `name`, no `metadata` — so neither
 // existing provenance marker ever matches a real OpenCode opsx leftover. The
 // body excerpt below is trimmed from the pinned binary's own probed

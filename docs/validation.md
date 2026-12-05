@@ -184,15 +184,19 @@ archive reads. The two `ReadView`s of that scan:
   `deltas/*` finding at ERROR or WARNING that reads spec text
   (`deltas/requirement-shape`, `deltas/header-present`,
   `deltas/unpaired-rename`, `deltas/orphaned-requirement`, `deltas/unread-file`)
-  and the hard scenario-preservation gate in `commands/archive.ts`. An operation
-  written inside `<!-- … -->` is parsed and applied upstream, so it is checked
-  here too; a statement written inside one is a statement, and a scenario inside
-  one counts, on both sides of the scenario-loss check; a header's trailing
-  comment is part of its name, so `REMOVED Foo` beside `ADDED Foo <!-- note -->`
-  is two names and is accepted. `parseDeltaSpec` returns this view (`Delta`),
-  and `parseLivingSpec`'s top level and its `archive` carry it
-  (`LivingArchiveView` adds `structureIssues` and the living `text` the rebuild
-  reads).
+  and the hard scenario-preservation gate in `commands/archive.ts`.
+  `deltas/orphaned-requirement` and `deltas/dropped-text` also apply OpenSpec's
+  own comment rule, ported with them (`BINARY_COMMENT_RULES` in
+  `rules/views.ts`): their `## ` sections come from the verbatim lines, a `## `
+  inside a comment included, but a commented line holds no text and a
+  commented-out `### Requirement:` header is no orphan. An operation written
+  inside `<!-- … -->` is parsed and applied upstream, so it is checked here too;
+  a statement written inside one is a statement, and a scenario inside one
+  counts, on both sides of the scenario-loss check; a header's trailing comment
+  is part of its name, so `REMOVED Foo` beside `ADDED Foo <!-- note -->` is two
+  names and is accepted. `parseDeltaSpec` returns this view (`Delta`), and
+  `parseLivingSpec`'s top level and its `archive` carry it (`LivingArchiveView`
+  adds `structureIssues` and the living `text` the rebuild reads).
 - **`masked`** — comments blanked too. It survives only for the advisory
   findings `rules/views.ts` lists (`ADVISORY_RULES`), none of which a commented
   line can trigger: `deltas/skipped-header` (INFO), `specs/purpose-tbd` (a
@@ -277,9 +281,11 @@ bodyless ones included, matching the reader OpenSpec's scenario-loss check uses.
 A `### Requirement:` block written outside all four delta sections — above the
 first `## ` header, or under a prose section such as `## Notes` — is ignored by
 the delta reader, so cospec reports it as `deltas/orphaned-requirement` (W)
-naming the section it sits under. It is a warning, not an error, because
-pre-format archived changes still carry the shape; the fix is to move the block
-under a delta section.
+naming the section it sits under. A header inside an HTML comment is not one —
+OpenSpec 1.16.1 skips a commented-out draft — though a `## ` line inside a
+comment still moves the section the next visible header sits under. It is a
+warning, not an error, because pre-format archived changes still carry the
+shape; the fix is to move the block under a delta section.
 
 Inside an ADDED/MODIFIED section, the delta parser records every non-fenced
 `###` header that is not a named `### Requirement:` header in `skippedHeaders` —
@@ -378,6 +384,14 @@ loss on the same requirement in the same file), the merged report de-duplicates:
 where cospec's own rule and a delegated rule report the same defect on the same
 file, the delegated twin is suppressed and cospec's rule id wins the report. A
 delegated issue with no cospec twin is always kept.
+
+One such finding is the scenario-step warning (OpenSpec 1.16.0+): a counted
+`Scenario:` block in an ADDED or MODIFIED requirement, or in a main spec, with
+no WHEN/GIVEN step, no THEN step, or neither. cospec adds no rule for it; it is
+relayed as `openspec/validate` at the binary's own WARNING level with the
+binary's message, so plain validation passes and `--strict` fails. The `specs`
+artifact's instructions (`canon/artifacts/specs/meta.yaml`, ported into
+`SCHEMA_LINES` in `core/remedies.ts`) carry upstream's matching sentence.
 
 From OpenSpec 1.12.0, `openspec validate` also dry-runs the archive merge and
 relays each precondition it would refuse on as an **INFO**-level

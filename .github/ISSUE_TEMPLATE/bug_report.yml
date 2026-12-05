@@ -57,7 +57,7 @@ body:
     attributes:
       label: OpenSpec version
       description: The wrapped OpenSpec and where it resolved from.
-      placeholder: 1.15.0 (embedded)
+      placeholder: 1.17.0 (embedded)
   - type: input
     id: environment
     attributes:

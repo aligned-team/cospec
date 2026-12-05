@@ -3,6 +3,8 @@
 # that explains WHEN to write specs; the format rules are always appended.
 # Ported at OpenSpec 1.15.0 from schemas/spec-driven/schema.yaml (specs instruction):
 # write each capability file as drafted, and the 500-character description guidance.
+# The scenario-step sentence (every scenario needs a WHEN/GIVEN and a THEN step) was ported
+# at 1.17.0, spelled with cospec's commands.
 id: specs
 generates: 'specs/**/*.md'
 template: spec.md
@@ -44,6 +46,11 @@ instruction: |
   Each scenario: `#### Scenario: <name>` — EXACTLY four hashtags (`cospec
   validate` rejects three) — with WHEN/THEN bullets. MODIFIED must carry the
   full updated requirement content.
+
+  Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its
+  outcome). A scenario with only AND lines or plain prose still counts as a
+  scenario, but `cospec validate` flags it as a warning: normal validation still
+  passes, but `cospec validate --strict` fails on it.
 
   Keep each requirement's description (the text between `### Requirement:` and
   its first scenario) to 500 characters or fewer: `cospec validate --strict`

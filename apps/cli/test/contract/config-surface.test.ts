@@ -3,7 +3,7 @@
 // dir per test so this suite never reads or writes the developer's real
 // machine-global OpenSpec config.
 //
-// Trailing `--no-color` finding (re-probed directly against the pinned 1.13.1
+// Trailing `--no-color` finding (re-probed directly against the pinned
 // binary via `openspecRaw()` below — bypassing cospec entirely, and with no
 // leading `--no-color` in the argv, so the probe is about the trailing copy
 // alone): a trailing `--no-color` is ACCEPTED on every `config` subcommand —

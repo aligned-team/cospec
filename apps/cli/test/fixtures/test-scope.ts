@@ -177,6 +177,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/verification-format.test.ts': { reads: ['bunfig.toml'] },
+  'test/unit/core/engines-floor.test.ts': { reads: ['apps/cli/package.json', 'mise.toml'] },
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   'test/unit/canon/workflow-references.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   'test/unit/commands/apply-relay-guard.test.ts': {

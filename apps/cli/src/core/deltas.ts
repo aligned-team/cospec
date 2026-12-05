@@ -307,7 +307,8 @@ export interface ParsedDelta<V extends ReadView = 'verbatim'> {
   unpairedRenames: UnpairedRename[]
   /**
    * `### Requirement:` blocks sitting outside every delta section, in document
-   * order — reported as the WARNING `deltas/orphaned-requirement`.
+   * order — reported as the WARNING `deltas/orphaned-requirement`. A header
+   * inside an HTML comment is not one (`rules/views.ts`, `BINARY_COMMENT_RULES`).
    */
   orphanedRequirements: OrphanedRequirement[]
   /**
@@ -605,20 +606,6 @@ export function scanDocument(text: string, opts: { keepBom?: boolean } = {}): Do
   return { source, fenced, masked: maskHtmlComments(source, fenced) }
 }
 
-export interface ScannedMarkdown {
-  /** The chosen view's lines (see `ReadView`), index-aligned with `source`. */
-  lines: string[]
-  /** Verbatim lines: BOM-stripped and LF-normalized only. */
-  source: string[]
-  /** `true` where line `i` sits inside a fenced code block. */
-  fenced: boolean[]
-}
-
-export function scanMarkdown(text: string, view: ReadView = 'masked'): ScannedMarkdown {
-  const { source, fenced, masked } = scanDocument(text)
-  return { lines: view === 'verbatim' ? source : masked, source, fenced }
-}
-
 /**
  * Parse a change-side delta spec as openspec reads it — HTML comments kept (see
  * `ReadView`). `capability` is the dir name (e.g. `widgets`).
@@ -641,7 +628,8 @@ function readDelta<V extends ReadView>(
   capability: string,
   view: V,
 ): ParsedDelta<V> {
-  const { lines, source, fenced } = scanMarkdown(text, view)
+  const { source, fenced, masked } = scanDocument(text)
+  const lines = view === 'verbatim' ? source : masked
   const ops: DeltaOp[] = []
   const scenarioDepthIssues: ParsedDelta['scenarioDepthIssues'] = []
   const unpairedRenames: UnpairedRename[] = []
@@ -768,9 +756,13 @@ function readDelta<V extends ReadView>(
     }
 
     // Outside every delta section. A requirement header here is invisible to
-    // the reader below, so record it rather than dropping it in silence.
+    // the reader below, so record it rather than dropping it in silence. The
+    // header is matched on the comment-masked line, the sections on the
+    // verbatim ones: openspec's `findOrphanedRequirements` (1.16.1+) skips a
+    // commented-out draft, yet a `## ` line inside a comment still moves the
+    // section, as the merge reads it.
     if (currentOp === undefined) {
-      const orphan = raw.match(REQUIREMENT_RE)
+      const orphan = masked[i]!.match(REQUIREMENT_RE)
       if (orphan !== null) {
         orphanedRequirements.push({
           name: normalize(orphan[1]!),

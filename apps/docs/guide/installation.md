@@ -167,6 +167,12 @@ bun run cospec init
 
 :::
 
+npm installs want Node 22.12 or newer — the floor the wrapped
+`@fission-ai/openspec` package declares, and the `engines.node` cospec
+publishes. On an older Node, npm warns (`EBADENGINE`), and it refuses the
+install under `engine-strict`. The standalone binary, mise and Nix installs need
+no Node.
+
 ## Standalone binary
 
 Download the archive for your platform from the

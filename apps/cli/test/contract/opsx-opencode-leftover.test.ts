@@ -1,4 +1,4 @@
-// opsx-leftover-scan-scope row 3.4: the real pinned 1.13.1 binary's own OpenCode
+// opsx-leftover-scan-scope row 3.4: the real pinned binary's own OpenCode
 // opsx leftover (frontmatter with only `description`, no `name`, no `metadata`)
 // is detected and removed by `cospec init --remove-opsx`, and a hand-written
 // user file at the same path shape with no body marker survives it.

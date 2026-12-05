@@ -2011,6 +2011,60 @@ describe('orphaned requirements', () => {
     expect(p.orphanedRequirements).toEqual([])
     expect(p.ops).toHaveLength(1)
   })
+
+  // openspec 1.16.1 (#2207) matches the header on the comment-masked line and
+  // the `## ` sections on the verbatim ones.
+  const REAL = '## ADDED Requirements\n\n### Requirement: Real\n\nThe system SHALL x.\n'
+  const ORPHAN_FIXTURES = [
+    `<!--\n### Requirement: Draft\n-->\n${REAL}`,
+    `${REAL}\n## Notes\n\n<!-- ### Requirement: Inline -->\n`,
+    `${REAL}\n## Notes\n\n<!--\n### Requirement: Draft\n\nThe system SHALL draft.\n-->\n`,
+    `${REAL}\n<!--\n## DEPRECATED Requirements\n### Requirement: Draft\n-->\n`,
+    `${REAL}\n## Notes\n\n<!-- todo\n\n### Requirement: Never closed\n`,
+    `${REAL}\n<!--\n## Notes\n-->\n### Requirement: After a commented section\n`,
+    `\`\`\`md\n<!--\n\`\`\`\n### Requirement: After a fenced opener\n\n${REAL}`,
+    `<!--\n\`\`\`md\n-->\n### Requirement: Inside the fence\n\`\`\`\n-->\n${REAL}`,
+    `<!--\n\`\`\`md\n\`\`\`\n-->\n### Requirement: After a fence in a comment\n\n${REAL}`,
+    `## Notes\n\n### Requirement: Trailing <!-- aside -->\n\n${REAL}`,
+    `## Notes\n\n<!-- a --> ### Requirement: After a closed comment\n\n${REAL}`,
+    `## Notes\n\n### Requirement: <!-- all of it -->\n\n${REAL}`,
+    `## Notes\n\n<!--> ### Requirement: Not closed by <!-->\n\n${REAL}`,
+    `## Notes\n\n<!-- x --!>\n### Requirement: After a bang close\n\n${REAL}`,
+    `﻿<!--\r\n### Requirement: Draft\r\n-->\r\n### Requirement: Visible\r\n\r\n${REAL}`,
+  ]
+
+  test('a commented-out requirement header is no orphan', () => {
+    expect(
+      parseDeltaSpec(ORPHAN_FIXTURES[0]!, 'specs/x/spec.md', 'x').orphanedRequirements,
+    ).toEqual([])
+    // A `## ` inside a comment still moves the section the header sits under.
+    expect(
+      parseDeltaSpec(ORPHAN_FIXTURES[5]!, 'specs/x/spec.md', 'x').orphanedRequirements,
+    ).toEqual([{ name: 'After a commented section', section: 'Notes', line: 10 }])
+  })
+
+  test("every fixture answers as the pinned binary's parseDeltaSpec", async () => {
+    const upstream = (await import(
+      join(openspecPackageDir(), 'dist/core/parsers/requirement-blocks.js')
+    )) as {
+      parseDeltaSpec: (text: string) => {
+        orphanedRequirements: { name: string; section: string | null; line: number }[]
+      }
+    }
+    const answered = ORPHAN_FIXTURES.map((text) => ({
+      text,
+      ours: parseDeltaSpec(text, 'specs/x/spec.md', 'x').orphanedRequirements.map((o) => ({
+        ...o,
+        section: o.section ?? null,
+      })),
+      theirs: upstream.parseDeltaSpec(text).orphanedRequirements,
+    }))
+    for (const { text, ours, theirs } of answered)
+      expect({ text, found: ours }).toEqual({ text, found: theirs })
+    // The set reaches both verdicts.
+    expect(answered.filter((a) => a.theirs.length === 0).length).toBeGreaterThan(4)
+    expect(answered.filter((a) => a.theirs.length > 0).length).toBeGreaterThan(4)
+  })
 })
 
 describe('requirement header keyword case', () => {

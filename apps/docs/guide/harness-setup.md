@@ -11,7 +11,7 @@ description:
 `cospec init --harness <list>` wires cospec's workflows — `propose`, `new`,
 `continue`, `ff`, `apply`, `verify`, `archive`, `bulk-archive`, `sync-specs`,
 `explore`, `onboard`, `update` — into your agent harness by writing project
-files directly. This is cospec's full parity set with opsx 1.15.0: every live
+files directly. This is cospec's full parity set with opsx 1.17.0: every live
 opsx workflow has a cospec-adapted counterpart (opsx `sync` maps to cospec
 `sync-specs`, which merges a change's delta specs into the main specs without
 archiving it through `cospec sync-specs`; opsx `update` maps to cospec
@@ -315,11 +315,23 @@ catch it. Every move appears in init's or update's receipt and in the `--json`
 `migration` array.
 
 Kilo Code's commands moved from `.kilocode/workflows/` to `.kilo/command/`.
-`init`, `update` and the legacy cleanup remove the files cospec and OpenSpec
-generated under `.kilocode/workflows/`, matched by known file name only
-(cospec's own `cospec-<workflow>.md` and OpenSpec's `opsx-<workflow>.md`,
-`openspec-proposal.md`, `openspec-apply.md` and `openspec-archive.md`), and
-leave every other file there, so a note of your own survives.
+`cospec update` prunes cospec's own `cospec-<workflow>.md` there as stale.
+OpenSpec's `opsx-<workflow>.md`, `openspec-proposal.md`, `openspec-apply.md` and
+`openspec-archive.md` are reported by `init` and `doctor` and removed by
+`init --remove-opsx`, matched by known file name only, and every other file
+there stays, so a note of your own survives.
+
+Cline and Qwen Code have the same kind of leftovers, but they are OpenSpec's
+files, so they follow the [opsx leftover](#coexisting-with-openspec-s-own-files)
+consent rule rather than the migration above. The oldest OpenSpec releases wrote
+three commands straight into the tool's own folder: `openspec-proposal.md`,
+`openspec-apply.md` and `openspec-archive.md` under `.clinerules/` for Cline and
+under `.qwen/commands/` for Qwen Code. `cospec init` and `cospec doctor` report
+those exact-named files when they carry OpenSpec's `<!-- OPENSPEC:START -->`
+markers, and `cospec init --remove-opsx` (or confirming interactively) removes
+them by exact name, never by wildcard. `cospec update` does not touch them, and
+a same-named file without the markers is left alone. Every other file in those
+folders stays — `.clinerules/` also holds your own rules.
 
 ## The home skills root (minimax-code)
 

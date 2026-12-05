@@ -233,6 +233,21 @@ describe('rule views', () => {
     ).toEqual(levelsAndMessages(visible))
   })
 
+  // The masked view hides a commented `## ` too, so a rule wired to it would
+  // read the requirement below as an ADDED one; the binary's own comment rule
+  // still takes that line as the section boundary.
+  test('deltas/orphaned-requirement takes a commented `## ` as the section boundary', () => {
+    const fixture: Fixture = {
+      delta: `${added(`The system SHALL do new.\n\n${SCEN}`)}\n<!--\n## Notes\n-->\n\n### Requirement: After\n\nThe system SHALL follow.\n\n${SCEN2}`,
+    }
+    expect(levelsAndMessages(findings('deltas/orphaned-requirement', fixture))).toEqual([
+      [
+        'WARNING',
+        'requirement "After" is under "## Notes", which is not a delta section, so it is ignored',
+      ],
+    ])
+  })
+
   test('no rule is both advisory and on the binary comment rule', () => {
     expect(BINARY_COMMENT_RULES.filter((id) => advisory.has(id))).toEqual([])
     expect(BINARY_COMMENT_RULES.filter((id) => !enumeratedRules().includes(id))).toEqual([])
