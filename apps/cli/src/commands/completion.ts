@@ -23,6 +23,7 @@ import {
   installCompletion,
   type InstallContext,
   type InstallResult,
+  namedRc,
   reloadCommand,
   resolveTarget,
   uninstallCompletion,
@@ -189,7 +190,7 @@ function manualInstructions(result: InstallResult): string[] {
     if (rc.status !== 'disabled' && rc.status !== 'failed') continue
     lines.push(
       '',
-      `To enable completions, add the following to ${rc.path}:`,
+      `To enable completions, add the following to ${namedRc(rc)}:`,
       '',
       ...rc.block.map((line) => `  ${line}`),
     )
@@ -210,7 +211,12 @@ function formatInstall(result: InstallResult, verbose: boolean): CommandOutcome 
   }
   if (verbose || (result.status === 'unchanged' && rcWritten)) {
     for (const rc of result.rc)
-      if (rc.status === 'configured') out.push(`  ${rc.path} configured automatically`)
+      if (rc.status === 'configured') out.push(`  ${namedRc(rc)} configured automatically`)
+  } else {
+    // The link is never replaced: say where the block really went.
+    for (const rc of result.rc)
+      if (rc.status === 'configured' && rc.resolvedPath !== undefined)
+        out.push(`  ${namedRc(rc)} configured automatically`)
   }
   if (result.warnings.length > 0) out.push('', ...result.warnings)
 
@@ -271,7 +277,7 @@ function formatUninstall(result: UninstallResult): CommandOutcome {
   const parts: string[] = []
   if (result.scriptRemoved) parts.push(`Completion script removed from ${result.scriptPath}`)
   for (const rc of result.rc)
-    if (rc.status === 'removed') parts.push(`Removed cospec configuration from ${rc.path}`)
+    if (rc.status === 'removed') parts.push(`Removed cospec configuration from ${namedRc(rc)}`)
   const failures = result.rc.filter((rc) => rc.status === 'failed')
   if (parts.length === 0 && failures.length === 0) {
     return { stdout: '', stderr: '✗ Completion script is not installed\n', exitCode: EXIT.failure }
@@ -304,7 +310,7 @@ export async function runUninstall(
         exitCode: EXIT.failure,
       }
     }
-    const { rcFiles } = resolveTarget(shell, ctx)
+    const { uninstallRcFiles: rcFiles } = resolveTarget(shell, ctx)
     const subject =
       rcFiles.length > 0
         ? `completion script and its ${rcFiles.join(' and ')} block`

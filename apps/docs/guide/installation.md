@@ -258,13 +258,13 @@ cospec completion install zsh --verbose
 cospec completion uninstall bash -y  # remove without the confirmation prompt
 ```
 
-| Shell      | Script written to                                                 | Rc file edited                                                          |
-| ---------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| zsh        | `~/.zsh/completions/_cospec`                                      | `~/.zshrc`: `fpath` and `compinit`                                      |
-| zsh (OMZ)  | `$ZSH_CUSTOM/completions/_cospec` (default `~/.oh-my-zsh/custom`) | none, Oh My Zsh loads that directory                                    |
-| bash       | `~/.local/share/bash-completion/completions/cospec`               | `~/.bashrc`: sources every file in that directory                       |
-| fish       | `~/.config/fish/completions/cospec.fish`                          | none, fish autoloads that directory                                     |
-| PowerShell | `CospecCompletion.ps1` beside your `$PROFILE`                     | `$PROFILE`: dot-sources the script, on every profile path Windows lists |
+| Shell      | Script written to                                                 | Rc file edited                                                                  |
+| ---------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| zsh        | `~/.zsh/completions/_cospec`                                      | `$ZDOTDIR/.zshrc` (absolute `ZDOTDIR`), else `~/.zshrc`: `fpath` and `compinit` |
+| zsh (OMZ)  | `$ZSH_CUSTOM/completions/_cospec` (default `~/.oh-my-zsh/custom`) | none, Oh My Zsh loads that directory                                            |
+| bash       | `~/.local/share/bash-completion/completions/cospec`               | `~/.bashrc`: sources every file in that directory                               |
+| fish       | `~/.config/fish/completions/cospec.fish`                          | none, fish autoloads that directory                                             |
+| PowerShell | `CospecCompletion.ps1` beside your `$PROFILE`                     | `$PROFILE`: dot-sources the script, on every profile path Windows lists         |
 
 Oh My Zsh is detected the way upstream detects it: `$ZSH` is set, or
 `~/.oh-my-zsh` is a directory.
@@ -289,15 +289,31 @@ What `install` does, and what `uninstall` undoes:
 - `--verbose` shows the detailed output, including the backup path when one is
   made.
 
-Paths are derived from your home directory, not from `ZDOTDIR` or
-`XDG_CONFIG_HOME`. A zsh that reads `$ZDOTDIR/.zshrc` does not read the
-`~/.zshrc` that `install` edits, so for that setup add the same `fpath` and
-`compinit` lines to `$ZDOTDIR/.zshrc` yourself, pointing at the script's
-directory.
+Script paths are derived from your home directory, not from `XDG_CONFIG_HOME`.
+The zsh rc file is the one zsh reads: `$ZDOTDIR/.zshrc` when `ZDOTDIR` is an
+absolute path (which may lie outside your home directory), and `~/.zshrc` when
+it is unset, empty, relative or starts with `~`. Every path `install` and
+`uninstall` print is the file they used. `uninstall zsh` removes a cospec block
+from `$ZDOTDIR/.zshrc` and also from `~/.zshrc` when that is a different file,
+so a block an earlier install left there is cleaned too, and its confirmation
+prompt names both files.
+
+When the rc file is a symbolic link, `install` and `uninstall` write through it
+and leave the link in place, as OpenSpec does, and their output names the
+resolved target (`<path> (symbolic link to <target>)`), including the warning
+and the lines to add by hand when the write fails. A link whose chain ends at a
+missing file is named by the file the write creates. `uninstall` skips an rc
+file that is not a readable file here (a directory, a link loop, a path through
+a regular file) as holding no block, as OpenSpec does, while `install` reports
+it as one it could not configure. A file `uninstall` cannot read for permission
+(`EACCES`, `EPERM`) is never skipped: `uninstall` names it and exits 1, whether
+it is the rc file `install` writes or the extra `~/.zshrc`.
 
 Set `COSPEC_NO_AUTO_CONFIG=1` to keep `install` from editing any rc file on zsh,
 bash or PowerShell. It still writes the script and prints the lines to add by
-hand. Fish is unaffected, since it never edits an rc file. The
+hand (a symbolic link that cannot be resolved is left unnamed, with no warning).
+This is the opt-out for dotfiles managed by another tool, such as a symlinked or
+read-only rc file. Fish is unaffected, since it never edits an rc file. The
 `OPENSPEC_NO_AUTO_CONFIG` spelling is accepted too and stops the edit on the
 same three shells. OpenSpec's own PowerShell installer does not read it, so
 there cospec protects your profile where OpenSpec would edit it. See
