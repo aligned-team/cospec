@@ -77,6 +77,15 @@ describe('__complete loads only what completion needs', () => {
     expect(heavy(modules, 'src/commands/complete.ts')).toEqual([])
   })
 
+  // The origin probe only names a store in a no-root failure, which completion never prints:
+  // `root.ts` loads it lazily, at the one place it probes, so a Tab press neither loads it nor
+  // can reach a `git` through it (design D12; the contract test counts the calls).
+  test('neither the entry point nor complete.ts loads the git probe module', () => {
+    for (const entry of ['src/index.ts', 'src/commands/complete.ts'])
+      expect(closure(entry).modules).not.toContain('src/core/git-origin.ts')
+    expect(closure('src/commands/complete.ts').modules).toContain('src/core/root.ts')
+  })
+
   test('the packages it loads are the parsers it reads with, never a network or telemetry client', () => {
     const { packages } = closure('src/commands/complete.ts')
     const foreign = packages.filter((p) => !p.startsWith('node:') && !isAllowed(p))

@@ -10,8 +10,16 @@
 // binary's, read at test time.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, delimiter, dirname, join } from 'node:path'
 
 import { renderJsonDocument } from '../../src/core/passthrough-command.ts'
 import { respellRemedies, respellSchemaLines } from '../../src/core/remedies.ts'
@@ -26,12 +34,16 @@ import { documentCount } from './support/parse-class.ts'
 import { oracle, oracleEnv, scaffoldOracleRoot } from './support/upstream-oracle.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
+import '../../src/commands/archive.ts'
 import '../../src/commands/context.ts'
+import '../../src/commands/doctor.ts'
 import '../../src/commands/instructions.ts'
+import '../../src/commands/list.ts'
 import '../../src/commands/schema.ts'
 import '../../src/commands/schemas.ts'
 import '../../src/commands/show.ts'
 import '../../src/commands/status.ts'
+import '../../src/commands/validate.ts'
 import '../../src/commands/view.ts'
 
 afterAll(cleanupAll)
@@ -93,6 +105,24 @@ function rootless(store: boolean): string {
       join(registry, 'registry.yaml'),
       `version: 1\nstores:\n  st1:\n    backend:\n      type: git\n      local_path: ${storeDir}\n`,
     )
+  }
+  return dir
+}
+
+/**
+ * `rootless(true)` made a git repository whose `origin` names the registered
+ * store `st1`, so the binary's no-root answer suggests that store (change
+ * `store-suggestion`; the registry lists `st1`, and the name comes from the URL).
+ */
+function rootlessMatching(): string {
+  const dir = rootless(true)
+  const env = oracleEnv(dir)
+  for (const args of [
+    ['init', '-q'],
+    ['remote', 'add', 'origin', 'git@github.com:team/st1.git'],
+  ]) {
+    const res = Bun.spawnSync(['git', ...args], { cwd: dir, env })
+    if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${res.stderr.toString()}`)
   }
   return dir
 }
@@ -486,6 +516,392 @@ describe('with a store registered, the resolver gives the no-root answer', () =>
       expect(co.exitCode, detail(co)).toBe(up.exitCode)
       expect(co.stdout, detail(co)).toBe(viaCospecInit(up.stdout))
       expect(co.stderr, detail(co)).toBe(up.stderr)
+    }, 30_000)
+  }
+})
+
+describe('with a store registered and an origin that names it, the resolver names the store', () => {
+  // Change `store-suggestion` ports upstream's origin-name suggestion into
+  // cospec's resolver (#2077): the failure is still the resolver's, before any
+  // spawn, with the binary's suggestion message and fix. Neither sentence names
+  // a bare `openspec` command, so cospec prints both as the binary does.
+  const SUGGESTS = 'matches the registered store "st1"'
+  // The same sentence inside a JSON string.
+  const SUGGESTS_JSON = 'matches the registered store \\"st1\\"'
+
+  const human = [['context'], ['show', 'x'], ['instructions', 'proposal', '--change', 'x']]
+  for (const argv of human) {
+    test(`${argv.join(' ')} (a matching origin)`, async () => {
+      const coRoot = rootlessMatching()
+      const upRoot = rootlessMatching()
+      const co = await cospec(argv, { cwd: coRoot, env: oracleEnv(coRoot) })
+      const up = await oracle(argv, upRoot, { runtime: 'node' })
+      expect(up.stderr).toContain(SUGGESTS)
+      expect(co.exitCode, detail(co)).toBe(up.exitCode)
+      expect(co.stdout, detail(co)).toBe(up.stdout)
+      expect(co.stderr, detail(co)).toBe(up.stderr.replace(/^(?:✖ )?Error: /, 'cospec: '))
+      expect(co.stderr).toContain('\nFix: Rerun with --store st1, or add "store: st1" to')
+      expect(co.stdout + co.stderr).not.toMatch(BARE_OPENSPEC)
+    }, 30_000)
+  }
+
+  const json = [
+    ['show', 'x', '--json'],
+    ['instructions', 'proposal', '--change', 'x', '--json'],
+    ['context', '--json'],
+    ['schemas', '--json'],
+  ]
+  for (const argv of json) {
+    test(`${argv.join(' ')} (a matching origin) is the binary's document byte-for-byte`, async () => {
+      const coRoot = rootlessMatching()
+      const upRoot = rootlessMatching()
+      const co = await cospec(argv, { cwd: coRoot, env: oracleEnv(coRoot) })
+      const up = await oracle(argv, upRoot, { runtime: 'node' })
+      expect(up.stdout).toContain(SUGGESTS_JSON)
+      expect(co.exitCode, detail(co)).toBe(up.exitCode)
+      expect(documentCount(co.stdout)).toBe(documentCount(up.stdout))
+      expect(co.stdout, detail(co)).toBe(up.stdout)
+      expect(co.stderr, detail(co)).toBe(up.stderr)
+      expect(co.stdout + co.stderr).not.toMatch(BARE_OPENSPEC)
+    }, 30_000)
+  }
+
+  test("doctor --json carries the binary's suggestion unchanged beside the one initialized error", async () => {
+    const coRoot = rootlessMatching()
+    const upRoot = rootlessMatching()
+    const co = await cospec(['doctor', '--json'], { cwd: coRoot, env: oracleEnv(coRoot) })
+    const up = await oracle(['doctor', '--json'], upRoot, { runtime: 'node' })
+    expect(up.stdout).toContain(SUGGESTS_JSON)
+    expect(co.exitCode, detail(co)).toBe(up.exitCode)
+    expect(co.exitCode).toBe(1)
+    const upDoc = JSON.parse(up.stdout) as { status: unknown[] }
+    const coDoc = JSON.parse(co.stdout) as {
+      status: unknown[]
+      findings: { level: string; check: string }[]
+    }
+    expect(coDoc.status, detail(co)).toEqual(upDoc.status)
+    expect(coDoc.findings).toHaveLength(1)
+    expect(coDoc.findings[0]).toMatchObject({ level: 'ERROR', check: 'initialized' })
+  }, 30_000)
+
+  // `openspec doctor` prints the no-root diagnostic (message and Fix) in human mode;
+  // cospec's own `initialized` ERROR must not hide the store it names.
+  test("doctor (text) prints the binary's suggestion and its fix beside the initialized error", async () => {
+    const coRoot = rootlessMatching()
+    const upRoot = rootlessMatching()
+    const co = await cospec(['doctor'], { cwd: coRoot, env: oracleEnv(coRoot) })
+    const up = await oracle(['doctor'], upRoot, { runtime: 'node' })
+    expect(up.exitCode).toBe(1)
+    expect(up.stderr).toContain(SUGGESTS)
+    expect(co.exitCode, detail(co)).toBe(1)
+    const [message, fix] = up.stderr
+      .replace(/^(?:✖ )?Error: /, '')
+      .trimEnd()
+      .split('\n')
+    expect(co.stdout).toContain(`ERROR  initialized: no openspec/ directory at`)
+    expect(co.stdout).toContain(viaCospecInit(message!))
+    expect(co.stdout).toContain(viaCospecInit(fix!))
+    expect(co.stdout).toContain('1 error(s), 0 warning(s), 0 info')
+    expect(co.stdout).not.toMatch(BARE_OPENSPEC)
+  }, 30_000)
+
+  test("doctor (text) with no matching origin prints the binary's registered-stores diagnostic", async () => {
+    const coRoot = rootless(true)
+    const upRoot = rootless(true)
+    const co = await cospec(['doctor'], { cwd: coRoot, env: oracleEnv(coRoot) })
+    const up = await oracle(['doctor'], upRoot, { runtime: 'node' })
+    expect(up.exitCode).toBe(1)
+    expect(up.stderr).toContain('Registered stores: st1.')
+    expect(co.exitCode, detail(co)).toBe(1)
+    const [message, fix] = up.stderr
+      .replace(/^(?:✖ )?Error: /, '')
+      .trimEnd()
+      .split('\n')
+    expect(co.stdout).toContain(viaCospecInit(message!))
+    expect(co.stdout).toContain(viaCospecInit(fix!))
+    expect(co.stdout).not.toMatch(BARE_OPENSPEC)
+  }, 30_000)
+})
+
+// Doctor carries cospec's own no-root diagnostic, whose selection probed `origin`: the
+// wrapped `openspec doctor` would probe a second time (and under Bun), so it is not run
+// for this failure.
+describe.skipIf(process.platform === 'win32')('the origin is probed once per run', () => {
+  /** A `git` first on PATH that logs each call, then runs `body` (default: the real git). */
+  function fakeGitEnv(dir: string, body?: string): { env: Record<string, string>; log: string } {
+    const bin = join(dir, 'fake-git-bin')
+    const log = join(dir, 'git-calls.log')
+    mkdirSync(bin, { recursive: true })
+    const real = Bun.which('git')
+    if (real === null) throw new Error('git is not on PATH')
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\necho "$@" >> '${log}'\n${body ?? `exec '${real}' "$@"`}\n`,
+    )
+    chmodSync(join(bin, 'git'), 0o755)
+    const env = oracleEnv(dir)
+    return { env: { ...env, PATH: `${bin}${delimiter}${env['PATH'] ?? ''}` }, log }
+  }
+  const originCalls = (log: string): string[] =>
+    (existsSync(log) ? readFileSync(log, 'utf8') : '')
+      .split('\n')
+      .filter((line) => line.includes('remote get-url origin'))
+
+  test('one `git remote get-url origin` call per run, text and --json', async () => {
+    for (const argv of [['doctor'], ['doctor', '--json']]) {
+      const dir = rootlessMatching()
+      const { env, log } = fakeGitEnv(dir)
+      const co = await cospec(argv, { cwd: dir, env })
+      expect(co.exitCode, detail(co)).toBe(1)
+      expect(originCalls(log), argv.join(' ')).toHaveLength(1)
+    }
+  }, 30_000)
+
+  // A forward row (`schemas`, `context`) also asks the binary for a parse refusal in a
+  // scratch directory; that run has an empty store registry, so it never probes `origin`
+  // a second time (a wedged git would cost two timeouts, where the binary costs one).
+  test('one `git remote get-url origin` call per run for the forward rows', async () => {
+    for (const argv of [['schemas'], ['schemas', '--json'], ['context'], ['show', 'x']]) {
+      const dir = rootlessMatching()
+      const { env, log } = fakeGitEnv(dir)
+      const co = await cospec(argv, { cwd: dir, env })
+      expect(co.exitCode, detail(co)).toBe(1)
+      expect(co.stdout + co.stderr, argv.join(' ')).toContain('matches the registered store')
+      expect(originCalls(log), argv.join(' ')).toHaveLength(1)
+    }
+  }, 60_000)
+
+  // The binary parses its argv before it selects a root, so a refusal of the argv never
+  // reaches the probe: behind a logging git a refused argv makes no `get-url` call, an argv
+  // that parses makes exactly one, and a wedged git cannot delay the refusal.
+  test("a forward row's parse refusal is decided before the probe: no git call", async () => {
+    const refusals: readonly [argv: string[], text: string][] = [
+      [['schemas', '--bogus'], "unknown option '--bogus'"],
+      [['schemas', '--json', '--bogus'], "unknown option '--bogus'"],
+      [['show', 'x', 'y'], "too many arguments for 'show'"],
+    ]
+    for (const [argv, text] of refusals) {
+      const dir = rootlessMatching()
+      const { env, log } = fakeGitEnv(dir)
+      const co = await cospec(argv, { cwd: dir, env })
+      const up = await oracle(argv, rootlessMatching(), { runtime: 'node' })
+      expect(up.exitCode, argv.join(' ')).toBe(1)
+      expect(up.stderr).toContain(text)
+      expect(co.exitCode, detail(co)).toBe(1)
+      expect(co.stdout, detail(co)).toBe(up.stdout)
+      expect(co.stderr, detail(co)).toBe(up.stderr)
+      expect(originCalls(log), argv.join(' ')).toHaveLength(0)
+    }
+  }, 60_000)
+
+  test('the refusal does not wait for a wedged git, and prints no probe warning', async () => {
+    const dir = rootlessMatching()
+    const { env, log } = fakeGitEnv(dir, 'sleep 30')
+    const started = Date.now()
+    const co = await cospec(['schemas', '--bogus'], { cwd: dir, env })
+    expect(co.exitCode, detail(co)).toBe(1)
+    expect(co.stderr).toContain("unknown option '--bogus'")
+    expect(co.stderr).not.toContain('OpenSpecGitProbeWarning')
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(originCalls(log)).toHaveLength(0)
+  }, 60_000)
+
+  // Main folded the binary's stderr into `openspec-stderr` WARNING findings, so the
+  // degraded-probe warning is one finding here too, and still one line on stderr: nothing
+  // main reported is lost, and nothing is reported twice (one probe, one warning).
+  test('a probe that overflows its buffer warns once, on stderr and as one WARNING finding', async () => {
+    const dir = rootlessMatching()
+    const { env, log } = fakeGitEnv(dir, `head -c 20000000 /dev/zero | tr '\\0' x; sleep 1`)
+    const co = await cospec(['doctor', '--json'], { cwd: dir, env })
+    expect(co.exitCode, detail(co)).toBe(1)
+    const warnings = (text: string): number => text.split('OpenSpecGitProbeWarning').length - 1
+    expect(warnings(co.stderr), detail(co)).toBe(1)
+    const doc = JSON.parse(co.stdout) as {
+      findings: { level: string; check: string; message: string }[]
+      summary: { errors: number; warnings: number }
+    }
+    expect(doc.findings.map((f) => `${f.level} ${f.check}`)).toEqual([
+      'ERROR initialized',
+      'WARNING openspec-stderr',
+    ])
+    expect(doc.findings[1]?.message).toStartWith(
+      'OpenSpecGitProbeWarning: git remote get-url origin',
+    )
+    expect(doc.findings[1]?.message).toContain('did not complete in')
+    expect(doc.summary).toMatchObject({ errors: 1, warnings: 1 })
+    expect(originCalls(log)).toHaveLength(1)
+  }, 60_000)
+
+  test('the text report prints the degraded-probe warning too', async () => {
+    const dir = rootlessMatching()
+    const { env } = fakeGitEnv(dir, `head -c 20000000 /dev/zero | tr '\\0' x; sleep 1`)
+    const co = await cospec(['doctor'], { cwd: dir, env })
+    expect(co.exitCode, detail(co)).toBe(1)
+    expect(co.stdout).toContain('WARNING  openspec-stderr: OpenSpecGitProbeWarning: git remote')
+    expect(co.stdout).toContain('1 error(s), 1 warning(s), 0 info')
+  }, 60_000)
+})
+
+// The binary's `OpenSpecGitProbeWarning` is `process.emitWarning`, which prints on a later tick.
+// A command whose root-failure path ends in `process.exit(1)` (`list`, `view`, `show`, `status`,
+// `instructions`, `schemas`, `validate`, `archive`, `new change`) loses it in text mode and
+// prints it with `--json`, where the document is printed and the process ends on its own;
+// `context` and `doctor` end on their own in text mode too. cospec prints it for exactly those
+// commands and cases (design D3), checked here against the binary behind a `git` whose answer
+// overflows the probe's buffer, and behind one that never answers.
+describe.skipIf(process.platform === 'win32')(
+  'the degraded-probe warning, command by command',
+  () => {
+    const OVERFLOW = `head -c 20000000 /dev/zero | tr '\\0' x; sleep 1`
+
+    function shimmed(dir: string, body: string): Record<string, string> {
+      const bin = join(dir, 'shim-git-bin')
+      mkdirSync(bin, { recursive: true })
+      const real = Bun.which('git')
+      if (real === null) throw new Error('git is not on PATH')
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\ncase "$*" in *get-url*) ${body};; *) exec '${real}' "$@";; esac\n`,
+      )
+      chmodSync(join(bin, 'git'), 0o755)
+      return { PATH: `${bin}${delimiter}${oracleEnv(dir)['PATH'] ?? ''}` }
+    }
+
+    const warnings = (text: string): number => text.split('OpenSpecGitProbeWarning').length - 1
+    /** The warning's line and the runtime's `--trace-warnings` hint are the runtime's own wording. */
+    const withoutWarning = (text: string): string =>
+      text
+        .split('\n')
+        .filter((line) => !/OpenSpecGitProbeWarning|--trace-warnings/.test(line))
+        .join('\n')
+    const warningText = (text: string): string | undefined =>
+      text.split('\n').find((line) => line.includes('OpenSpecGitProbeWarning'))
+    const cospecText = (text: string): string =>
+      viaCospecInit(text.replace(/^(?:✖ )?Error: /, 'cospec: '))
+
+    /** [argv, whether the binary's stderr carries the warning]. */
+    const rows: readonly [argv: string[], printed: boolean][] = [
+      [['list'], false],
+      [['list', '--json'], true],
+      [['list', '--specs'], false],
+      [['view'], false],
+      [['show', 'x'], false],
+      [['show', 'x', '--json'], true],
+      [['status'], false],
+      [['status', '--json'], true],
+      [['instructions', 'proposal', '--change', 'x'], false],
+      [['schemas'], false],
+      [['schemas', '--json'], true],
+      [['validate', 'x'], false],
+      [['validate', 'x', '--json'], true],
+      [['archive', 'x', '--yes'], false],
+      [['archive', 'x', '--yes', '--json'], true],
+      [['context'], true],
+      [['context', '--json'], true],
+      [['doctor'], true],
+      [['doctor', '--json'], true],
+    ]
+
+    for (const [argv, printed] of rows)
+      test(`overflowing git: \`${argv.join(' ')}\` prints the warning ${printed ? 'once' : 'never'}, as the binary does`, async () => {
+        const upDir = rootlessMatching()
+        const coDir = rootlessMatching()
+        const [up, co] = await Promise.all([
+          oracle(argv, upDir, { env: shimmed(upDir, OVERFLOW), runtime: 'node' }),
+          cospec(argv, { cwd: coDir, env: { ...oracleEnv(coDir), ...shimmed(coDir, OVERFLOW) } }),
+        ])
+        expect(up.exitCode, argv.join(' ')).toBe(1)
+        expect(warnings(up.stderr), `binary: ${up.stderr}`).toBe(printed ? 1 : 0)
+        expect(co.exitCode, detail(co)).toBe(1)
+        expect(warnings(co.stderr), detail(co)).toBe(printed ? 1 : 0)
+        if (printed) {
+          const text = (line: string | undefined): string | undefined =>
+            line?.slice(line.indexOf('OpenSpecGitProbeWarning'))
+          expect(text(warningText(co.stderr))?.replaceAll(coDir, '<dir>')).toBe(
+            text(warningText(up.stderr))?.replaceAll(upDir, '<dir>'),
+          )
+        }
+        // Whatever else it says, the stderr is the binary's with cospec's prefix (the two
+        // commands that print a report keep their own: doctor's stdout, the json documents).
+        if (!argv.includes('--json') && argv[0] !== 'doctor' && argv[0] !== 'context')
+          expect(withoutWarning(co.stderr)).toBe(cospecText(withoutWarning(up.stderr)))
+      }, 60_000)
+
+    // A git that never answers is killed at the probe's 15 s bound: the same warning, and the
+    // same lack of one where the binary prints none.
+    test('a wedged git: `list` prints no warning and `list --json` prints one, as the binary does', async () => {
+      for (const [argv, printed] of [
+        [['list'], false],
+        [['list', '--json'], true],
+      ] as const) {
+        const upDir = rootlessMatching()
+        const coDir = rootlessMatching()
+        const [up, co] = await Promise.all([
+          oracle([...argv], upDir, { env: shimmed(upDir, 'sleep 30'), runtime: 'node' }),
+          cospec([...argv], {
+            cwd: coDir,
+            env: { ...oracleEnv(coDir), ...shimmed(coDir, 'sleep 30') },
+          }),
+        ])
+        expect(warnings(up.stderr), `binary: ${up.stderr}`).toBe(printed ? 1 : 0)
+        expect(warnings(co.stderr), detail(co)).toBe(printed ? 1 : 0)
+        expect(co.exitCode, detail(co)).toBe(1)
+      }
+    }, 120_000)
+  },
+)
+
+// A `git` first on PATH that cannot start is skipped by `execvp` (Node's search, so the
+// binary's own under Node) and not by Bun's: the binary names the store through the real
+// git behind it, and so must `cospec doctor`, which runs under Bun.
+describe.skipIf(process.platform === 'win32')('doctor behind a git shim that cannot start', () => {
+  const shims: readonly [title: string, body: string][] = [
+    ['a missing interpreter (ENOENT)', '#!/nonexistent/interp\n'],
+    ['a non-executable interpreter (EACCES)', '#!/etc/hosts\n'],
+  ]
+  for (const [title, body] of shims) {
+    const shimEnv = (dir: string): Record<string, string> => {
+      const bin = join(dir, 'broken-git-bin')
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, 'git'), body)
+      chmodSync(join(bin, 'git'), 0o755)
+      return { PATH: `${bin}${delimiter}${oracleEnv(dir)['PATH'] ?? ''}` }
+    }
+
+    test(`doctor --json carries the binary's suggestion (${title})`, async () => {
+      const coRoot = rootlessMatching()
+      const upRoot = rootlessMatching()
+      const up = await oracle(['doctor', '--json'], upRoot, {
+        runtime: 'node',
+        env: shimEnv(upRoot),
+      })
+      expect(up.stdout).toContain('matches the registered store \\"st1\\"')
+      const co = await cospec(['doctor', '--json'], {
+        cwd: coRoot,
+        env: { ...oracleEnv(coRoot), ...shimEnv(coRoot) },
+      })
+      expect(co.exitCode, detail(co)).toBe(up.exitCode)
+      const upDoc = JSON.parse(up.stdout) as { status: unknown[] }
+      const coDoc = JSON.parse(co.stdout) as { status: unknown[] }
+      expect(coDoc.status, detail(co)).toEqual(upDoc.status)
+    }, 30_000)
+
+    test(`doctor (text) prints the binary's suggestion and fix (${title})`, async () => {
+      const coRoot = rootlessMatching()
+      const upRoot = rootlessMatching()
+      const up = await oracle(['doctor'], upRoot, { runtime: 'node', env: shimEnv(upRoot) })
+      expect(up.stderr).toContain('matches the registered store "st1"')
+      const co = await cospec(['doctor'], {
+        cwd: coRoot,
+        env: { ...oracleEnv(coRoot), ...shimEnv(coRoot) },
+      })
+      expect(co.exitCode, detail(co)).toBe(1)
+      const [message, fix] = up.stderr
+        .replace(/^(?:✖ )?Error: /, '')
+        .trimEnd()
+        .split('\n')
+      expect(co.stdout).toContain(viaCospecInit(message!))
+      expect(co.stdout).toContain(viaCospecInit(fix!))
     }, 30_000)
   }
 })

@@ -5,8 +5,8 @@
 // explicit `--store`, right after the command path). The selection is a port of
 // upstream's `resolveOpenSpecRoot` (`dist/core/root-selection.js`), ported at
 // 1.13.1 and re-read at 1.17.0, whose only change there is the no-root store
-// suggestion (owned by `store-suggestion`), so cospec and bare openspec agree
-// on which root a command targets from any directory;
+// suggestion (step 4, ported in `core/git-origin.ts`), so cospec and bare openspec
+// agree on which root a command targets from any directory;
 // `test/contract/root-resolution.test.ts` pins the port to the binary fixture
 // by fixture:
 //
@@ -21,7 +21,10 @@
 //      (`declared`); without one it is itself the root (`nearest`), else
 //   3. the machine-global `defaultStore` (`global_default`), read through the
 //      wrapped binary only once the walk found nothing, else
-//   4. a hard error naming the registered stores when any exist, else
+//   4. a hard error when stores are registered, naming the one whose id is the
+//      kebab-cased name of the cwd's `origin` when there is one (a suggestion,
+//      never a selection; git runs only here, never for `templates`/`schema`),
+//      else listing the registered ids; with no store registered, else
 //   5. the cwd as an implicit root (`implicit`); each command's own
 //      missing-`openspec/` check reports it from there.
 //
@@ -37,10 +40,12 @@
 // never redirects where a change is created or gated.
 
 import { readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { parse as parseYaml } from 'yaml'
 
+import type { ProbeShell } from './git-origin.ts'
+import { KEBAB_ID } from './kebab-id.ts'
 import { isNestedWorktreeRoot } from './nested-checkout.ts'
 import {
   openspecStoreList,
@@ -114,7 +119,6 @@ export function rootSelectionDocument(
 }
 
 const STORE_METADATA = join('.openspec-store', 'store.yaml')
-const KEBAB_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const KEBAB_ID_FIX = 'Use kebab-case with lowercase letters, numbers, and single hyphen separators.'
 
 const doctorFix = (id: string): string => `Run cospec store doctor ${id} to inspect it.`
@@ -290,6 +294,36 @@ export function assertInvocationDirectory(cwd: string): void {
       message: `directory not found: ${cwd}`,
       target: 'cwd',
     })
+}
+
+/** Whether two paths name one directory (same device and inode); an unreachable one names none. */
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    const first = statSync(a)
+    const second = statSync(b)
+    return first.dev === second.dev && first.ino === second.ino
+  } catch (error) {
+    for (const code of ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'EACCES'])
+      if (isErrnoCode(error, code)) return false
+    throw error
+  }
+}
+
+/**
+ * The absolute path `--cwd <raw>` names, made absolute the way a shell's `cd <raw>` sets
+ * `PWD`: lexically, never resolved through a link. A relative path is read against the
+ * inherited `PWD` when that names the process's directory (a shell's logical path, which a
+ * link may make differ from `process.cwd()`), as `cd` reads it, and only when the result is
+ * the same directory the process-relative path names (a `..` through a link can differ, and
+ * the directory cospec runs in must not change). The probe's `PWD` is this path.
+ */
+export function cdTarget(raw: string): string {
+  const physical = resolve(process.cwd(), raw)
+  if (isAbsolute(raw) || process.platform === 'win32') return physical
+  const pwd = process.env['PWD']
+  if (pwd === undefined || !isAbsolute(pwd) || !sameDirectory(pwd, process.cwd())) return physical
+  const logical = resolve(pwd, raw)
+  return sameDirectory(logical, physical) ? logical : physical
 }
 
 // --- Store pointer and classification ---------------------------------------
@@ -794,10 +828,15 @@ async function resolveQualifyingRoot(
   )
 }
 
+/** Whether a no-root failure probes `origin`: a fixed answer, or one asked just before. */
+export type ProbeOption = boolean | (() => Promise<boolean>)
+
 async function selectRoot(
   cwd: string,
   store: string | undefined,
   quiet: boolean,
+  probeOrigin: ProbeOption = true,
+  shell: ProbeShell = {},
 ): Promise<ResolvedRoot> {
   if (store !== undefined) return resolveStore(cwd, store)
   const nearest = findQualifyingRoot(cwd)
@@ -816,6 +855,31 @@ async function selectRoot(
     )
   const ids = (await registeredStores(cwd)).map((s) => s.id)
   if (ids.length > 0) {
+    // The binary spawns git only on this failure path, and never for `templates`
+    // and `schema` (`quiet`), which select no root upstream. A match is named,
+    // never selected: a basename is not authority to redirect writes.
+    // `probeOrigin` is false, or answers false, when the binary would not spawn git for this
+    // argv: it refuses it before it selects a root, or the command is not a root failure's
+    // reader at all (design D12). The probe module is loaded only here, so a command that
+    // never probes (`__complete`) never loads it.
+    const mayProbe =
+      !quiet && (typeof probeOrigin === 'function' ? await probeOrigin() : probeOrigin)
+    const suggested = mayProbe
+      ? await (
+          await import('./git-origin.ts')
+        ).suggestStoreFromGitRemote(canonicalStart(cwd), ids, shell)
+      : null
+    if (suggested !== null)
+      throw new RootSelectionError({
+        code: 'no_root_with_registered_stores',
+        message:
+          "No OpenSpec root found in the current directory or its ancestors. This repo's " +
+          `origin name matches the registered store "${suggested}". To use it, rerun with ` +
+          `--store ${suggested}, or add "store: ${suggested}" to openspec/config.yaml so every ` +
+          'command here uses it.',
+        target: 'openspec.root',
+        fix: `Rerun with --store ${suggested}, or add "store: ${suggested}" to openspec/config.yaml.`,
+      })
     const registered = ids.toSorted((a, b) => a.localeCompare(b)).join(', ')
     throw new RootSelectionError({
       code: 'no_root_with_registered_stores',
@@ -846,17 +910,41 @@ async function selectRoot(
  * (the ignored-pointer warning, the store banner, the invalid-global-config
  * warning) is printed or registered for relay suppression, since the binary
  * prints none of them for these commands (design D7, D8).
+ *
+ * `opts.probe` is the one switch for the `origin` probe of a no-root failure
+ * (design D12). `false` never probes: the completion path, which prints no failure,
+ * and an argv the binary refuses before it selects a root, which `new` knows by its
+ * slug. A function runs once, just before the probe (never when none is made), and
+ * answers whether to probe: a forward row asks the binary's own refusal of the argv
+ * there, since the binary parses before it selects a root and spawns git only after.
+ *
+ * The probe's git sees what a shell's `cd <cwd>` then the binary would give it: with
+ * `--cwd` (or a directory other than the process's, as `doctor`'s chosen installation)
+ * its `PWD` is that path as given, made absolute lexically; with neither, `PWD` is the
+ * process's, unchanged. A degraded probe's `OpenSpecGitProbeWarning` is emitted where
+ * the binary's reaches stderr (design D3): on every `--json` run, and in text mode only
+ * when `opts.probeWarning` is `'text'` (`context` and `doctor`, whose failure path ends
+ * the process naturally; the others end it with `process.exit(1)` before the warning's
+ * tick, so the binary prints none).
  */
 export async function resolveRoot(
   ctx: {
     cwd: string
-    flags: { store?: string; json?: boolean }
+    flags: { store?: string; json?: boolean; cwdGiven?: true }
   },
-  opts: { quiet?: boolean } = {},
+  opts: {
+    quiet?: boolean
+    probe?: ProbeOption
+    probeWarning?: 'text'
+  } = {},
 ): Promise<ResolvedRoot> {
   assertInvocationDirectory(ctx.cwd)
   const quiet = opts.quiet === true
-  const root = await selectRoot(ctx.cwd, ctx.flags.store, quiet)
+  const changedDirectory = ctx.flags.cwdGiven === true || resolve(ctx.cwd) !== process.cwd()
+  const root = await selectRoot(ctx.cwd, ctx.flags.store, quiet, opts.probe, {
+    ...(changedDirectory ? { pwd: resolve(ctx.cwd) } : {}),
+    emitWarning: ctx.flags.json === true || opts.probeWarning === 'text',
+  })
   if (!quiet && root.store !== undefined && ctx.flags.json !== true)
     printOwnLine(`Using OpenSpec root: ${root.store} (${root.base})`)
   return root

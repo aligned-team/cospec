@@ -1,5 +1,4 @@
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
 
 import pkg from '../package.json'
 import {
@@ -31,7 +30,7 @@ import {
 } from './core/help-text.ts'
 import { OpenspecTextFailure } from './core/openspec.ts'
 import { isRelayedParseRefusal } from './core/parse-rejection.ts'
-import { rootSelectionDocument, RootSelectionError } from './core/root.ts'
+import { cdTarget, rootSelectionDocument, RootSelectionError } from './core/root.ts'
 
 /** Global flags accepted before or after the subcommand on every command. */
 export interface GlobalFlags {
@@ -39,6 +38,11 @@ export interface GlobalFlags {
   noColor: boolean
   /** Absolute path the command should treat as the repo root. */
   cwd: string
+  /**
+   * Set when `--cwd` was given: the run is then `cd <cwd>` first, so a child that reads
+   * the `PWD` it was given (the origin probe's git) is given that path's.
+   */
+  cwdGiven?: true
   /** Registered store id to operate against instead of the local repo, if any. */
   store?: string
 }
@@ -489,11 +493,12 @@ async function runCommand(row: CommandRow, call: CommandCall, state: GlobalState
     return EXIT.failure
   }
 
-  const cwd = state.cwdRaw !== undefined ? resolve(process.cwd(), state.cwdRaw) : process.cwd()
+  const cwd = state.cwdRaw !== undefined ? cdTarget(state.cwdRaw) : process.cwd()
   const flags: GlobalFlags = {
     json: state.json,
     noColor: state.noColor,
     cwd,
+    ...(state.cwdRaw !== undefined ? { cwdGiven: true } : {}),
     ...(state.storeRaw !== undefined ? { store: state.storeRaw } : {}),
   }
   if (flags.noColor) process.env.NO_COLOR = '1'

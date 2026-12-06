@@ -95,10 +95,16 @@ export async function makeSandbox(stores: readonly string[] = ['alpha', 'beta'])
 /**
  * Run the pinned binary in `cwd` (anywhere in the sandbox) under the sandbox
  * env and read its single JSON document as the selected root, or the
- * diagnostic it failed with. `args` must carry `--json`.
+ * diagnostic it failed with. `args` must carry `--json`. `env` is set over the
+ * sandbox env for this one run (a `GIT_DIR` or `PATH` row).
  */
-export async function rootOracle(sb: Sandbox, cwd: string, args: string[]): Promise<OracleRun> {
-  const run = await oracleJson(args, sb.dir, { cwd })
+export async function rootOracle(
+  sb: Sandbox,
+  cwd: string,
+  args: string[],
+  env?: Record<string, string>,
+): Promise<OracleRun> {
+  const run = await oracleJson(args, sb.dir, env === undefined ? { cwd } : { cwd, env })
   const body = run.json as { root?: OracleRoot | null; status?: OracleDiagnostic[] }
   return {
     exitCode: run.exitCode,

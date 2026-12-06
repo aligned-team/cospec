@@ -103,7 +103,9 @@ const workingSetPostCondition: PostCondition = (res) => {
 }
 
 export async function run(ctx: CommandContext): Promise<number> {
-  const root = await resolveRoot(ctx)
+  // The binary's `context` ends the process naturally on a root failure, so its degraded-probe
+  // warning reaches stderr in text mode too (design D3).
+  const root = await resolveRoot(ctx, { probeWarning: 'text' })
   const parsed = ctx.parsed!
   const codeWorkspace = flagValue(parsed, '--code-workspace')
   const force = hasFlag(parsed, '--force')

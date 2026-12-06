@@ -54,8 +54,17 @@ function typeItems(): { id: string; description: string }[] {
   }))
 }
 
+/**
+ * The root a completion reads. A failed selection prints nothing here (every failure is
+ * silent), so the `origin` probe that only names a store in that failure's message never
+ * runs: not on every Tab press, and never behind a wedged git (design D12).
+ */
+function completionRoot(ctx: CommandContext): Promise<ResolvedRoot> {
+  return resolveRoot(ctx, { probe: false })
+}
+
 async function changeItems(ctx: CommandContext): Promise<{ id: string; description: string }[]> {
-  const root = await resolveRoot(ctx)
+  const root = await completionRoot(ctx)
   const list = await openspecList(root)
   return list.changes.map((change) => ({
     id: change.name,
@@ -68,7 +77,7 @@ interface SpecsPayload {
 }
 
 async function specItems(ctx: CommandContext): Promise<{ id: string; description: string }[]> {
-  const root = await resolveRoot(ctx)
+  const root = await completionRoot(ctx)
   const result = await passthroughOpenspec(
     { command: ['list'], threaded: ['--json', ...root.storeArgs], args: ['--specs'] },
     { cwd: root.cwd },
@@ -83,7 +92,7 @@ async function specItems(ctx: CommandContext): Promise<{ id: string; description
 
 /** A root that holds an `openspec/` tree; outside one there is nothing to complete. */
 async function plannedRoot(ctx: CommandContext): Promise<ResolvedRoot> {
-  const root = await resolveRoot(ctx)
+  const root = await completionRoot(ctx)
   if (!existsSync(openspecDir(root.base))) throw new Error('no openspec root')
   return root
 }

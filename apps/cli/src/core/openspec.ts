@@ -105,6 +105,8 @@ export interface SpawnShape {
    * ends when this does. Omitted, the child's stdin is closed.
    */
   input?: ReadableStream<Uint8Array>
+  /** Variables set over the wrapped env for this one spawn (a private `XDG_DATA_HOME`). */
+  env?: Readonly<Record<string, string>>
 }
 
 /** Thrown when a wrapped call violates its declared expectations. */
@@ -317,7 +319,7 @@ async function spawnRaw(
     stdin: shape.input === undefined ? 'ignore' : 'pipe',
     stdout: 'pipe',
     stderr: 'pipe',
-    env: buildWrappedSpawnEnv(),
+    env: { ...buildWrappedSpawnEnv(), ...shape.env },
   })
   if (shape.input === undefined || proc.stdin === undefined) {
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -488,7 +490,11 @@ async function enforceRun(
  * never through here.
  */
 export async function runOpenspec(args: string[], opts: RunOptions): Promise<OpenspecResult> {
-  const result = await spawnOpenspec(args, opts.cwd, { preload: opts.preload, input: opts.input })
+  const result = await spawnOpenspec(args, opts.cwd, {
+    preload: opts.preload,
+    input: opts.input,
+    env: opts.env,
+  })
   if (opts.expect) await enforceRun(args, result, opts.expect)
   return result
 }
@@ -503,7 +509,11 @@ export async function runOpenspec(args: string[], opts: RunOptions): Promise<Ope
  * other outcome is `runOpenspec`'s.
  */
 export async function runOpenspecJson(args: string[], opts: RunOptions): Promise<OpenspecResult> {
-  const result = await spawnOpenspec(args, opts.cwd, { preload: opts.preload, input: opts.input })
+  const result = await spawnOpenspec(args, opts.cwd, {
+    preload: opts.preload,
+    input: opts.input,
+    env: opts.env,
+  })
   if (result.exitCode === 1 && isTextFailure(result)) throw new OpenspecTextFailure(result)
   if (opts.expect) await enforceRun(args, result, opts.expect)
   return result
