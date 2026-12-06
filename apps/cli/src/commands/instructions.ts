@@ -18,14 +18,14 @@ import type { CommandContext } from '../cli.ts'
 import { isCospecType } from '../core/change.ts'
 import { commandRow, flagValue, hasFlag, parseCommandArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
-import { isParseRejection, relayStorePathRefusal } from '../core/forward-relay.ts'
+import { relayStorePathRefusal, relayTextFailure } from '../core/forward-relay.ts'
 import {
   type InstructionsDocument,
   renderInstructionsText,
   respellBuiltInSchemaLines,
   respellInstructionsDocument,
 } from '../core/instructions-render.ts'
-import { type OpenspecResult, runOpenspec } from '../core/openspec.ts'
+import { isTextFailure, type OpenspecResult, runOpenspecJson } from '../core/openspec.ts'
 import {
   callPassthrough,
   type CommandField,
@@ -131,8 +131,9 @@ interface FailureStatus {
 
 /**
  * A failed call's answer, from the binary's own failure document: the
- * `--store-path` refusal and commander's parse refusal (both before any
- * document, the same in either mode) are relayed as cospec relays them;
+ * `--store-path` refusal and any failure the binary answers in text (commander's
+ * parse refusal, before any document, the same in either mode) are relayed as
+ * cospec relays them;
  * otherwise the document has `FAILURE_FIELDS` spelled through cospec and is
  * re-printed under `--json`, or rendered as the binary's `failWithError`
  * renders it in text — `✖ Error: <message>` and, when the status carries
@@ -144,10 +145,7 @@ interface FailureStatus {
 function relayFailure(ctx: CommandContext, result: OpenspecResult, spinner: string): number {
   const refused = relayStorePathRefusal(result, ctx.flags.json)
   if (refused !== undefined) return refused
-  if (isParseRejection(result)) {
-    process.stderr.write(result.stderr)
-    return EXIT.failure
-  }
+  if (isTextFailure(result)) return relayTextFailure(result)
   const doc = respellCommandFields(JSON.parse(result.stdout) as unknown, FAILURE_FIELDS)
   if (ctx.flags.json) {
     process.stdout.write(renderJsonDocument(doc))
@@ -184,7 +182,7 @@ function failureStatus(doc: unknown): FailureStatus {
  */
 async function resolvesFromPackage(schemaName: string, cwd: string): Promise<boolean> {
   if (isCospecType(schemaName)) return false
-  const which = await runOpenspec(['schema', 'which', schemaName, '--json'], {
+  const which = await runOpenspecJson(['schema', 'which', schemaName, '--json'], {
     cwd,
     expect: {
       exitCodes: [0],

@@ -41,11 +41,14 @@ import {
 } from '../core/change.ts'
 import { flagValue, hasFlag } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
+import { relayTextFailure } from '../core/forward-relay.ts'
 import { artifactOutputExists } from '../core/glob.ts'
 import {
+  isTextFailure,
   openspecBelow,
   OpenspecCallError,
   passthroughOpenspec,
+  rejectTextFailure,
   type Root,
   wrappedCallLabel,
   wrappedOpenspecVersion,
@@ -97,13 +100,11 @@ async function runSpecs(ctx: CommandContext, root: Root): Promise<number> {
     throw err
   }
 
-  let parsed: OpenspecListSpecsJson
-  try {
-    parsed = JSON.parse(result.stdout) as OpenspecListSpecsJson
-  } catch {
-    process.stderr.write('cospec: could not parse JSON from: openspec list --specs --json\n')
-    return EXIT.failure
-  }
+  // A failure the binary answered in text has no document to parse: its reason is the answer.
+  if (isTextFailure(result)) return relayTextFailure(result)
+
+  // `passthroughOpenspec` has already required one JSON document on stdout.
+  const parsed = JSON.parse(result.stdout) as OpenspecListSpecsJson
 
   // A read the binary refuses (an unreadable capability directory) is its
   // answer, relayed: its document under `--json`, else its message and fix.
@@ -365,13 +366,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * The one delegated `openspec list --json` call (design D6). Its failure
- * document (`status`, exit 1) is an answer, not a violation; anything but one
- * document carrying `changes` or `status` is.
+ * document (`status`, exit 1) is an answer, not a violation, and so is a
+ * failure it answers in text (`rejectTextFailure`, relayed by the command);
+ * anything but one document carrying `changes` or `status` is.
  */
 async function delegatedList(root: Root, args: string[]): Promise<Record<string, unknown>> {
   const label = wrappedCallLabel(['list', '--json', ...root.storeArgs, ...args])
   let doc: Record<string, unknown> | undefined
-  await passthroughOpenspec(
+  const answered = await passthroughOpenspec(
     { command: ['list'], threaded: ['--json', ...root.storeArgs], args },
     {
       cwd: root.cwd,
@@ -393,6 +395,8 @@ async function delegatedList(root: Root, args: string[]): Promise<Record<string,
       },
     },
   )
+  // A failure the binary answered in text has no document: its reason is the answer.
+  rejectTextFailure(answered)
   return doc!
 }
 

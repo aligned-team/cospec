@@ -22,12 +22,14 @@ import {
 } from './core/command-table.ts'
 import { offerCompletionTip } from './core/completion-tip.ts'
 import { EXIT } from './core/exit.ts'
+import { relayTextFailure } from './core/forward-relay.ts'
 import {
   commandHelpText,
   offeredSubcommands,
   programHelpText,
   subcommandHelpText,
 } from './core/help-text.ts'
+import { OpenspecTextFailure } from './core/openspec.ts'
 import { isRelayedParseRefusal } from './core/parse-rejection.ts'
 import { rootSelectionDocument, RootSelectionError } from './core/root.ts'
 
@@ -508,6 +510,9 @@ async function runCommand(row: CommandRow, call: CommandCall, state: GlobalState
   try {
     code = await mod.run(ctx)
   } catch (error) {
+    // A wrapped `--json` call the binary answered in text, which no command handled
+    // itself, is that answer relayed (`relayTextFailure`), never a wrapper error.
+    if (error instanceof OpenspecTextFailure) return relayTextFailure(error.result)
     // A `--json` caller is owed one document for a resolver hard-error too;
     // every other failure keeps the top-level prose.
     if (!(state.json && error instanceof RootSelectionError)) throw error

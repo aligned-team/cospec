@@ -57,7 +57,6 @@ import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
 import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
-  OpenspecCallError,
   type OpenspecResult,
   passthroughOpenspec,
   resolveOpenspec,
@@ -260,9 +259,7 @@ const PROFILE_NEXT_STEP = ['config/profile-applied'] as const
  */
 async function runPiped(ctx: CommandContext, call: ConfigCall): Promise<number> {
   const result = await forwardCall(() =>
-    refusedOnStderr(() =>
-      passthroughOpenspec(call.wrapped, { cwd: ctx.cwd, expect: CONFIG_EXPECT }),
-    ),
+    passthroughOpenspec(call.wrapped, { cwd: ctx.cwd, expect: CONFIG_EXPECT }),
   )
   // Ahead of the cospec-owned envelopes: the binary's `--store-path` refusal
   // is answered with cospec's redirect, and commander's parse rejection
@@ -327,23 +324,6 @@ async function runPiped(ctx: CommandContext, call: ConfigCall): Promise<number> 
   if (ok)
     for (const note of precedenceNotes(call.sub, call.subArgs)) process.stderr.write(`${note}\n`)
   return ok ? EXIT.success : EXIT.failure
-}
-
-/**
- * A `config list --json` the binary refuses before its action runs
- * (`--scope project`): exit 1, nothing on stdout and its reason on stderr.
- * That is its answer to relay, not the unparseable document the `--json`
- * enforcement reads it as; every other violation still throws.
- */
-async function refusedOnStderr(call: () => Promise<OpenspecResult>): Promise<OpenspecResult> {
-  try {
-    return await call()
-  } catch (err) {
-    if (!(err instanceof OpenspecCallError)) throw err
-    const { exitCode, stdout, stderr } = err.result
-    if (exitCode === 1 && stdout.trim().length === 0 && stderr.length > 0) return err.result
-    throw err
-  }
 }
 
 /**

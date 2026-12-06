@@ -38,7 +38,12 @@ import {
   readOpenspecYaml,
 } from '../core/change.ts'
 import { EXIT } from '../core/exit.ts'
-import { passthroughOpenspec, type Root, wrappedCallLabel } from '../core/openspec.ts'
+import {
+  passthroughOpenspec,
+  rejectTextFailure,
+  type Root,
+  wrappedCallLabel,
+} from '../core/openspec.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { resolveRoot } from '../core/root.ts'
 import { artifactRequires, type CospecType, TYPE_ARTIFACTS } from '../core/rules/type-facts.ts'
@@ -135,7 +140,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** One delegated `<command> --json` call whose answer is one JSON object, failure documents included. */
+/**
+ * One delegated `<command> --json` call whose answer is one JSON object, failure documents
+ * included; a failure the binary answers in text throws `OpenspecTextFailure`.
+ */
 async function delegatedJson(
   root: Root,
   command: string,
@@ -143,7 +151,7 @@ async function delegatedJson(
 ): Promise<Record<string, unknown>> {
   const label = wrappedCallLabel([command, '--json', ...root.storeArgs, ...args])
   let doc: Record<string, unknown> | undefined
-  await passthroughOpenspec(
+  const answered = await passthroughOpenspec(
     { command: [command], threaded: ['--json', ...root.storeArgs], args },
     {
       cwd: root.cwd,
@@ -163,6 +171,8 @@ async function delegatedJson(
       },
     },
   )
+  // A failure the binary answered in text has no document: its reason is the answer.
+  rejectTextFailure(answered)
   return doc!
 }
 

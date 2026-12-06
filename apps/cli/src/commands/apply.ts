@@ -32,11 +32,13 @@ import {
 import { hasFlag } from '../core/command-table.ts'
 import { answeringErrno } from '../core/errno.ts'
 import { EXIT } from '../core/exit.ts'
+import { relayTextFailure } from '../core/forward-relay.ts'
 import { respellInstructionsDocument } from '../core/instructions-render.ts'
 import {
   type ApplyInstructionsJson,
   openspecApplyInstructions,
   OpenspecCallError,
+  OpenspecTextFailure,
   type Root,
   type StatusDiagnostic,
 } from '../core/openspec.ts'
@@ -399,6 +401,8 @@ async function applyInstructions(
   try {
     answer = await openspecApplyInstructions(root, change.id)
   } catch (err) {
+    // A failure the binary answered in text is its answer, relayed as it printed it.
+    if (err instanceof OpenspecTextFailure) return relayTextFailure(err.result)
     const msg = err instanceof OpenspecCallError ? err.message : (err as Error).message
     return earlyExit(ctx, `cospec apply: ${msg}\n`, msg, undefined, warnings)
   }

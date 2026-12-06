@@ -7,10 +7,18 @@ import type { CommandContext } from '../../../src/cli.ts'
 import {
   enforcePassthroughJson,
   isOpenspecErrorStatus,
+  isTextFailure,
+  openspecArtifactInstructions,
   OpenspecCallError,
+  openspecList,
   type OpenspecResult,
+  openspecStatus,
+  openspecStoreList,
+  OpenspecTextFailure,
   passthroughOpenspec,
   PINNED_OPENSPEC_VERSION,
+  rejectTextFailure,
+  runOpenspecJson,
   stripSuppressedStderr,
   suppressRelayedStderrLine,
 } from '../../../src/core/openspec.ts'
@@ -92,35 +100,48 @@ describe('enforcePassthroughJson', () => {
     expect(out.stdout).toBe(stdout)
   })
 
-  test('textFailure relays a failed call with empty stdout as it is', () => {
-    const failed = result({
-      stdout: '',
-      stderr: "✖ Error: Schema 'nope' not found.\n",
-      exitCode: 1,
-    })
-    expect(enforcePassthroughJson('openspec templates --json', failed, true)).toEqual(failed)
-    expect(() => enforcePassthroughJson('openspec templates --json', failed)).toThrow(
-      OpenspecCallError,
-    )
-  })
+  describe('a failure the binary answers in text', () => {
+    const LABEL = 'openspec schema which --json'
+    const refusal = 'Error: Schema name is required (or use --all to list all schemas)\n'
 
-  test('textFailure still holds a success, and a failure that printed stdout, to one document', () => {
-    for (const exitCode of [0, 1]) {
+    test('a non-zero exit with nothing on stdout and a diagnostic on stderr is relayed as it is', () => {
+      for (const exitCode of [1, 2]) {
+        const failed = result({ stdout: '', stderr: refusal, exitCode })
+        expect(enforcePassthroughJson(LABEL, failed)).toEqual(failed)
+      }
+    })
+
+    test('a stdout of only whitespace is nothing on stdout', () => {
+      const failed = result({ stdout: '\n', stderr: refusal, exitCode: 1 })
+      expect(enforcePassthroughJson(LABEL, failed)).toEqual(failed)
+    })
+
+    test('an exit 0 with empty stdout is a violation, whatever stderr says', () => {
+      for (const stderr of ['', refusal])
+        expect(() =>
+          enforcePassthroughJson(LABEL, result({ stdout: '', stderr, exitCode: 0 })),
+        ).toThrow(/did not emit a single parseable JSON document/)
+    })
+
+    test('a failure that printed stdout which is not one document is a violation', () => {
+      for (const stdout of ['x', '{"a":1}{"b":2}', '{"partial":'])
+        expect(() =>
+          enforcePassthroughJson(LABEL, result({ stdout, stderr: refusal, exitCode: 1 })),
+        ).toThrow(/did not emit a single parseable JSON document/)
+    })
+
+    test('a failure that printed nothing on either stream is a violation', () => {
+      for (const stderr of ['', '\n'])
+        expect(() =>
+          enforcePassthroughJson(LABEL, result({ stdout: '', stderr, exitCode: 1 })),
+        ).toThrow(/did not emit a single parseable JSON document/)
+    })
+
+    test('a success that is not one document is a violation', () => {
       expect(() =>
-        enforcePassthroughJson(
-          'openspec templates --json',
-          result({ stdout: 'x', exitCode }),
-          true,
-        ),
-      ).toThrow(/did not emit a single parseable JSON document/)
-    }
-    expect(() =>
-      enforcePassthroughJson(
-        'openspec templates --json',
-        result({ stdout: '', exitCode: 0 }),
-        true,
-      ),
-    ).toThrow(/did not emit a single parseable JSON document/)
+        enforcePassthroughJson(LABEL, result({ stdout: 'not json', stderr: refusal, exitCode: 0 })),
+      ).toThrow(OpenspecCallError)
+    })
   })
 
   test('does not re-normalize an already-nonzero exit code carrying the envelope', () => {
@@ -210,6 +231,30 @@ describe('passthroughOpenspec (stubbed spawn)', () => {
     })
   })
 
+  test('a --json call the binary fails in text is returned as its answer, stderr intact', async () => {
+    const stderr =
+      'Note: Schema commands are experimental and may change.\n' +
+      'Error: Schema name is required (or use --all to list all schemas)\n'
+    await withStubbedSpawn({ stdout: '', stderr, exitCode: 1 }, async () => {
+      const res = await passthroughOpenspec(
+        { command: ['schema', 'which'], threaded: ['--json'] },
+        { cwd: '/repo' },
+      )
+      expect(res).toEqual({ stdout: '', stderr, exitCode: 1 })
+    })
+  })
+
+  test('a --json call that fails with nothing on either stream still throws', async () => {
+    await withStubbedSpawn({ stdout: '', stderr: '', exitCode: 1 }, async () => {
+      await expect(
+        passthroughOpenspec(
+          { command: ['schema', 'which'], threaded: ['--json'] },
+          { cwd: '/repo' },
+        ),
+      ).rejects.toThrow(/did not emit a single parseable JSON document/)
+    })
+  })
+
   test('accepts the passthrough default exit-code allow-list [0, 1]', async () => {
     await withStubbedSpawn({ stdout: 'not found\n', exitCode: 1 }, async () => {
       const res = await passthroughOpenspec({ command: ['show'], args: ['nope'] }, { cwd: '/repo' })
@@ -283,6 +328,147 @@ describe('passthroughOpenspec (stubbed spawn)', () => {
       const res = await passthroughOpenspec({ command: ['show'], args: ['x'] }, { cwd: '/repo' })
       expect(res.exitCode).toBe(0)
       expect(res.stdout).toBe('human-readable text, not JSON\n')
+    })
+  })
+})
+
+describe('a failure the binary answers in text, for every caller of the wrapped binary', () => {
+  const text = { stdout: '', stderr: 'Error: nope\n', exitCode: 1 }
+
+  test('isTextFailure: a non-zero exit, nothing on stdout, a reason on stderr — a crash included', () => {
+    expect(isTextFailure(text)).toBe(true)
+    expect(isTextFailure({ ...text, stdout: '  \n' })).toBe(true)
+    // An uncaught exception has exactly these signals, and is relayed as the binary printed it.
+    expect(
+      isTextFailure({
+        ...text,
+        stderr:
+          "TypeError: Cannot read properties of undefined (reading 'path')\n    at x (y.js:1:2)\n",
+      }),
+    ).toBe(true)
+    expect(isTextFailure({ ...text, exitCode: 0 })).toBe(false)
+    expect(isTextFailure({ ...text, stderr: ' \n' })).toBe(false)
+    expect(isTextFailure({ ...text, stdout: '{"a":1}' })).toBe(false)
+  })
+
+  test('rejectTextFailure returns a document answer and throws the reason for a text answer', () => {
+    const ok = result({ stdout: '{}' })
+    expect(rejectTextFailure(ok)).toBe(ok)
+    const failed = result({
+      ...text,
+      stderr: 'Error: nope\nUse --force to overwrite or "openspec schema fork" to copy\n',
+    })
+    let thrown: unknown
+    try {
+      rejectTextFailure(failed)
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(OpenspecTextFailure)
+    expect(thrown).toBeInstanceOf(OpenspecCallError)
+    expect((thrown as OpenspecTextFailure).result).toBe(failed)
+    // The message is the binary's reason, its bare `openspec` remedy spelled `cospec`.
+    expect((thrown as Error).message).toBe(
+      'Error: nope\nUse --force to overwrite or "cospec schema fork" to copy',
+    )
+  })
+
+  test('runOpenspecJson throws OpenspecTextFailure before any exit-code or post-condition check', async () => {
+    await withStubbedSpawn(text, async () => {
+      const err = await runOpenspecJson(['status', '--json'], {
+        cwd: '/repo',
+        expect: { exitCodes: [0], postCondition: () => 'a post-condition must not see it' },
+      }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(OpenspecTextFailure)
+      expect((err as Error).message).toBe('Error: nope')
+    })
+  })
+
+  test('runOpenspecJson leaves every other outcome to the declared expectation', async () => {
+    // exit 0 with nothing on stdout: no text failure, the post-condition decides
+    await withStubbedSpawn({ stdout: '', stderr: 'noise\n', exitCode: 0 }, async () => {
+      await expect(
+        runOpenspecJson(['list', '--json'], {
+          cwd: '/repo',
+          expect: { postCondition: () => 'printed no document' },
+        }),
+      ).rejects.toThrow('printed no document')
+    })
+    // another non-zero code is the exit-code violation it always was, not a relayed answer
+    await withStubbedSpawn({ ...text, exitCode: 2 }, async () => {
+      const err = await runOpenspecJson(['list', '--json'], {
+        cwd: '/repo',
+        expect: { exitCodes: [0, 1] },
+      }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(OpenspecCallError)
+      expect(err).not.toBeInstanceOf(OpenspecTextFailure)
+    })
+    // a silent exit 1 says nothing, so it is a violation of the exit-code list
+    await withStubbedSpawn({ stdout: '', stderr: '', exitCode: 1 }, async () => {
+      const err = await runOpenspecJson(['list', '--json'], {
+        cwd: '/repo',
+        expect: { exitCodes: [0] },
+      }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(OpenspecCallError)
+      expect(err).not.toBeInstanceOf(OpenspecTextFailure)
+    })
+    // a document passes through untouched
+    await withStubbedSpawn({ stdout: '{"a":1}', exitCode: 0 }, async () => {
+      const res = await runOpenspecJson(['list', '--json'], { cwd: '/repo', expect: {} })
+      expect(res.stdout).toBe('{"a":1}')
+    })
+  })
+
+  test('every typed --json read throws the binary reason, never a wrapper error', async () => {
+    const root = { cwd: '/repo', base: '/repo', storeArgs: [] }
+    const reads: [string, () => Promise<unknown>][] = [
+      ['openspecStoreList', () => openspecStoreList('/repo')],
+      ['openspecStatus', () => openspecStatus(root, 'c1')],
+      ['openspecList', () => openspecList(root)],
+      ['openspecArtifactInstructions', () => openspecArtifactInstructions(root, 'proposal', 'c1')],
+    ]
+    for (const [name, read] of reads)
+      await withStubbedSpawn(text, async () => {
+        const err = await read().catch((e: unknown) => e)
+        expect(err, name).toBeInstanceOf(OpenspecTextFailure)
+        expect((err as Error).message, name).toBe('Error: nope')
+      })
+  })
+
+  test('a crash (an uncaught exception, exit 1, a stack on stderr) is relayed as printed, an exit-0 abort is not', async () => {
+    const stack =
+      "TypeError: Cannot read properties of undefined (reading 'path')\n    at schemaWhichCommand (schema.js:440:28)\n"
+    await withStubbedSpawn({ stdout: '', stderr: stack, exitCode: 1 }, async () => {
+      const res = await passthroughOpenspec(
+        { command: ['schema', 'which'], threaded: ['--json'], args: ['spec-driven'] },
+        { cwd: '/repo' },
+      )
+      expect(res).toEqual({ stdout: '', stderr: stack, exitCode: 1 })
+    })
+    // The same text with exit 0 is OpenSpec aborting without failing: no document, a violation.
+    await withStubbedSpawn({ stdout: '', stderr: stack, exitCode: 0 }, async () => {
+      await expect(
+        passthroughOpenspec(
+          { command: ['schema', 'which'], threaded: ['--json'], args: ['spec-driven'] },
+          { cwd: '/repo' },
+        ),
+      ).rejects.toThrow(/did not emit a single parseable JSON document/)
+    })
+  })
+
+  test('a threaded --json passthrough skips the caller post-condition for a text failure, a non-JSON one does not', async () => {
+    await withStubbedSpawn(text, async () => {
+      const res = await passthroughOpenspec(
+        { command: ['list'], threaded: ['--json'] },
+        { cwd: '/repo', expect: { postCondition: () => 'wants a document' } },
+      )
+      expect(res).toEqual(text)
+      await expect(
+        passthroughOpenspec(
+          { command: ['list'] },
+          { cwd: '/repo', expect: { postCondition: () => 'wants a document' } },
+        ),
+      ).rejects.toThrow('wants a document')
     })
   })
 })

@@ -36,7 +36,7 @@ import {
   isOpenspecErrorStatus,
   openspecBelow,
   type Root,
-  runOpenspec,
+  runOpenspecJson,
   type StatusDiagnostic,
   threadedArgv,
   wrappedCallLabel,
@@ -858,7 +858,7 @@ async function delegate(root: Root, args: string[]): Promise<Delegated> {
   )
   const label = wrappedCallLabel(argv)
   let answer: Delegated | undefined
-  await runOpenspec(argv, {
+  await runOpenspecJson(argv, {
     cwd: root.cwd,
     expect: {
       exitCodes: [0, 1],
@@ -1229,7 +1229,7 @@ async function validateArchived(root: Root): Promise<ArchivedAnswer> {
   )
   const label = wrappedCallLabel(args)
   let answer: ArchivedAnswer | undefined
-  await runOpenspec(args, {
+  await runOpenspecJson(args, {
     cwd: root.cwd,
     expect: {
       exitCodes: [0, 1],

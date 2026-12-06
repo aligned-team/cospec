@@ -173,6 +173,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/install.test.ts': { reads: ['scripts/install/install.sh'] },
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
+  'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
   'test/integration/verification-format.test.ts': { reads: ['bunfig.toml'] },
   'test/unit/core/engines-floor.test.ts': { reads: ['apps/cli/package.json', 'mise.toml'] },
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
@@ -219,6 +220,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/core/scenario-gate.test.ts': { reads: ['apps/cli/src/commands/*.ts'] },
   'test/unit/docs/table-shape.test.ts': { reads: ['docs/**/*.md', 'apps/docs/**/*.md'] },
   'test/unit/docs/opt-out-docs.test.ts': { reads: ['apps/docs/**/*.md'] },
+  'test/unit/core/json-callers.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/core/opt-out-readers.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/install-ps1-ci.test.ts': {
     reads: [

@@ -157,8 +157,9 @@ command. :::
 `--all` plus a positional change name) fails with
 `The --all and --change options are mutually exclusive.` — as a plain stderr
 line, exit `1`, without `--json`; as
-`{ "changes": [], "root": null, "error": "..." }` on stdout, exit `1`, with
-`--json`. On success, `--all`'s `--json` shape is
+`{ "changes": [], "root": null, "status": [{ "severity": "error", "code": "change_error", "message": "..." }], "error": "..." }`
+on stdout (OpenSpec's `status` diagnostic beside cospec's own `error`), exit
+`1`, with `--json`. On success, `--all`'s `--json` shape is
 `{ changes: ChangeEntry[], root: { path, source } }`, where each entry is the
 shape a single `cospec status --change <id> --json` emits, less its `root` (or
 `{ change, error }` plus OpenSpec's `changeName`/`status` if that one change's
@@ -223,14 +224,26 @@ deny-list, and stdout/stderr relayed as OpenSpec wrote them, its own remedies
 spelled `cospec` (see [Unknown options](#unknown-options)) — and, when you pass
 `--json`, guarantees exactly one JSON document on stdout (never a stack trace,
 even on failure) so a script or agent reading the output can always parse it.
-The exceptions are where OpenSpec itself answers in text: a failed
-`cospec templates --json` (an unknown `--schema`, say) relays OpenSpec's
-`✖ Error: …` line on stderr and exits `1` with nothing on stdout, exactly as
-`openspec templates --json` does, and so does a forwarded command's refused
-argument (`--bogus`), which is OpenSpec's own parse refusal. None of this
-changes what the commands _do_ — `show`, `schemas`, `schema`, `templates`, and
-`config`'s own key semantics in particular are genuinely OpenSpec's own job, and
-their full semantics live on
+The one exception is where OpenSpec itself answers in text: a `--json` call it
+fails with a plain error — `cospec schema which --json` with no name, a failed
+`cospec templates --json` (an unknown `--schema`, say), a forwarded command's
+refused argument (`--bogus`, OpenSpec's own parse refusal) — is relayed as
+OpenSpec answers it: its `Error: …` line on stderr (its remedies spelled
+`cospec`), exit `1`, nothing on stdout, exactly as the `openspec` equivalent
+does. The same holds for every cospec command that asks OpenSpec for `--json`
+and reads the answer (`list`, `status`, `view`, `validate`, `archive`,
+`sync-specs`, `apply`, `instructions`, `new`, `store`), not only the
+passthroughs. Two commands answer differently on purpose: `cospec doctor`
+reports OpenSpec's reason as a finding inside its own report, and the hidden
+`__complete` stays silent on every failure. `new`'s own refusals, and a refusal
+OpenSpec answers with a document, keep cospec's refusal shape. The streams
+cannot tell a refusal from a crash, so if OpenSpec itself crashes — an uncaught
+exception, its stack trace on stderr and nothing on stdout — that too is relayed
+as OpenSpec printed it. A call that fails with nothing on either stream, or
+whose stdout is not one document, is still reported as a failed wrapped call.
+None of this changes what the commands _do_ — `show`, `schemas`, `schema`,
+`templates`, and `config`'s own key semantics in particular are genuinely
+OpenSpec's own job, and their full semantics live on
 [OpenSpec's command reference](https://github.com/Fission-AI/OpenSpec/blob/main/docs/commands.md)
 — it only guarantees they fail predictably instead of silently.
 

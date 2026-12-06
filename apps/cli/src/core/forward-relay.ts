@@ -18,10 +18,12 @@ import {
 } from './command-table.ts'
 import { EXIT } from './exit.ts'
 import {
+  isTextFailure,
   OpenspecCallError,
   type OpenspecResult,
   passthroughOpenspec,
   type PostCondition,
+  stripSuppressedStderr,
 } from './openspec.ts'
 import { isParseRejection } from './parse-rejection.ts'
 import { respellRemedies } from './remedies.ts'
@@ -30,8 +32,10 @@ export { isParseRejection }
 
 /**
  * Runs a forward row's wrapped call, returning the binary's parse rejection
- * as an ordinary result instead of the `OpenspecCallError` a `--json` call
- * raises for it. Every other violation still throws.
+ * as an ordinary result when a caller's own declared expectation (exit codes,
+ * post-condition) rejected it. A `--json` call needs no help: the passthrough
+ * returns a failure the binary answered in text (`isTextFailure`) itself. Every
+ * other violation still throws.
  */
 export async function forwardCall(call: () => Promise<OpenspecResult>): Promise<OpenspecResult> {
   try {
@@ -72,10 +76,25 @@ export function relayStorePathRefusal(result: OpenspecResult, json: boolean): nu
 export function relayRespelled(result: OpenspecResult, json: boolean): number {
   const refused = relayStorePathRefusal(result, json)
   if (refused !== undefined) return refused
+  if (isTextFailure(result)) return relayTextFailure(result)
   const relay = result.exitCode === 0 ? (text: string) => text : respellRemedies
   if (result.stdout.length > 0) process.stdout.write(relay(result.stdout))
   if (result.stderr.length > 0) process.stderr.write(relay(result.stderr))
   return result.exitCode === 0 ? EXIT.success : EXIT.failure
+}
+
+/**
+ * The one answer to a failure the binary gave in text (`isTextFailure`: exit 1,
+ * nothing on stdout, its reason on stderr), for every caller that asked the
+ * binary for `--json`: the reason, as the binary printed it with its bare
+ * `openspec` remedies spelled through cospec (`respellRemedies`), on stderr,
+ * and the binary's exit code (1). No cospec document and no wrapper error. A
+ * caller holding the result calls this directly; one that throws
+ * `OpenspecTextFailure` leaves it to `cli.ts`, which calls it.
+ */
+export function relayTextFailure(result: OpenspecResult): number {
+  process.stderr.write(respellRemedies(stripSuppressedStderr(result.stderr)))
+  return EXIT.failure
 }
 
 /**

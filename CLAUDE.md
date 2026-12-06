@@ -309,10 +309,20 @@ not lift its stricter gate), each entry stating why cospec's value wins.
 **Wrapped-call discipline** — every call into the wrapped binary declares its
 expected exit codes, a stdout deny-list, and an observable post-condition. Trust
 filesystem/JSON post-conditions, never exit codes alone (OpenSpec aborts with
-exit 0). Every spawn of it — piped (`spawnRaw`) or a handover (`preloadedArgv`)
-— runs behind the readdir preload (`core/readdir-preload.ts`), first on the
-argv, so it lists directories in Node's order; a new spawn path goes through one
-of those two. Those two also append `bunIsolationFlags()`
+exit 0). One rule covers every caller that asks the binary for `--json` — the
+passthroughs and the native commands that delegate a call — when it fails in
+text (non-zero exit, nothing on stdout, a diagnostic on stderr: `isTextFailure`
+in `core/openspec.ts`): the binary's reason, remedies through the allowlist, on
+stderr with its exit code, through `relayTextFailure`, with no per-command
+opt-in. `passthroughOpenspec` returns such a failure and `runOpenspecJson`
+throws it as `OpenspecTextFailure`, which `cli.ts` relays; a raw
+`runOpenspec`/`spawnOpenspec` is never handed `--json`. The three signals cannot
+tell a refusal from a crash, and a crash is relayed as printed; an exit-0 answer
+without its document, or a failure with nothing on either stream, is still a
+violation. Every spawn of it — piped (`spawnRaw`) or a handover
+(`preloadedArgv`) — runs behind the readdir preload (`core/readdir-preload.ts`),
+first on the argv, so it lists directories in Node's order; a new spawn path
+goes through one of those two. Those two also append `bunIsolationFlags()`
 (`core/bun-isolation.ts`: `--no-env-file`,
 `--config=<an empty cospec-written bunfig>` and `--no-install`) after the
 preloads, because Bun otherwise loads the project's `.env` files and

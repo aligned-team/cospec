@@ -34,7 +34,7 @@ import {
 import { flagValue, hasFlag } from '../core/command-table.ts'
 import { answeringErrno } from '../core/errno.ts'
 import { EXIT } from '../core/exit.ts'
-import { passthroughOpenspec, wrappedCallLabel } from '../core/openspec.ts'
+import { passthroughOpenspec, rejectTextFailure, wrappedCallLabel } from '../core/openspec.ts'
 import { respellRemedies, respellWholeRemedy } from '../core/remedies.ts'
 import type { ResolvedRoot } from '../core/root.ts'
 import {
@@ -832,8 +832,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * The one delegated `openspec status … --json` call an invocation makes
  * (design D4): the binary's own document for `args` (`--change <id>` or
  * `--all`), in the resolved root. Its failure document (`status`, exit 1)
- * is an answer, not a violation; anything but one document naming the change
- * (or the sweep) or carrying `status` is.
+ * is an answer, not a violation, and so is a failure it answers in text
+ * (`rejectTextFailure`, relayed by the command); anything but one document
+ * naming the change (or the sweep) or carrying `status` is.
  */
 async function delegatedStatus(
   root: ResolvedRoot,
@@ -842,7 +843,7 @@ async function delegatedStatus(
   const change = args[0] === '--change' ? args[1] : undefined
   const label = wrappedCallLabel(['status', '--json', ...root.storeArgs, ...args])
   let doc: Record<string, unknown> | undefined
-  await passthroughOpenspec(
+  const answered = await passthroughOpenspec(
     { command: ['status'], threaded: ['--json', ...root.storeArgs], args },
     {
       cwd: root.cwd,
@@ -866,6 +867,8 @@ async function delegatedStatus(
       },
     },
   )
+  // A failure the binary answered in text has no document: its reason is the answer.
+  rejectTextFailure(answered)
   return doc!
 }
 
@@ -962,10 +965,12 @@ async function status(ctx: CommandContext): Promise<number> {
       // Under --json the failure is a JSON envelope on stdout, never a bare
       // stderr line: a caller that asked for JSON must always get something
       // parseable, and openspec's own `--all`/`--change` mutex check is caught
-      // by a handler that honours --json the same way.
+      // by a handler that honours --json the same way: its `status` diagnostic,
+      // beside cospec's own `error` key.
       if (flags.json) {
+        const status = [{ severity: 'error', code: 'change_error', message: MUTEX_MESSAGE }]
         process.stdout.write(
-          `${JSON.stringify({ changes: [], root: null, error: MUTEX_MESSAGE }, null, 2)}\n`,
+          `${JSON.stringify({ changes: [], root: null, status, error: MUTEX_MESSAGE }, null, 2)}\n`,
         )
       } else {
         process.stderr.write(`cospec status: ${MUTEX_MESSAGE}\n`)

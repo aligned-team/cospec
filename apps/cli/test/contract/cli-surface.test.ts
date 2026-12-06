@@ -814,6 +814,22 @@ describe('1. the key oracle passes and keeps cospec keys', () => {
     expect(checkNativeKeys(cs.json, native, snapshot, STATUS_ALL_SPEC.identities)).toEqual([])
   })
 
+  test('1.4b status --json --change alpha --all: the mutex failure document carries the binary status', async () => {
+    const root = listFixture()
+    const argv = ['status', '--json', '--change', 'alpha', '--all']
+    const up = await upstreamJson(argv, root)
+    const cs = await oursJson(argv, root)
+    expect(up.exitCode).toBe(1)
+    expect(cs.exitCode).toBe(up.exitCode)
+    // The binary's keys (`changes`, `root`, `status`) are all there, equal; cospec's own `error` stays.
+    const spec: OracleSpec = {
+      identities: { 'status[]': { upstream: byKey('code'), cospec: byKey('code') } },
+    }
+    expect(compareDocuments(up.json, cs.json, spec).failures).toEqual([])
+    expect(cs.json).toHaveProperty('status')
+    expect((cs.json as Row).error).toBe('The --all and --change options are mutually exclusive.')
+  })
+
   test('1.5 validate alpha --json and validate --all --json', async () => {
     const root = listFixture()
     writeChange(root, 'delta-one', {
