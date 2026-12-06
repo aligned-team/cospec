@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 
 import { ptyRun, terminalText } from '../contract/support/pty.ts'
-import { cleanupAll, CLI_ENTRY, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
+import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/doctor.ts'
@@ -182,7 +182,7 @@ describe('the hint', () => {
     return r
   }
   const onTerminal = (r: Repo, ...args: string[]) =>
-    ptyRun([process.execPath, CLI_ENTRY, 'update', ...args], { cwd: r.dir, env: terminalEnv(r) })
+    ptyRun(entryArgv(['update', ...args]), { cwd: r.dir, env: terminalEnv(r) })
 
   test('a piped run prints no hint', async () => {
     const r = await undecided()

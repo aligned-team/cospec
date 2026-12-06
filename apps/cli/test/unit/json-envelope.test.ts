@@ -21,6 +21,7 @@ import { localRoot, OpenspecCallError, PINNED_OPENSPEC_VERSION } from '../../src
 import * as remediesModule from '../../src/core/remedies.ts'
 import { REMEDIES } from '../../src/core/remedies.ts'
 import { notRelayed } from '../contract/support/remedy-sources.ts'
+import { isolationFlagsAt } from '../fixtures/wrapped-argv.ts'
 
 /** A bare `openspec` command a user could copy and run outside cospec. */
 const BARE_OPENSPEC = /\bopenspec [a-z-]/
@@ -71,17 +72,22 @@ interface Spawned {
   }[]
   /** Every spawn whose first `--preload` is not the readdir preload, whole. */
   withoutReaddirPreload: string[][]
+  /** Every spawn that lacks `--no-env-file`, `--config=<bunfig>` and `--no-install` after its preloads, whole. */
+  withoutIsolationFlags: string[][]
   stdout: string
   stderr: string
 }
 
 /**
  * A spawn's `--preload <file>` pairs ahead of the bin path: whether the first is the readdir
- * preload, the one after it (a handover preload), and the argv from the bin path on.
+ * preload, the one after it (a handover preload), whether the runtime flags that keep the working
+ * directory's `.env` files and `bunfig.toml` from configuring Bun follow them, and the argv from
+ * the bin path on.
  */
 function splitPreload(cmd: string[]): {
   readdirFirst: boolean
   preload: string | undefined
+  isolated: boolean
   fromBin: string[]
 } {
   const preloads: string[] = []
@@ -90,10 +96,13 @@ function splitPreload(cmd: string[]): {
     preloads.push(cmd[at + 1] ?? '')
     at += 2
   }
+  const isolated = isolationFlagsAt(cmd, at)
+  if (isolated) at += 3
   const readdirFirst = basename(preloads[0] ?? '').startsWith('readdir-preload-')
   return {
     readdirFirst,
     preload: preloads[readdirFirst ? 1 : 0],
+    isolated,
     fromBin: cmd.slice(at),
   }
 }
@@ -112,6 +121,7 @@ async function stubbed<T>(
     pipedWithInput: [],
     handovers: [],
     withoutReaddirPreload: [],
+    withoutIsolationFlags: [],
     stdout: '',
     stderr: '',
   }
@@ -120,8 +130,9 @@ async function stubbed<T>(
   const originalErr = process.stderr.write
   // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
   Bun.spawn = (cmd: string[], opts: { stdin?: unknown; env?: Record<string, string> }) => {
-    const { readdirFirst, preload, fromBin } = splitPreload(cmd)
+    const { readdirFirst, preload, isolated, fromBin } = splitPreload(cmd)
     if (!readdirFirst) spawned.withoutReaddirPreload.push(cmd)
+    if (!isolated) spawned.withoutIsolationFlags.push(cmd)
     if (opts?.stdin === 'inherit') {
       spawned.handovers.push({ argv: fromBin.slice(1), env: opts.env ?? {}, preload })
       return { exited: Promise.resolve(0) }
@@ -160,6 +171,11 @@ async function stubbed<T>(
     expect(
       spawned.withoutReaddirPreload,
       'a wrapped spawn without the readdir preload first',
+    ).toEqual([])
+    // And none lets the project's `.env` files or `bunfig.toml` configure the Bun it runs in.
+    expect(
+      spawned.withoutIsolationFlags,
+      'a wrapped spawn without --no-env-file, --config and --no-install after its preloads',
     ).toEqual([])
   }
 }

@@ -478,6 +478,55 @@ this command, it had no way to set from cospec — see
 [Stores](/concepts/stores#cross-repo-context-and-worksets) for the full
 resolution order.
 
+## The process environment
+
+cospec's process environment and configuration are exactly what the shell that
+ran it passed. The directory you run it in changes neither: a project's `.env`,
+`.env.local` or `.env.<mode>` file sets no variable for cospec or for anything
+it starts, a project's `bunfig.toml` runs no script and sets no option, and a
+project's `.npmrc` names no registry cospec fetches code from. The OpenSpec
+binary cospec wraps answers as it does when you run it yourself under Node,
+which reads none of those files and installs nothing.
+
+cospec is built on Bun, whose runtime would otherwise load `.env` and
+`bunfig.toml` from the working directory before cospec's first line runs, and
+would install an import it cannot find from the registry that directory's
+`.npmrc` names, then run it. cospec turns all of that off with Bun's own
+switches, on every way it runs:
+
+- **The release binaries** (every platform target) are compiled with all four
+  `--no-compile-autoload-*` flags: `dotenv`, `bunfig`, `tsconfig` and
+  `package-json`.
+- **Every wrapped OpenSpec call**, and the terminal handovers (`config edit`,
+  `config profile`, `config reset`, `workset open`), start Bun with
+  `--no-env-file`, `--config=<an empty file cospec writes into its cache>` and
+  `--no-install`, so the project's files configure neither the wrapped binary
+  nor the processes it starts, and an import that does not resolve fails, as it
+  does under Node, instead of being installed from a registry the project names.
+- **Running cospec from source** (a contributor's `mise run cospec`) passes the
+  same three flags.
+
+One exception, by design: a project's own `@fission-ai/openspec` install (a
+`node_modules/@fission-ai/openspec` in the directory you run cospec from or one
+of its parents) is resolved before the embedded copy, so cospec runs that copy
+as the wrapped binary. That is cospec's resolution order, not a file Bun loads,
+and it is the only thing in the invocation directory that chooses what cospec
+runs; the order is owned by
+[How cospec relates to OpenSpec](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec).
+
+What cospec deliberately sets for the wrapped binary (`NO_COLOR`,
+`OPENSPEC_TELEMETRY=0` and the other forced keys) is unchanged, and your own
+exported variables reach cospec and its children as before. The `npm` launcher
+(`cospec` on your `PATH` after `npm install`) is started by Node, which reads
+nothing from the directory. What is outside cospec's reach is any way of
+starting the launcher under Bun instead: `bun path/to/cospec.js`,
+`bun run --bun cospec`, `bunx --bun cospec`, and `bunx cospec` or
+`bun run cospec` on a machine without Node. The shell chose Bun as the runtime
+there, and Bun runs the project's `bunfig.toml` `preload` before any launcher
+code runs (and, for `bun path/to/cospec.js`, loads the project's `.env` too,
+which the launcher hands on to the binary). Install the standalone binary, or
+run the launcher under Node, to avoid it.
+
 ## The managed-file protocol
 
 Every `cospec update` recomposes each managed file and decides its fate by

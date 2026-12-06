@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { writeEmptyBunfigInto } from '../../src/core/bun-isolation.ts'
 import { writeReaddirPreloadInto } from '../../src/core/readdir-preload.ts'
 import { respellRemedies } from '../../src/core/remedies.ts'
 import { cleanupAll, cospec, hashTree, mkTempRepo, type SpawnResult } from '../fixtures/support.ts'
@@ -738,13 +739,15 @@ function runUncached(argv: string[], root: string): Promise<SpawnResult> {
 }
 
 /**
- * The fixture's tree with cospec's cache already holding the readdir preload, as
- * after any earlier cospec run: a forward row (`schemas`) asks the binary in a
- * scratch directory before it refuses, and that spawn finds the preload in place
- * instead of writing it, so the tree still shows any write the refusal makes.
+ * The fixture's tree with cospec's cache already holding the readdir preload and the empty
+ * bunfig every wrapped spawn names, as after any earlier cospec run: a forward row (`schemas`)
+ * asks the binary in a scratch directory before it refuses, and that spawn finds both in place
+ * instead of writing them, so the tree still shows any write the refusal makes.
  */
 function warmTree(root: string): Record<string, string> {
-  writeReaddirPreloadInto(join(oracleEnv(root).XDG_CACHE_HOME!, 'cospec'))
+  const cache = join(oracleEnv(root).XDG_CACHE_HOME!, 'cospec')
+  writeReaddirPreloadInto(cache)
+  writeEmptyBunfigInto(cache)
   return hashTree(root)
 }
 

@@ -1,0 +1,4 @@
+# An empty bunfig. Every run of cospec from source passes `--no-env-file
+# --config=<this file>` to Bun, so the working directory's `.env` files and
+# `bunfig.toml` — a project's, not this repository's — configure nothing and run
+# no code. Keep it free of keys. See apps/cli/src/core/bun-isolation.ts.

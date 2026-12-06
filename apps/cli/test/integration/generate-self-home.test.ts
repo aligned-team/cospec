@@ -182,7 +182,12 @@ describe('generate-self runs off the real home', () => {
         Object.fromEntries(ISOLATED.map((name) => [name, scratch])),
       )
       expect(seen.ENTRIES).toBe('0')
-      expect(seen.ARGS).toBe('run apps/cli/src/index.ts -- update --check')
+      // Bun's own flags keep the directory the script runs in from configuring the run (a `.env`,
+      // `bunfig.toml` or `.npmrc` there): `--no-env-file`, the repository's empty bunfig and
+      // `--no-install`.
+      expect(seen.ARGS).toBe(
+        `--no-env-file --config=${join(REPO_ROOT, 'bunfig.empty.toml')} --no-install run apps/cli/src/index.ts -- update --check`,
+      )
       // The completion tip is off, and no oh-my-zsh root from the host reaches the run.
       expect(seen.OPENSPEC_NO_COMPLETIONS).toBe('1')
       expect(seen.ZSH_SET).toBe('')

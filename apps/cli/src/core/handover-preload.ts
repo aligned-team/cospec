@@ -42,6 +42,7 @@
 // handover whose output reader has exited carries on and exits as the binary
 // leaves it.
 
+import { bunIsolationFlags } from './bun-isolation.ts'
 import { materializePreload, type PreloadFile, writePreloadInto } from './preload-file.ts'
 import { readdirPreload } from './readdir-preload.ts'
 
@@ -107,7 +108,8 @@ export function handoverPreload(): string {
 /**
  * The argv that runs `bin` with `argv` under the current executable's Bun: the
  * readdir preload first (it must patch `fs` before anything imports it), then
- * the handover preload.
+ * the handover preload, then the flags that keep the working directory's `.env`
+ * files and `bunfig.toml` from configuring that Bun (`bun-isolation.ts`).
  */
 export function preloadedArgv(bin: string, argv: readonly string[]): string[] {
   return [
@@ -116,6 +118,7 @@ export function preloadedArgv(bin: string, argv: readonly string[]): string[] {
     readdirPreload(),
     '--preload',
     handoverPreload(),
+    ...bunIsolationFlags(),
     bin,
     ...argv,
   ]

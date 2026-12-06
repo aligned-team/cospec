@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { buildWrappedSpawnEnv } from '../../src/core/openspec.ts'
 import { readdirPreload } from '../../src/core/readdir-preload.ts'
 
@@ -200,13 +201,41 @@ async function runBinary(
   try {
     return await run(
       // Behind the readdir preload, as every wrapped call cospec makes runs.
-      [process.execPath, '--preload', readdirPreload(), openspecBinPath(), ...args],
+      [
+        process.execPath,
+        '--preload',
+        readdirPreload(),
+        ...bunIsolationFlags(),
+        openspecBinPath(),
+        ...args,
+      ],
       cwd,
       withSuiteZone(buildWrappedSpawnEnv({ ...oracleEnv(sandbox), ...env })),
     )
   } finally {
     rmSync(sandbox, { recursive: true, force: true })
   }
+}
+
+/**
+ * Bun's runtime flags for a source run of the entry, as `mise run cospec` passes them: the
+ * working directory's `.env` files, `bunfig.toml` and `.npmrc` (a test project's) configure
+ * nothing. `test/unit/compile-autoload-flags.test.ts` scans the tasks, scripts and every test for
+ * the same flags.
+ */
+export const SOURCE_RUN_FLAGS = [
+  '--no-env-file',
+  `--config=${join(REPO_ROOT, 'bunfig.empty.toml')}`,
+  '--no-install',
+] as const
+
+/**
+ * The argv that runs the cospec entry from source with `args`: `runtime` (the running Bun by
+ * default), `SOURCE_RUN_FLAGS`, the entry. Every test that spawns the entry builds its argv here,
+ * so none leaves the directory it runs in to configure the Bun it runs under.
+ */
+export function entryArgv(args: readonly string[], runtime: string = process.execPath): string[] {
+  return [runtime, ...SOURCE_RUN_FLAGS, CLI_ENTRY, ...args]
 }
 
 /** Run the cospec CLI from source in `cwd`. */
@@ -219,7 +248,7 @@ export function cospec(
     unset?: readonly string[]
   },
 ): Promise<SpawnResult> {
-  return spawn(['bun', CLI_ENTRY, ...args], opts.cwd, opts.env, opts.unset)
+  return spawn(entryArgv(args, 'bun'), opts.cwd, opts.env, opts.unset)
 }
 
 /** Run the packed-tarball `cospec` binary at `binPath` from `cwd`. */

@@ -17,8 +17,8 @@ import {
 import { ptyRun, terminalText } from '../contract/support/pty.ts'
 import {
   cleanupAll,
-  CLI_ENTRY,
   cospec,
+  entryArgv,
   envWithoutColorForcing,
   hashTree,
   ptyAvailable,
@@ -397,7 +397,7 @@ describe.skipIf(!ptyAvailable())('the prompt on a terminal', () => {
   }
 
   const update = (l: Layout, args: string[], key?: string) =>
-    ptyRun([process.execPath, CLI_ENTRY, ...args], {
+    ptyRun(entryArgv(args), {
       cwd: l.wt,
       env: ptyEnv(l.s),
       key: key === undefined ? undefined : { after: ASK, send: key },

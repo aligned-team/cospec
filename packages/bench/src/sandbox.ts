@@ -67,6 +67,25 @@ export function openspecBin(repoRoot: string): string {
 }
 
 /**
+ * The argv that runs the working-tree CLI with `args`. Bun's own flags keep the sandbox's `.env`
+ * files, `bunfig.toml` and `.npmrc` from configuring the run, as cospec's process environment and
+ * configuration are exactly what the invoking shell passed (`bunfig.empty.toml` is the
+ * repository's empty bunfig).
+ */
+export function cospecSourceArgv(repoRoot: string, args: readonly string[]): string[] {
+  return [
+    'bun',
+    '--no-env-file',
+    `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+    '--no-install',
+    'run',
+    join(repoRoot, 'apps/cli/src/index.ts'),
+    '--',
+    ...args,
+  ]
+}
+
+/**
  * Create and initialize a sandbox for one cell. Seeds the fixture (if any),
  * makes a baseline git commit so task-completion diffs have a reference point,
  * then runs the arm's init. Throws with an actionable message if init fails, so
@@ -90,17 +109,7 @@ export async function createArmSandbox(
 
   if (arm === 'cospec') {
     const init = await run(
-      [
-        'bun',
-        'run',
-        join(repoRoot, 'apps/cli/src/index.ts'),
-        '--',
-        'init',
-        '.',
-        '--harness',
-        'claude',
-        '--yes',
-      ],
+      cospecSourceArgv(repoRoot, ['init', '.', '--harness', 'claude', '--yes']),
       dir,
     )
     if (init.exitCode !== 0) {

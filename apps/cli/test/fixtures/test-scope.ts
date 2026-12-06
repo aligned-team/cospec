@@ -151,9 +151,6 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
     none: 'the CLI entry it spawns (the spawn guard checks those), and the fixture tree a caller names (`fixtureUses`)',
   },
   'test/fixtures/test-scope.ts': { none: 'the selector itself' },
-  'test/integration/completion-install.test.ts': {
-    none: 'the CLI entry it spawns, which the spawn guard checks',
-  },
   // `scripts/generate-self update --check` over this repository: what it manages, and the root
   // config files whose legacy OpenSpec block it looks for.
   'test/integration/generate-self-home.test.ts': {
@@ -180,6 +177,28 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/core/engines-floor.test.ts': { reads: ['apps/cli/package.json', 'mise.toml'] },
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   'test/unit/canon/workflow-references.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
+  // Every non-test file that could hold a `--compile` invocation or a source run of the entry,
+  // and the one test that compiles. The scan also reads the other test files; listing them all
+  // would select it for any changed test, and PR CI runs the whole unit suite anyway.
+  'test/unit/compile-autoload-flags.test.ts': {
+    reads: [
+      '.github/**/*.yml',
+      'mise.toml',
+      'apps/*/mise.toml',
+      'packages/*/mise.toml',
+      'e2e/mise.toml',
+      'package.json',
+      'apps/*/package.json',
+      'packages/*/package.json',
+      'flake.nix',
+      'nix/**/*.nix',
+      'scripts/**/*',
+      'apps/cli/test/integration/pack-standalone.test.ts',
+      'packages/*/src/**/*.ts',
+      'e2e/**/*.ts',
+      'bunfig.empty.toml',
+    ],
+  },
   'test/unit/commands/apply-relay-guard.test.ts': {
     reads: ['apps/cli/src/canon/apply-instruction.yaml'],
   },

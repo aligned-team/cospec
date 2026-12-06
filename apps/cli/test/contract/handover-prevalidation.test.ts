@@ -30,8 +30,8 @@ import { CONSOLE_ROUTES, writeHandoverPreloadInto } from '../../src/core/handove
 import { respellRemedies } from '../../src/core/remedies.ts'
 import {
   cleanupAll,
-  CLI_ENTRY,
   cospec,
+  entryArgv,
   hashTree,
   mkTempRepo,
   openspecBinPath,
@@ -292,7 +292,7 @@ function ptyUpstream(argv: string[], root: string, opts: PtyOptions = {}): Promi
 }
 
 function ptyCospec(argv: string[], root: string, opts: PtyOptions = {}): Promise<PtyRun> {
-  return ptyRun([process.execPath, CLI_ENTRY, ...argv], {
+  return ptyRun(entryArgv(argv), {
     cwd: root,
     env: terminalEnv(root, opts.env),
     key: opts.key,
@@ -489,7 +489,7 @@ describe('a handover whose stdout or stderr reader has exited runs as the binary
         ...upEnv,
         OPENSPEC_NO_COMPLETIONS: '1',
       })
-      const co = await ptyClosed(closed, [process.execPath, CLI_ENTRY, ...argv], coRoot, coEnv)
+      const co = await ptyClosed(closed, entryArgv(argv), coRoot, coEnv)
       expect(terminalText(up.output), ptyDetail(up)).toContain(
         `[rc=${argv[0] === 'config' ? 1 : 0}]`,
       )
@@ -518,7 +518,7 @@ describe('on a terminal, a handover’s console lines are the bytes the binary w
       cwd: upRoot,
       env: withoutEditorOrNoColor(terminalEnv(upRoot, { OPENSPEC_NO_COMPLETIONS: '1' })),
     })
-    const co = await ptyRun([process.execPath, CLI_ENTRY, 'config', 'edit'], {
+    const co = await ptyRun(entryArgv(['config', 'edit']), {
       cwd: coRoot,
       env: withoutEditorOrNoColor(terminalEnv(coRoot)),
     })
@@ -665,9 +665,7 @@ describe.skipIf(process.getuid?.() === 0)(
       const up = await withReadOnlyCache(root, () =>
         piped(['node', openspecBinPath(), ...argv], root, undefined),
       )
-      const co = await withReadOnlyCache(root, () =>
-        piped([process.execPath, CLI_ENTRY, ...argv], root, undefined),
-      )
+      const co = await withReadOnlyCache(root, () => piped(entryArgv(argv), root, undefined))
       expect(treeHash(root)).toEqual(before)
       expect(up.exitCode, detail(up)).toBe(130)
       expect(co.exitCode, detail(co)).toBe(up.exitCode)
@@ -760,7 +758,7 @@ describe('config reset --all with stdin piped, not a terminal: cospec forwards i
       const argv = ['config', 'reset', '--all']
       const [upRoot, coRoot] = [seededRoot(), seededRoot()]
       const up = await fed(feeder, ['node', openspecBinPath(), ...argv], upRoot)
-      const co = await fed(feeder, [process.execPath, CLI_ENTRY, ...argv], coRoot)
+      const co = await fed(feeder, entryArgv(argv), coRoot)
       expect(up.exitCode, detail(up)).toBe(exitCode)
       expect(wasReset(upRoot)).toBe(reset)
       expect(co.exitCode, detail(co)).toBe(up.exitCode)
@@ -786,7 +784,7 @@ describe('config reset --all with stdin piped, not a terminal: cospec forwards i
   for (const [feeder, reset, answer] of typedAhead) {
     test(`${feeder} cospec config reset --all: cospec's declared answer, exit 0`, async () => {
       const root = seededRoot()
-      const co = await fed(feeder, [process.execPath, CLI_ENTRY, 'config', 'reset', '--all'], root)
+      const co = await fed(feeder, entryArgv(['config', 'reset', '--all']), root)
       expect(co.exitCode, detail(co)).toBe(0)
       expect(wasReset(root)).toBe(reset)
       expect(lastLine(co.stdout) ?? '', detail(co)).toEndWith(answer)

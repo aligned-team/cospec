@@ -26,6 +26,7 @@ import { COMMAND_TABLE } from '../../src/core/command-table.ts'
 import { openspecCommandLines } from '../fixtures/openspec-command.ts'
 import {
   cleanup,
+  entryArgv,
   homeCospec,
   homeOpenspec,
   type HomeSandbox,
@@ -456,27 +457,19 @@ describe('5. the uninstall confirmation', () => {
       const p = paths(sb)
       expect((await install(sb, 'zsh')).exitCode).toBe(0)
 
-      const cancelled = await ptyRun(
-        sb,
-        [process.execPath, cliEntry(), 'completion', 'uninstall', 'zsh'],
-        {
-          cwd: sb.root,
-          answers: [['(y/N)', 'n\n']],
-        },
-      )
+      const cancelled = await ptyRun(sb, entryArgv(['completion', 'uninstall', 'zsh']), {
+        cwd: sb.root,
+        answers: [['(y/N)', 'n\n']],
+      })
       expect(cancelled.output).toContain('Uninstall cancelled.')
       expect(cancelled.exitCode).toBe(0)
       expect(existsSync(p.zshScript)).toBe(true)
       expect(readFileSync(p.zshRc, 'utf8')).toContain('# COSPEC:START')
 
-      const confirmed = await ptyRun(
-        sb,
-        [process.execPath, cliEntry(), 'completion', 'uninstall', 'zsh'],
-        {
-          cwd: sb.root,
-          answers: [['(y/N)', 'y\n']],
-        },
-      )
+      const confirmed = await ptyRun(sb, entryArgv(['completion', 'uninstall', 'zsh']), {
+        cwd: sb.root,
+        answers: [['(y/N)', 'y\n']],
+      })
       expect(confirmed.exitCode).toBe(0)
       expect(existsSync(p.zshScript)).toBe(false)
       expect(readFileSync(p.zshRc, 'utf8')).not.toContain('COSPEC')
@@ -792,7 +785,7 @@ describe('9. the one-shot tip on a terminal', () => {
     async () => {
       const sb = sandbox()
       const p = paths(sb)
-      const cmd = [process.execPath, cliEntry(), 'schemas']
+      const cmd = entryArgv(['schemas'])
       const first = await ptyRun(sb, cmd, { cwd: sb.root, env: { SHELL: '/bin/zsh' } })
       expect(first.exitCode).toBe(0)
       expect(first.output.trimEnd().endsWith(TIP)).toBe(true)
@@ -809,7 +802,7 @@ describe('9. the one-shot tip on a terminal', () => {
     async () => {
       const installed = sandbox()
       expect((await install(installed, 'zsh')).exitCode).toBe(0)
-      const ran = await ptyRun(installed, [process.execPath, cliEntry(), 'schemas'], {
+      const ran = await ptyRun(installed, entryArgv(['schemas']), {
         cwd: installed.root,
         env: { SHELL: '/bin/zsh' },
       })
@@ -819,7 +812,7 @@ describe('9. the one-shot tip on a terminal', () => {
       )
 
       const tcsh = sandbox()
-      const other = await ptyRun(tcsh, [process.execPath, cliEntry(), 'schemas'], {
+      const other = await ptyRun(tcsh, entryArgv(['schemas']), {
         cwd: tcsh.root,
         env: { SHELL: '/bin/tcsh' },
       })
@@ -845,7 +838,7 @@ describe('10. when the tip stays quiet', () => {
       ]
       for (const [args, env] of cases) {
         const sb = sandbox()
-        const result = await ptyRun(sb, [process.execPath, cliEntry(), ...args], {
+        const result = await ptyRun(sb, entryArgv(args), {
           cwd: sb.root,
           env: { SHELL: '/bin/zsh', ...env },
         })
@@ -873,7 +866,7 @@ describe('10. when the tip stays quiet', () => {
       expect(deferred.exitCode).toBe(0)
       expect(existsSync(p.configFile)).toBe(false)
 
-      const later = await ptyRun(sb, [process.execPath, cliEntry(), 'schemas'], {
+      const later = await ptyRun(sb, entryArgv(['schemas']), {
         cwd: sb.root,
         env: { SHELL: '/bin/zsh' },
       })
@@ -899,7 +892,7 @@ describe('10. when the tip stays quiet', () => {
         ['workset', 'open', '--bogus'],
       ]
       for (const args of cases) {
-        const result = await ptyRun(sb, [process.execPath, cliEntry(), ...args], {
+        const result = await ptyRun(sb, entryArgv(args), {
           cwd: sb.root,
           env: { SHELL: '/bin/zsh' },
         })
@@ -914,7 +907,7 @@ describe('10. when the tip stays quiet', () => {
     async () => {
       const sb = sandbox()
       const p = paths(sb)
-      const refused = await ptyRun(sb, [process.execPath, cliEntry(), 'schemas', '--bogus'], {
+      const refused = await ptyRun(sb, entryArgv(['schemas', '--bogus']), {
         cwd: sb.root,
         env: { SHELL: '/bin/zsh' },
       })
@@ -923,7 +916,7 @@ describe('10. when the tip stays quiet', () => {
       expect(refused.output).not.toContain('Tip: Run')
       expect(existsSync(p.configFile)).toBe(false)
 
-      const ran = await ptyRun(sb, [process.execPath, cliEntry(), 'schemas'], {
+      const ran = await ptyRun(sb, entryArgv(['schemas']), {
         cwd: sb.root,
         env: { SHELL: '/bin/zsh' },
       })
@@ -936,7 +929,7 @@ describe('10. when the tip stays quiet', () => {
     '10.6 wrapped calls spawn the binary with OPENSPEC_NO_COMPLETIONS=1, so its own tip never prints through cospec',
     async () => {
       const sb = sandbox()
-      const result = await ptyRun(sb, [process.execPath, cliEntry(), 'schemas'], {
+      const result = await ptyRun(sb, entryArgv(['schemas']), {
         cwd: sb.root,
         env: { SHELL: '/bin/zsh' },
       })
@@ -958,7 +951,7 @@ describe('11. the config file the tip writes', () => {
 
       expect(
         (
-          await ptyRun(sb, [process.execPath, cliEntry(), 'schemas'], {
+          await ptyRun(sb, entryArgv(['schemas']), {
             cwd: sb.root,
             env: { SHELL: '/bin/zsh' },
           })
@@ -981,7 +974,7 @@ describe('11. the config file the tip writes', () => {
         const p = paths(sb)
         mkdirSync(dirname(p.configFile), { recursive: true })
         writeFileSync(p.configFile, content)
-        const result = await ptyRun(sb, [process.execPath, cliEntry(), 'schemas'], {
+        const result = await ptyRun(sb, entryArgv(['schemas']), {
           cwd: sb.root,
           env: { SHELL: '/bin/zsh' },
         })
@@ -1000,11 +993,6 @@ describe('11. the config file the tip writes', () => {
     expect(reported.stdout.trim()).toBe(join(xdg, 'openspec', 'config.json'))
   })
 })
-
-/** The cospec CLI entrypoint, for a pty command line (the pty driver runs argv directly). */
-function cliEntry(): string {
-  return join(import.meta.dir, '..', '..', 'src', 'index.ts')
-}
 
 // ---------------------------------------------------------------- section 12
 
@@ -1394,11 +1382,11 @@ describe('12. uninstall cleans every zsh rc file the binary does', () => {
       const zdot = join(sb.root, 'zdot')
       mkdirSync(zdot, { recursive: true })
       writeFileSync(join(zdot, '.zshrc'), seededBlock('cospec'))
-      const answer = await ptyRun(
-        sb,
-        [process.execPath, cliEntry(), 'completion', 'uninstall', 'zsh'],
-        { cwd: sb.root, env: { ZDOTDIR: zdot }, answers: [['(y/N)', 'n\n']] },
-      )
+      const answer = await ptyRun(sb, entryArgv(['completion', 'uninstall', 'zsh']), {
+        cwd: sb.root,
+        env: { ZDOTDIR: zdot },
+        answers: [['(y/N)', 'n\n']],
+      })
       expect(answer.output).toContain(join(zdot, '.zshrc'))
       expect(answer.output).toContain(paths(sb).zshRc)
       expect(answer.output).toContain('Uninstall cancelled.')

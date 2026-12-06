@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { spawnClosedReader } from '../fixtures/early-close.ts'
-import { cleanupAll, CLI_ENTRY, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
+import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/doctor.ts'
@@ -38,7 +38,7 @@ async function drifted(): Promise<Repo> {
 }
 
 const closed = (r: Repo, args: string[], close: 'stdout' | 'stderr' | 'both') =>
-  spawnClosedReader(['bun', CLI_ENTRY, ...args], { cwd: r.dir, env: r.env, close })
+  spawnClosedReader(entryArgv(args, 'bun'), { cwd: r.dir, env: r.env, close })
 
 let repo: Repo
 beforeAll(async () => {

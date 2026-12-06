@@ -8,7 +8,9 @@ the gate ergonomics, and the archive verifier before any consumer does.
 ## Bootstrap principle
 
 cospec runs **from source** (`mise run cospec --` →
-`bun run apps/cli/src/index.ts --`), and the schemas are plain checked-in files
+`bun --no-env-file --config=bunfig.empty.toml --no-install run apps/cli/src/index.ts --`,
+where the three flags keep the working directory's `.env`, `bunfig.toml` and
+`.npmrc` from configuring the run), and the schemas are plain checked-in files
 that the raw OpenSpec CLI resolves with zero cospec involvement. No compiled
 binary, no npm publish, no circularity.
 

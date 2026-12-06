@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import {
   buildWrappedSpawnEnv,
   COLOR_FORCING_ENV_KEYS,
@@ -55,6 +56,7 @@ describe('the oracle spawns the pinned binary as cospec does', () => {
       process.execPath,
       '--preload',
       readdirPreload(),
+      ...bunIsolationFlags(),
       openspecBinPath(),
       ...argv,
     ])
@@ -77,7 +79,7 @@ describe('the oracle spawns the pinned binary as cospec does', () => {
     const bun = oracleSpawn(['list'], root)
     const node = oracleSpawn(['list'], root, { runtime: 'node' })
     expect(bun.cmd.slice(1, 3)).toEqual(['--preload', readdirPreload()])
-    expect(node.cmd).toEqual([Bun.which('node')!, ...bun.cmd.slice(3)])
+    expect(node.cmd).toEqual([Bun.which('node')!, ...bun.cmd.slice(3 + bunIsolationFlags().length)])
     expect(node.env).toEqual(bun.env)
     expect(node.cwd).toBe(bun.cwd)
   })

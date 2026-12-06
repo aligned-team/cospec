@@ -63,7 +63,14 @@ export async function runCospec(
   args: readonly string[],
   extraEnv: Record<string, string> = {},
 ): Promise<CospecResult> {
-  const proc = Bun.spawn(['bun', 'run', join(repoRoot, 'apps/cli/src/index.ts'), '--', ...args], {
+  // Bun's own flags keep the sandbox's `.env`, `bunfig.toml` and `.npmrc` from configuring the run.
+  const bun = [
+    'bun',
+    '--no-env-file',
+    `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+    '--no-install',
+  ]
+  const proc = Bun.spawn([...bun, 'run', join(repoRoot, 'apps/cli/src/index.ts'), '--', ...args], {
     cwd: sandbox,
     stdout: 'pipe',
     stderr: 'pipe',

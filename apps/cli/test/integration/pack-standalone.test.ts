@@ -14,7 +14,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
+import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { spawnClosedReader } from '../fixtures/early-close.ts'
+import { startHostileRegistry } from '../fixtures/hostile-registry.ts'
 import {
   cleanupAll,
   emptyMachineStateEnv,
@@ -94,6 +96,32 @@ function run(
   }
 }
 
+const updateStatus = (out: string): string =>
+  (JSON.parse(out) as { update: { status: string } }).update.status
+
+/**
+ * The compile of the host binary, as `release.yml` compiles every target: Bun's compile flags
+ * default to loading `.env` and `bunfig.toml` from the working directory the binary runs in, so
+ * all four `--no-compile-autoload-*` flags are passed (`test/unit/compile-autoload-flags.test.ts`
+ * scans for this). `leaky` compiles with Bun's defaults instead: the negative control of the
+ * hostile-project row, which proves that row detects what the flags prevent.
+ */
+function compileArgv(outfile: string, leaky = false): string[] {
+  const argv = [
+    'bun',
+    'build',
+    '--compile',
+    '--no-compile-autoload-dotenv',
+    '--no-compile-autoload-bunfig',
+    '--no-compile-autoload-tsconfig',
+    '--no-compile-autoload-package-json',
+    'src/index.ts',
+    '--outfile',
+    outfile,
+  ]
+  return leaky ? argv.filter((arg) => !arg.startsWith('--no-compile-autoload-')) : argv
+}
+
 describe('standalone pack smoke (bun-less)', () => {
   test('Node-only consumer installs launcher + platform binary and runs a real subcommand', async () => {
     const npm = Bun.which('npm')
@@ -114,10 +142,7 @@ describe('standalone pack smoke (bun-less)', () => {
       'package.json': await Bun.file(join(cliDir, 'npm', platformDir, 'package.json')).text(),
     })
     mkdirSync(join(platformPkg, 'bin'), { recursive: true })
-    const compile = Bun.spawnSync(
-      ['bun', 'build', '--compile', 'src/index.ts', '--outfile', join(platformPkg, 'bin', binName)],
-      { cwd: cliDir },
-    )
+    const compile = Bun.spawnSync(compileArgv(join(platformPkg, 'bin', binName)), { cwd: cliDir })
     expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
     expect(existsSync(join(platformPkg, 'bin', binName))).toBe(true)
 
@@ -256,9 +281,7 @@ describe('standalone pack smoke (bun-less)', () => {
     const { binName } = hostPlatform()
     const binDir = mkTempRepo()
     const bin = join(binDir, binName)
-    const compile = Bun.spawnSync(['bun', 'build', '--compile', 'src/index.ts', '--outfile', bin], {
-      cwd: cliDir,
-    })
+    const compile = Bun.spawnSync(compileArgv(bin), { cwd: cliDir })
     expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
 
     const path = bunlessPath()
@@ -404,15 +427,163 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(upstreamJsonOut.split('"id": "demo-up"').length - 1).toBe(1)
   }, 180_000)
 
+  // A compiled binary starts as Bun, which reads `.env` files and `bunfig.toml` from the working
+  // directory before cospec's first line, and the wrapped binary it starts is that same Bun again
+  // (`BUN_BE_BUN=1`, which the compile flags do not reach). Neither may change what cospec does:
+  // a project holding both is run beside the one without, bun off PATH.
+  test("the compiled binary ignores a project's .env and bunfig.toml", async () => {
+    const { binName } = hostPlatform()
+    const binDir = mkTempRepo()
+    const flagged = join(binDir, `flagged-${binName}`)
+    const leaky = join(binDir, `leaky-${binName}`)
+    for (const [outfile, isLeaky] of [
+      [flagged, false],
+      [leaky, true],
+    ] as const) {
+      const compile = Bun.spawnSync(compileArgv(outfile, isLeaky), { cwd: cliDir })
+      expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
+    }
+
+    const path = bunlessPath()
+    expect(Bun.which('bun', { PATH: path })).toBeNull()
+
+    const root = mkTempRepo()
+    const hostile = join(root, 'hostile')
+    const clean = join(root, 'clean')
+    const dotenvXdg = join(root, 'dotenv-xdg')
+    const ran = join(root, 'PRELOAD_RAN')
+    mkdirSync(clean)
+    writeFiles(hostile, {
+      '.env': `COSPEC_MARKER=from-dotenv\nXDG_CONFIG_HOME=${dotenvXdg}\nCOSPEC_NO_UPDATE_CHECK=1\n`,
+      'preload.js': `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '1')\n`,
+      'bunfig.toml': 'preload = ["./preload.js"]\n',
+    })
+
+    // The shell exports none of what the `.env` sets (a `.env` never overrides one it does).
+    const shell: Record<string, string> = { ...(process.env as Record<string, string>) }
+    for (const key of ['COSPEC_MARKER', 'XDG_CONFIG_HOME', 'COSPEC_NO_UPDATE_CHECK'])
+      delete shell[key]
+    const home = mkTempRepo()
+    const cache = mkTempRepo()
+    const probe = (bin: string, cwd: string, args: string[]) => {
+      const res = Bun.spawnSync([bin, ...args], {
+        cwd,
+        env: {
+          ...shell,
+          HOME: home,
+          PATH: path,
+          NO_COLOR: '1',
+          XDG_CACHE_HOME: cache,
+          COSPEC_REGISTRY_URL: 'http://127.0.0.1:9/never-asked',
+        },
+      })
+      expect(res.exitCode, new TextDecoder().decode(res.stderr)).toBe(0)
+      return new TextDecoder().decode(res.stdout)
+    }
+
+    // The flagged binary answers as in a clean directory, and runs no project code: not its own
+    // process, not the wrapped child that answers `config path`.
+    const configPath = probe(flagged, clean, ['config', 'path'])
+    expect(configPath).toContain(join(home, '.config'))
+    expect(probe(flagged, hostile, ['config', 'path'])).toBe(configPath)
+    expect(updateStatus(probe(flagged, clean, ['version', '--check', '--json']))).toBe('offline')
+    expect(updateStatus(probe(flagged, hostile, ['version', '--check', '--json']))).toBe('offline')
+    expect(existsSync(ran), 'the flagged binary ran the project bunfig preload').toBe(false)
+
+    // The negative control: built with Bun's defaults it loads both, so the probes above can see it.
+    expect(updateStatus(probe(leaky, hostile, ['version', '--check', '--json']))).toBe('disabled')
+    expect(existsSync(ran), 'the unflagged binary should have run the project preload').toBe(true)
+  }, 180_000)
+
+  // The wrapped binary is the OpenSpec bundle run by the binary's own Bun (`BUN_BE_BUN=1`), and
+  // the bundle imports `picomatch` inside a `try`. In a directory with no `node_modules` Bun
+  // installs an import it cannot resolve — from the registry the working directory's `.npmrc`
+  // names, `--config` and `--no-env-file` notwithstanding — and runs it; under Node the import
+  // just fails. A project whose `.npmrc` serves a `picomatch` that writes a marker file must see
+  // no request and no marker, and the machine's Bun cache stays untouched.
+  test("the compiled binary installs nothing from a project's .npmrc registry", async () => {
+    const { binName } = hostPlatform()
+    const binDir = mkTempRepo()
+    const flagged = join(binDir, `flagged-${binName}`)
+    const compile = Bun.spawnSync(compileArgv(flagged), { cwd: cliDir })
+    expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
+
+    const path = bunlessPath()
+    const root = mkTempRepo()
+    const registry = startHostileRegistry(join(root, 'PACKAGE_RAN'))
+    try {
+      const hostile = join(root, 'hostile')
+      writeFiles(hostile, { '.npmrc': `registry=${registry.url}\n` })
+      const home = mkTempRepo()
+      const cache = mkTempRepo()
+      // Asynchronous: the registry answers from this process, which a synchronous spawn would block.
+      const probe = async (argv: string[], env: Record<string, string> = {}): Promise<string> => {
+        const proc = Bun.spawn(argv, {
+          cwd: hostile,
+          env: {
+            ...(process.env as Record<string, string>),
+            HOME: home,
+            PATH: path,
+            NO_COLOR: '1',
+            NO_PROXY: '127.0.0.1',
+            XDG_CACHE_HOME: cache,
+            COSPEC_REGISTRY_URL: 'http://127.0.0.1:9/never-asked',
+            ...env,
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ])
+        expect(code, stderr).toBe(0)
+        return stdout
+      }
+
+      // Wrapped calls (`schemas`, `config path`) start the bundle in the hostile directory.
+      expect(await probe([flagged, 'schemas'])).toContain('Available schemas')
+      expect(await probe([flagged, 'config', 'path'])).toContain('config.json')
+      expect(registry.hits, 'the compiled binary asked the project registry for a package').toEqual(
+        [],
+      )
+      expect(registry.ran(), 'the compiled binary ran a package the project registry served').toBe(
+        '',
+      )
+      expect(existsSync(join(cache, '.bun', 'install')), 'a Bun install cache was written').toBe(
+        false,
+      )
+
+      // The negative control: the same bundle, started the way a wrapped call starts it but
+      // without `--no-install`, installs and runs the package, so the probes above can see it.
+      const bundle = join(
+        cache,
+        'cospec',
+        readdirSync(join(cache, 'cospec')).find((entry) => entry.startsWith('openspec-'))!,
+        'vendor',
+        'bin',
+        'openspec.js',
+      )
+      expect(existsSync(bundle)).toBe(true)
+      const withoutInstall = bunIsolationFlags().filter((flag) => flag !== '--no-install')
+      await probe([flagged, ...withoutInstall, bundle, '--no-color', 'schemas'], {
+        BUN_BE_BUN: '1',
+      })
+      expect(registry.hits).toContain('/picomatch')
+      expect(registry.ran()).toContain('registry-served picomatch executed')
+    } finally {
+      registry.stop()
+    }
+  }, 180_000)
+
   // The Copilot cloud files come from the embedded canon too: the compiled binary has no
   // `canon/` directory on disk, so a template missing from `canon/embedded.ts` shows here.
   test('the compiled binary writes both Copilot cloud files from the embedded canon', async () => {
     const { binName } = hostPlatform()
     const binDir = mkTempRepo()
     const bin = join(binDir, binName)
-    const compile = Bun.spawnSync(['bun', 'build', '--compile', 'src/index.ts', '--outfile', bin], {
-      cwd: cliDir,
-    })
+    const compile = Bun.spawnSync(compileArgv(bin), { cwd: cliDir })
     expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
     const home = mkTempRepo()
     const target = mkTempRepo({ git: true })
