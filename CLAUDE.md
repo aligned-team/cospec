@@ -426,15 +426,56 @@ never follows a scan root or the shared `.agents/skills` root out of the project
 (by realpath containment, not `lstat`, so a symlink that resolves back inside
 the project is still walked), reports a directory it cannot list through the
 walker's `onUnreadable` callback rather than hiding it, and `removeOpsxFiles`
-re-checks the same containment right before every delete as defense in depth. It
-detects a real OpenCode opsx command leftover (`.opencode/commands/`) only by
-the combination of one of the 12 workflow ids the pinned dist ever generates,
-its description-only frontmatter shape, and the `PROJECT_ROOT_GUARD` template's
-literal lead sentence plus its command reference — never a bare `opsx-*` path or
-a bare command substring. Each row's expected output is the pinned OpenSpec
-binary's own `init --tools <id>` capture in
-`apps/cli/test/fixtures/upstream-init/<id>.json`, never cospec's output. After a
-pin bump, re-take the captures with
+re-checks the same containment right before every delete as defense in depth.
+Every generated write and orphan delete goes through the same
+`assertInsideProject` right before it, `init`'s scaffold folders, `config.yaml`,
+gate files and `.claude/settings.json` through `containedWrite` (home-scoped
+files excepted, which `assertNoLinkLoop` still refuses when they loop); a link
+loop is the same `LinkLoopError` refusal in a plan and a run on every path a run
+reads or writes, so a new probe or read treats `ELOOP` as that refusal, never a
+bare errno; there is one containment comparison, in `scan-walk.ts`
+(`resolveTarget`, which refuses a link it cannot resolve instead of stepping up
+past it), so a new check reuses it and never keeps a private copy, and a receipt
+reports what the contained write returned, never what it planned. A failed file
+sets `generate()`'s `cleanupBlocked`, decided before its first removal from its
+own write failures, the manifest (contained and probed there, its folder and the
+file itself, though written after the prune; not at all when its bytes are
+already current, compared through `normalizeEquivalent`; in a plan only when
+`manifestHoldsBack` finds a removal, the migration or a legacy move pending,
+else the plan keeps `main`'s verdict) and `init`'s own setup writes and reads,
+which `init` makes before generating and passes in as `setupFailures`: the run
+then removes nothing, so a new removal step consults it (`init`'s own removals
+read `writeFailed`, which adds a late manifest failure that also sets
+`setupBlocked`), never clean up after a failure, and a new `init` write goes
+through `containedWrite` ahead of `generate()`. A removal, strip, move or read
+that fails, a refused Copilot cloud removal guard included, is recorded through
+`failureRecorder` (an `OnFailure` for the legacy moves) as a failure of its own
+file after that decision and blocks nothing; a new one does the same, never a
+bare errno or a skip with a note. A refused `config.yaml` is skipped, as the
+binary skips it, unless `--language` needs it. A refused Copilot cloud file
+fails the tool for `init` and is a warning for `update`, as for the binary, yet
+drift for `--check`; one whose path loops is a failed file for both, since
+`main` ended every mode there. The legacy moves after generation are per tool
+(`afterGenerationMoves`), as the binary does them, and a write failure no tool
+owns keeps every tool's in place. `update --dry-run` and `--check` probe each
+write, removal and move (`probeWrites`, `probeWrite`/`probeRemove`), so a plan
+lists the failure a permission would cause, and every write and removal goes
+through `attemptPlanned`, so a plan still names the change a refused or
+unwritable file needs and `--check` never passes where `main` failed; a new
+write or removal goes through it too. An up-to-date file is never written or
+probed. Every hash and equivalence compare of a generated file goes through
+`normalizeEquivalent` (BOM and CRLF only), a removal that left an edited file in
+place is `isKeptEdited` (kept and reported, never drift, no sidecar), and the
+pre-opsx `openspec/AGENTS.md` is one directly probed path (`OPSX_AGENTS_FILE`),
+recognised by the released template's opening and reached only through
+`reachesWithoutLink`, never by a scan of `openspec/`. It detects a real OpenCode
+opsx command leftover (`.opencode/commands/`) only by the combination of one of
+the 12 workflow ids the pinned dist ever generates, its description-only
+frontmatter shape, and the `PROJECT_ROOT_GUARD` template's literal lead sentence
+plus its command reference — never a bare `opsx-*` path or a bare command
+substring. Each row's expected output is the pinned OpenSpec binary's own
+`init --tools <id>` capture in `apps/cli/test/fixtures/upstream-init/<id>.json`,
+never cospec's output. After a pin bump, re-take the captures with
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/upstream-init-fixtures.test.ts`
 (run in `apps/cli`), then `mise run format:fix`; the regenerator is
 `apps/cli/test/contract/support/upstream-init-capture.ts`. Edit the canon or the

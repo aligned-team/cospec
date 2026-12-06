@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 import pkg from '../../package.json'
+import { assertInsideProject } from '../harness/scan-walk.ts'
 
 // The managed-file protocol (DESIGN §6.3, §6.5). Every generated file carries
 // provenance so `update` can tell an untouched managed file (rewrite freely)
@@ -24,9 +25,26 @@ export function generatedByTag(version: string = COSPEC_VERSION): string {
 
 export const CURRENT_GENERATED_BY = generatedByTag()
 
-/** `sha256:<hex>` of the given content (body-only for frontmatter files). */
+/**
+ * The text two renderings of one generated file are compared and hashed by: a leading BOM and
+ * CRLF line endings are what a checkout or an editor changes without anyone editing the file,
+ * so both are ignored, and nothing else is (the rule of the pinned binary's
+ * `normalizeCommandContent`). LF text with no BOM is returned as it is, so every hash cospec
+ * ever stamped still verifies.
+ */
+export function normalizeEquivalent(text: string): string {
+  return text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+}
+
+/**
+ * `sha256:<hex>` of the given content (body-only for frontmatter files), taken over
+ * {@link normalizeEquivalent} of it.
+ */
 export function computeContentHash(content: string): string {
-  return CONTENT_HASH_PREFIX + createHash('sha256').update(content, 'utf8').digest('hex')
+  return (
+    CONTENT_HASH_PREFIX +
+    createHash('sha256').update(normalizeEquivalent(content), 'utf8').digest('hex')
+  )
 }
 
 export type WriteOutcome =
@@ -47,6 +65,15 @@ export interface WriteResult {
   scope?: 'home'
 }
 
+/**
+ * A removal that left an edited file in place (`removeMarkdown`, `removeFrontmatterless`):
+ * `preserved-modified` with no sidecar, because nothing is written beside a file cospec no
+ * longer generates. No later run can reconcile it, so it is reported as kept and is never drift.
+ */
+export function isKeptEdited(result: WriteResult): boolean {
+  return result.outcome === 'preserved-modified' && result.sidecar === undefined
+}
+
 interface SplitResult {
   frontmatter?: Record<string, unknown>
   body: string
@@ -56,7 +83,8 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/
 
 /** Split a `---`-delimited YAML frontmatter block from the body. */
 export function splitFrontmatter(text: string): SplitResult {
-  const match = FRONTMATTER.exec(text)
+  // A BOM in front of the opening fence is a checkout artefact, not a missing frontmatter.
+  const match = FRONTMATTER.exec(text.replace(/^\uFEFF/, ''))
   if (match === null) return { body: text }
   let frontmatter: Record<string, unknown> | undefined
   try {
@@ -141,7 +169,14 @@ function atomicWrite(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
   writeFileSync(tmp, content)
-  renameSync(tmp, path)
+  try {
+    renameSync(tmp, path)
+  } catch (error) {
+    // A target that cannot be replaced (a directory, an immutable file) fails the rename; do not
+    // leave the staged copy behind.
+    rmSync(tmp, { force: true })
+    throw error
+  }
 }
 
 export interface WriteManagedOptions {
@@ -180,7 +215,9 @@ export function writeManaged(
 
   if (meta.contentHash === computeContentHash(body)) {
     // Unmodified managed file.
-    if (body === fm.body && meta.generatedBy === generatedBy) return { path, outcome: 'unchanged' }
+    if (normalizeEquivalent(body) === fm.body && meta.generatedBy === generatedBy) {
+      return { path, outcome: 'unchanged' }
+    }
     atomicWrite(path, full)
     return { path, outcome: 'updated' }
   }
@@ -225,7 +262,7 @@ export function writeManagedManifestFile(
   }
 
   if (computeContentHash(existing) === opts.priorHash) {
-    if (existing === content) return { path, outcome: 'unchanged' }
+    if (normalizeEquivalent(existing) === content) return { path, outcome: 'unchanged' }
     atomicWrite(path, content)
     return { path, outcome: 'updated' }
   }
@@ -297,6 +334,8 @@ export function removeManagedFile(
   if (!existsSync(path)) return { path: relpath, outcome: 'removed' }
   const existing = readFileSync(path, 'utf8')
   if (force || (priorHash !== undefined && computeContentHash(existing) === priorHash)) {
+    // The lexical check above cannot see a link: re-check by realpath right before the delete.
+    assertInsideProject(cwd, path)
     rmSync(path)
     return { path: relpath, outcome: 'removed' }
   }
@@ -325,7 +364,8 @@ export function readManifest(cwd: string): Manifest | undefined {
   if (!existsSync(path)) return undefined
   let doc: unknown
   try {
-    doc = JSON.parse(readFileSync(path, 'utf8'))
+    // A BOM a checkout or an editor put in front is not part of the document.
+    doc = JSON.parse(normalizeEquivalent(readFileSync(path, 'utf8')))
   } catch {
     return undefined
   }
@@ -342,6 +382,31 @@ export function readManifest(cwd: string): Manifest | undefined {
   }
 }
 
+function serializeManifest(manifest: Manifest): string {
+  return `${JSON.stringify(manifest, null, 2)}\n`
+}
+
+/**
+ * Whether `openspec/.cospec-manifest.json` already holds what writing `manifest` would put there,
+ * compared through {@link normalizeEquivalent} as every generated file is: a CRLF or BOM checkout
+ * of the same bytes is current. A manifest that is missing, or cannot be read for a permission, a
+ * path type or a link loop, is not: the write that follows is refused or fails with its own error.
+ */
+export function manifestUpToDate(cwd: string, manifest: Manifest): boolean {
+  try {
+    return (
+      normalizeEquivalent(readFileSync(manifestPath(cwd), 'utf8')) === serializeManifest(manifest)
+    )
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (['ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(code ?? '')) {
+      return false
+    }
+    throw error
+  }
+}
+
 export function writeManifest(cwd: string, manifest: Manifest): void {
-  atomicWrite(manifestPath(cwd), `${JSON.stringify(manifest, null, 2)}\n`)
+  assertInsideProject(cwd, manifestPath(cwd))
+  atomicWrite(manifestPath(cwd), serializeManifest(manifest))
 }

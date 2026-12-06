@@ -57,15 +57,18 @@ function errnoCode(err: unknown): string | undefined {
 
 /**
  * Whether `relpath` stays inside `cwd`, symlinks included. A path that leaves it is no
- * ownership signal (upstream's `assertProjectArtifactPath`); an errno failure while proving
- * it is not a containment answer and propagates.
+ * ownership signal (upstream's `assertProjectArtifactPath`), and neither is one that is, or runs
+ * through, a link loop (`ELOOP`), which upstream's reads treat as no signal too: the generated
+ * write that follows refuses it as a loop. Any other errno failure while proving it is not a
+ * containment answer and propagates.
  */
 function isProjectPath(cwd: string, relpath: string): boolean {
   try {
     assertPathWithin(cwd, join(cwd, relpath))
     return true
   } catch (err) {
-    if (errnoCode(err) !== undefined) throw err
+    const code = errnoCode(err)
+    if (code !== undefined && code !== 'ELOOP') throw err
     return false
   }
 }

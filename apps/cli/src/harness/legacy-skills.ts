@@ -28,7 +28,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import {
   computeContentHash,
@@ -37,6 +37,12 @@ import {
   type WriteResult,
 } from '../core/managed-files.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from './adapters.ts'
+import {
+  OutsideProjectError,
+  probeRemove,
+  probeWrite,
+  resolvesInsideProject as withinProject,
+} from './scan-walk.ts'
 
 /** Where cospec's Codex skills used to be written (cospec <= 0.6.0). */
 export const LEGACY_CODEX_SKILL_ROOT = '.codex/skills'
@@ -44,9 +50,34 @@ export const LEGACY_CODEX_SKILL_ROOT = '.codex/skills'
 /** Where they live now — shared with the `agents` target, byte for byte. */
 export const SHARED_SKILL_ROOT = '.agents/skills'
 
+/**
+ * Where a removal or move that could not be made goes: it records a permission or path-type
+ * failure against the repo-relative path (and rethrows anything else). Absent, the error propagates.
+ */
+export type OnFailure = (relpath: string, error: unknown) => void
+
 export interface MigrateOptions {
   dryRun: boolean
   force: boolean
+  /** With `dryRun`, ask the file system whether each removal would be allowed. */
+  probe?: boolean
+  /** A file that cannot be removed stays and is handed here; the rest still migrate. */
+  onFailure?: OnFailure
+}
+
+/**
+ * Run `op` against `relpath`, handing its failure to `onFailure` (without one, it propagates).
+ * True when `op` completed.
+ */
+function tryFile(relpath: string, onFailure: OnFailure | undefined, op: () => void): boolean {
+  try {
+    op()
+    return true
+  } catch (error) {
+    if (onFailure === undefined) throw error
+    onFailure(relpath, error)
+    return false
+  }
 }
 
 /**
@@ -91,9 +122,21 @@ export function migrateLegacySkills(
 
     const { body } = splitFrontmatter(text)
     if (opts.force || computeContentHash(body) === meta.contentHash) {
+      // A plan with nowhere to record a failure (one that only says what a held-back run would
+      // have removed) attempts nothing, so checks nothing.
+      const planOnly = opts.dryRun && opts.onFailure === undefined
+      const removed = tryFile(relpath, opts.onFailure, () => {
+        // Checked right before the delete, also in a plan: a file that resolves outside the
+        // project (through a linked `.codex/skills`, say) is refused, never deleted.
+        if (!planOnly && !withinProject(cwd, abspath)) throw new OutsideProjectError(relpath)
+        if (!opts.dryRun) rmSync(abspath)
+        else if (opts.probe) probeRemove(abspath)
+      })
+      // A plan still says the file would go; its failure is recorded beside it.
+      if (!removed && !opts.dryRun) continue
       if (!opts.dryRun) {
-        rmSync(abspath)
-        rmdirIfEmpty(join(legacyRoot, entry.name))
+        const dir = join(legacyRoot, entry.name)
+        tryFile(`${LEGACY_CODEX_SKILL_ROOT}/${entry.name}`, opts.onFailure, () => rmdirIfEmpty(dir))
       }
       out.push({ path: relpath, outcome: 'removed' })
       continue
@@ -103,7 +146,10 @@ export function migrateLegacySkills(
 
   // `.codex/skills` only — never `.codex/` itself, which still holds
   // `.codex/rules/cospec.rules`.
-  if (!opts.dryRun) rmdirIfEmpty(legacyRoot)
+  // A root that resolves outside the project is not this run's folder to remove.
+  if (!opts.dryRun && withinProject(cwd, legacyRoot)) {
+    tryFile(LEGACY_CODEX_SKILL_ROOT, opts.onFailure, () => rmdirIfEmpty(legacyRoot))
+  }
   return out
 }
 
@@ -224,6 +270,13 @@ export interface LegacyMoveOptions {
   emitted?: ReadonlySet<string>
   /** Test seam for rows the shipped table does not carry. */
   table?: readonly HarnessAdapter[]
+  /** With `dryRun`, ask the file system whether each move would be allowed. */
+  probe?: boolean
+  /**
+   * A file that cannot be moved stays where it is and is handed here, and the other files still
+   * move, as the binary catches each move and leaves the file. Absent, the error propagates.
+   */
+  onFailure?: OnFailure
 }
 
 /** Move (or, dry, report) OpenSpec-managed files out of each row's legacy tool roots. */
@@ -265,6 +318,8 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
           from: `${legacy.root}/skills/${dirName}/${SKILL_FILE}`,
           to: `${row.skillsDir}/skills/${dirName}/${SKILL_FILE}`,
           dryRun: opts.dryRun,
+          probe: opts.probe,
+          onFailure: opts.onFailure,
         })
         if (entry === undefined) continue
         move.entries.push(entry)
@@ -275,16 +330,22 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
         const legacyPath = swapRoot(upstreamPath, row.skillsDir, legacy.root)
         if (legacyPath === undefined) continue
         if (after && !(opts.emitted?.has(cospecPath) ?? false)) continue
-        const entry = moveOne(cwd, { from: legacyPath, to: upstreamPath, dryRun: opts.dryRun })
+        const entry = moveOne(cwd, {
+          from: legacyPath,
+          to: upstreamPath,
+          dryRun: opts.dryRun,
+          probe: opts.probe,
+          onFailure: opts.onFailure,
+        })
         if (entry === undefined) continue
         move.entries.push(entry)
         if (entry.outcome === 'preserved-modified') move.keptInPlace++
         else move.commandFiles++
       }
       if (!opts.dryRun) {
-        rmdirIfEmpty(join(legacyAbs, 'skills'))
-        rmdirIfEmpty(join(legacyAbs, 'workflows'))
-        rmdirIfEmpty(legacyAbs)
+        for (const dir of [`${legacy.root}/skills`, `${legacy.root}/workflows`, legacy.root]) {
+          tryFile(dir, opts.onFailure, () => rmdirIfEmpty(join(cwd, dir)))
+        }
       }
       // A kept-only record is reported too: dropping it would leave two divergent copies
       // the user never hears about.
@@ -315,6 +376,7 @@ export function consentLegacyMoves(
     interactive: boolean
     ask: (question: string, notice: string) => boolean
     table?: readonly HarnessAdapter[]
+    onFailure?: OnFailure
   },
 ): LegacyToolMove[] {
   const out: LegacyToolMove[] = []
@@ -347,6 +409,7 @@ export function consentLegacyMoves(
         toolIds: [found.toolId],
         dryRun: false,
         table: opts.table,
+        onFailure: opts.onFailure,
       }),
     )
   }
@@ -425,7 +488,7 @@ function swapRoot(path: string, currentRoot: string, legacyRoot: string): string
 
 function moveOne(
   cwd: string,
-  file: { from: string; to: string; dryRun: boolean },
+  file: { from: string; to: string; dryRun: boolean; probe?: boolean; onFailure?: OnFailure },
 ): LegacyMoveEntry | undefined {
   const source = join(cwd, file.from)
   if (!existsSync(source)) return undefined
@@ -441,14 +504,27 @@ function moveOne(
   if (existsSync(destination)) {
     outcome = equivalent(source, destination) ? 'removed' : 'preserved-modified'
   }
-  if (!file.dryRun && outcome !== 'preserved-modified') {
-    // The file moves, never the directory around it: a user's file beside it stays.
-    if (outcome === 'removed') rmSync(source)
-    else {
-      mkdirSync(dirname(destination), { recursive: true })
-      renameSync(source, destination)
+  if (outcome !== 'preserved-modified') {
+    const done = tryFile(file.from, file.onFailure, () => {
+      if (file.dryRun) {
+        if (!file.probe) return
+        probeRemove(source)
+        if (outcome === 'moved') probeWrite(destination)
+        return
+      }
+      // The file moves, never the directory around it: a user's file beside it stays.
+      if (outcome === 'removed') rmSync(source)
+      else {
+        mkdirSync(dirname(destination), { recursive: true })
+        renameSync(source, destination)
+      }
+    })
+    // A plan still says the file would move; its failure is recorded beside it.
+    if (!done && !file.dryRun) return undefined
+    if (!file.dryRun) {
+      const dir = dirname(file.from)
+      tryFile(dir, file.onFailure, () => rmdirIfEmpty(dirname(source)))
     }
-    rmdirIfEmpty(dirname(source))
   }
   return { path: file.from, outcome, to: file.to }
 }
@@ -499,49 +575,10 @@ function legacySkillEquivalent(legacy: string, current: string): boolean {
   return l === c || l === asLegacyRefs
 }
 
-const errnoCode = (error: unknown): unknown => (error as NodeJS.ErrnoException).code
-
 /** Two paths naming one file once symlinks resolve (`ln -s .devin .windsurf`). */
 function samePath(a: string, b: string): boolean {
   if (!existsSync(a) || !existsSync(b)) return false
   return realpathSync.native(a) === realpathSync.native(b)
-}
-
-/**
- * Upstream's `canonicalizePotentialPath`: the real path of the nearest existing ancestor plus
- * the missing rest; undefined for a dangling symlink, which cannot be proven confined.
- */
-function canonical(abs: string): string | undefined {
-  const missing: string[] = []
-  let at = abs
-  for (;;) {
-    let exists = true
-    try {
-      lstatSync(at)
-    } catch (error) {
-      if (errnoCode(error) !== 'ENOENT' && errnoCode(error) !== 'ENOTDIR') throw error
-      exists = false
-    }
-    if (exists) {
-      try {
-        return resolve(realpathSync.native(at), ...missing)
-      } catch (error) {
-        if (errnoCode(error) === 'ENOENT' || errnoCode(error) === 'ELOOP') return undefined
-        throw error
-      }
-    }
-    const up = dirname(at)
-    if (up === at) return undefined
-    missing.unshift(basename(at))
-    at = up
-  }
-}
-
-function withinProject(cwd: string, abs: string): boolean {
-  const target = canonical(abs)
-  if (target === undefined) return false
-  const rel = relative(realpathSync.native(cwd), target)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 // --- global prompts (upstream `LEGACY_GLOBAL_SLASH_COMMAND_PATHS`, design decision 13) -----

@@ -24,9 +24,12 @@ file from one you edited.
 Never hand-edit a managed file. If you need different behavior, use tier 2 or
 tier 3 below — a header comment on each managed file points back here.
 
-::: warning Hand-editing a managed file doesn't get silently overwritten, but it
-does get flagged and shunted aside on the next update — see reconciliation
-below. :::
+::: warning Hand-editing a managed file doesn't get silently overwritten
+
+It does get flagged and shunted aside on the next update — see reconciliation
+below.
+
+:::
 
 ## Tier 2: `openspec/config.yaml`
 
@@ -188,10 +191,14 @@ cospec-managed or validated field like `context` and `rules` above — see
 [Stores](/concepts/stores#resolution-order) for the full resolution order and
 what it changes.
 
-::: warning Documented limitation `rules` are keyed by artifact id **repo-wide**
-— they cannot vary per conventional-commit type. A `proposal` rule applies to
-every `feat` and every `chore` proposal alike. If you genuinely need different
-rules per type, that's what schema forking (tier 3) is for. :::
+::: warning Documented limitation
+
+`rules` are keyed by artifact id **repo-wide** — they cannot vary per
+conventional-commit type. A `proposal` rule applies to every `feat` and every
+`chore` proposal alike. If you genuinely need different rules per type, that's
+what schema forking (tier 3) is for.
+
+:::
 
 ### The Copilot cloud agent key
 
@@ -249,11 +256,14 @@ prints a "legacy schema — reduced cospec guarantees" note; a name that resolve
 to neither a cospec type nor a project-local schema still gets today's
 unknown-type error.
 
-::: warning `config.yaml` can't reach what a fork can `context`/`rules` are
-additive prose injected into an instruction — they cannot override which
-sections a template requires or replace an instruction's structure outright. If
-you need a genuinely different artifact set or template body, that's what
-forking is for; config alone can't get you there. :::
+::: warning `config.yaml` can't reach what a fork can
+
+`context`/`rules` are additive prose injected into an instruction — they cannot
+override which sections a template requires or replace an instruction's
+structure outright. If you need a genuinely different artifact set or template
+body, that's what forking is for; config alone can't get you there.
+
+:::
 
 Once a fork exists, cospec's own read-only inspection commands work on it the
 same as on any of the eleven built-in schemas:
@@ -283,6 +293,7 @@ you fork it. See the [type and artifact matrix](/concepts/types-and-artifacts)
 for what you're diverging from.
 
 ::: tip The eleven built-in types can't be weakened by a fork
+
 `cospec schema fork`/`init` refuse outright before touching disk if the
 destination collides with one of the eleven cospec types — that guard is the
 only thing standing between a fork and overwriting a canon-managed
@@ -291,7 +302,9 @@ only thing standing between a fork and overwriting a canon-managed
 check (`cospec doctor`, `cospec update --check`) still catches the clobbered
 file as a hand-edit the next time either runs — the same as any other file
 modified outside the managed-file protocol — but that's a reactive backstop, not
-a substitute for going through `cospec schema`. :::
+a substitute for going through `cospec schema`.
+
+:::
 
 ## Machine-global: `openspec config`
 
@@ -341,16 +354,20 @@ the dropped workflows in place, and `cospec doctor` names them. Delivery is the
 one exception, as the BREAKING notes below say. `cospec doctor` also reports the
 explicit `profile` and `delivery` it reads, as an INFO finding.
 
-::: warning BREAKING Two keys that cospec used to ignore now take effect, so a
-machine whose global config already sets them gets different output:
+::: warning BREAKING Two keys that cospec used to ignore now take effect
+
+A machine whose global config already sets them gets different output:
 
 - An explicit `profile: core` makes `cospec init` in a fresh repo install six
   workflows, where it installed twelve. An explicit `profile: custom` installs
   only its `workflows` list.
 - An explicit `delivery: skills` or `delivery: commands` makes `cospec init`
   write that one surface only. `cospec update` then removes the other surface's
-  cospec files in a repo that has both. An absent `delivery` key, or
-  `delivery: both`, changes nothing. :::
+  cospec files in a repo that has both, except one you edited, which is kept
+  ([Kept, edited files](/guide/harness-setup#writes-that-fail-or-leave-the-project)).
+  An absent `delivery` key, or `delivery: both`, changes nothing.
+
+:::
 
 ### `completionTipSeen`: runtime-managed
 
@@ -542,9 +559,14 @@ Copilot setup workflow, a manifest at `openspec/.cospec-manifest.json`):
 | Unmodified since last generation, content changed       | Rewritten in place                                     |
 | Modified by you since last generation                   | Left alone; new content written to `<file>.cospec-new` |
 
+CRLF line endings and a leading BOM are not modifications: a file that differs
+from its stamped content only that way counts as unmodified.
+
 Every write is atomic. Files a newer cospec version no longer emits are deleted
-only if you never touched them — otherwise they're preserved and reported, same
-as any other conflict.
+only if you never touched them. An edited one is kept and reported as kept; no
+`.cospec-new` is written beside it, since nothing new is being generated for it
+(see
+[Kept, edited files](/guide/harness-setup#writes-that-fail-or-leave-the-project)).
 
 ### Reconciling `.cospec-new`
 

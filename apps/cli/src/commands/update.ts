@@ -51,9 +51,12 @@ import { isInteractive } from '../core/interactive.ts'
 import {
   computeContentHash,
   CURRENT_GENERATED_BY,
+  isKeptEdited,
   MANAGED_AUTHOR,
   type Manifest,
   manifestPath,
+  manifestUpToDate,
+  normalizeEquivalent,
   readManifest,
   renderManaged,
   resolveContainedPath,
@@ -85,6 +88,7 @@ import {
   type CopilotCloudDirective,
   type CopilotCloudReport,
   copilotCloudUpdateLines,
+  copilotHarnessId,
   copilotSelected,
   copilotSetupStepsContent,
   emptyCopilotCloudReport,
@@ -100,9 +104,11 @@ import {
   LEGACY_CODEX_SKILL_ROOT,
   legacyMoveEntries,
   legacyMoveLines,
+  type LegacyMoveOptions,
   type LegacyToolMove,
   migrateLegacySkills,
   moveLegacyToolRoots,
+  SHARED_SKILL_ROOT,
 } from '../harness/legacy-skills.ts'
 import {
   assertWorkflowConditionalsResolved,
@@ -110,6 +116,14 @@ import {
   skillWriteReason,
 } from '../harness/optional-workflow.ts'
 import { readWorkflowManifest, renderHarnessFiles } from '../harness/render.ts'
+import {
+  assertInsideProject,
+  assertNoLinkLoop,
+  isLoopRefusal,
+  OutsideProjectError,
+  probeRemove,
+  probeWrite,
+} from '../harness/scan-walk.ts'
 import {
   isSharedSkillTargetActive,
   resolveSharedSkillWriters,
@@ -295,6 +309,43 @@ function atomicWrite(path: string, content: string): void {
 interface WriteOpts {
   dryRun: boolean
   force: boolean
+  /**
+   * The project root every write and removal must resolve inside, checked right before each
+   * one. Absent for a home-scoped file, which lives outside the project by design.
+   */
+  contain?: string
+  /**
+   * A home-scoped file, checked in place of `contain` for a link loop only: where it resolves is
+   * not judged, but a loop is refused in a plan and a run alike.
+   */
+  refuseLoops?: boolean
+  /**
+   * A plan (`dryRun`) that also asks the file system whether the write or delete would be
+   * allowed, so it reports the permission or path-type failure a real run would meet.
+   */
+  probe?: boolean
+}
+
+/**
+ * Stage `content` at `abspath`, after re-checking containment, also in a dry run: a plan names
+ * the paths a run would refuse, and, with `probe`, those the file system would (a permission, a
+ * file where a directory belongs, a directory or an immutable file where the file belongs). A run
+ * in which a write fails withholds every removal it would have made
+ * (`GenerateResult.cleanupBlocked`), and so does the plan.
+ */
+function put(abspath: string, content: string, opts: WriteOpts): void {
+  if (opts.contain !== undefined) assertInsideProject(opts.contain, abspath)
+  else if (opts.refuseLoops) assertNoLinkLoop(abspath, abspath)
+  if (!opts.dryRun) atomicWrite(abspath, content)
+  else if (opts.probe) probeWrite(abspath)
+}
+
+/** Delete `abspath`, after re-checking containment, also in a dry run (see {@link put}). */
+function drop(abspath: string, opts: WriteOpts): void {
+  if (opts.contain !== undefined) assertInsideProject(opts.contain, abspath)
+  else if (opts.refuseLoops) assertNoLinkLoop(abspath, abspath)
+  if (!opts.dryRun) rmSync(abspath)
+  else if (opts.probe) probeRemove(abspath)
 }
 
 /** Managed write for a frontmatter-less file (schema.yaml, template, codex rules). */
@@ -307,24 +358,24 @@ function writeFrontmatterless(
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
   if (!existsSync(abspath)) {
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'created' }
   }
   const existing = readFileSync(abspath, 'utf8')
   if (priorHash === undefined) {
-    if (!opts.dryRun) atomicWrite(`${abspath}.cospec-new`, content)
+    put(`${abspath}.cospec-new`, content, opts)
     return { path: relpath, outcome: 'preserved-foreign', sidecar }
   }
   if (computeContentHash(existing) === priorHash) {
-    if (existing === content) return { path: relpath, outcome: 'unchanged' }
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    if (normalizeEquivalent(existing) === content) return { path: relpath, outcome: 'unchanged' }
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'updated' }
   }
   if (opts.force) {
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'forced' }
   }
-  if (!opts.dryRun) atomicWrite(`${abspath}.cospec-new`, content)
+  put(`${abspath}.cospec-new`, content, opts)
   return { path: relpath, outcome: 'preserved-modified', sidecar }
 }
 
@@ -341,26 +392,26 @@ function writeMarkdown(
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
   if (!existsSync(abspath)) {
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'created' }
   }
   const existing = readFileSync(abspath, 'utf8')
   const meta = readManagedMeta(existing)
   if (meta?.author !== MANAGED_AUTHOR || meta.contentHash === undefined) {
-    if (!opts.dryRun) atomicWrite(`${abspath}.cospec-new`, content)
+    put(`${abspath}.cospec-new`, content, opts)
     return { path: relpath, outcome: 'preserved-foreign', sidecar }
   }
   const { body } = splitFrontmatter(existing)
   if (computeContentHash(body) === meta.contentHash) {
-    if (existing === content) return { path: relpath, outcome: 'unchanged' }
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    if (normalizeEquivalent(existing) === content) return { path: relpath, outcome: 'unchanged' }
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'updated' }
   }
   if (opts.force) {
-    if (!opts.dryRun) atomicWrite(abspath, content)
+    put(abspath, content, opts)
     return { path: relpath, outcome: 'forced' }
   }
-  if (!opts.dryRun) atomicWrite(`${abspath}.cospec-new`, content)
+  put(`${abspath}.cospec-new`, content, opts)
   return { path: relpath, outcome: 'preserved-modified', sidecar }
 }
 
@@ -374,7 +425,7 @@ function removeFrontmatterless(
   if (!existsSync(abspath)) return undefined
   const existing = readFileSync(abspath, 'utf8')
   if (opts.force || (priorHash !== undefined && computeContentHash(existing) === priorHash)) {
-    if (!opts.dryRun) rmSync(abspath)
+    drop(abspath, opts)
     return { path: relpath, outcome: 'removed' }
   }
   return { path: relpath, outcome: 'preserved-modified' }
@@ -392,13 +443,15 @@ function removeMarkdown(
   if (meta?.author !== MANAGED_AUTHOR || meta.contentHash === undefined) return undefined
   const { body } = splitFrontmatter(existing)
   if (opts.force || computeContentHash(body) === meta.contentHash) {
-    if (!opts.dryRun) rmSync(abspath)
+    drop(abspath, opts)
     return { path: relpath, outcome: 'removed' }
   }
   return { path: relpath, outcome: 'preserved-modified' }
 }
 
 // --- the generation engine -------------------------------------------------
+
+const MANIFEST_RELPATH = 'openspec/.cospec-manifest.json'
 
 export interface GenerateOptions {
   harnesses: HarnessName[]
@@ -421,6 +474,27 @@ export interface GenerateOptions {
    */
   workflows?: ReadonlySet<string>
   delivery?: Delivery
+  /**
+   * The files of `init`'s own setup (a scaffold folder, a gate file, the Claude
+   * settings) it wrote before this call and could not: the run removes nothing, as for a failed
+   * file here. `harness` names the tool a file belongs to (the Claude settings are claude's), so
+   * only that tool's legacy copies stay; a file of no tool keeps every tool's in place.
+   */
+  setupFailures?: readonly { path: string; harness?: string }[]
+  /**
+   * A refused Copilot cloud file is a failed GitHub Copilot setup, as it is for the binary's
+   * `init`. Absent (`update`, as for the binary's `update`), it is a warning that blocks nothing.
+   */
+  cloudFailureBlocks?: boolean
+  /** With `dryRun`, a plan that foresees the permission and path-type failures a run would meet. */
+  probeWrites?: boolean
+  /**
+   * With `dryRun`, count a manifest that would be refused or fail its probe as a failed write, as
+   * a run always does. Absent, a plan sets that failure aside (`uncountedManifestFailure`): it
+   * changes what the run does only when a removal, the `.codex/skills` migration or a legacy move
+   * is pending ({@link manifestHoldsBack}), which the caller decides before planning again.
+   */
+  countManifestFailure?: boolean
 }
 
 /** One generated file `generate()` could not write, sidecar or remove (design decision 10). */
@@ -434,6 +508,31 @@ export interface GenerateResult {
   results: WriteResult[]
   /** Files left as they were because of a permission or path-type error. */
   failed: FailedWrite[]
+  /**
+   * A file failed to write, so this run removed nothing: no orphan, no tracked file, no cloud
+   * file, and nothing for `init` to remove as an OpenSpec leftover. A legacy copy moves per
+   * tool instead (`failedTools`), as the binary moves it.
+   */
+  cleanupBlocked: boolean
+  /**
+   * {@link cleanupBlocked}, or the manifest's own write failed after generation's removals (its
+   * probe before them passed): a removal still to come, such as `init`'s OpenSpec leftovers, the
+   * `.codex/skills` migration or a legacy move, is skipped.
+   */
+  writeFailed: boolean
+  /**
+   * A write failed that belongs to no tool (a schema, a file of `init`'s setup that is no tool's,
+   * or the manifest, refused, failing its probe or failing to write): no tool's legacy copies move
+   * either, since no failed tool names the cause.
+   */
+  setupBlocked: boolean
+  /** What a blocked run would have removed and kept in place instead; empty when not blocked. */
+  withheld: WriteResult[]
+  /**
+   * The harness rows with a file that failed to write: the binary moves a tool's legacy copies
+   * only once that tool set up, so `afterGenerationMoves` leaves these rows' alone.
+   */
+  failedTools: ReadonlySet<string>
   /** Legacy-layout outcomes from the `.codex/skills` -> `.agents/skills` move. */
   migration: WriteResult[]
   /** The manifest that was (or would be) written. */
@@ -446,10 +545,46 @@ export interface GenerateResult {
   cloudDirective: CopilotCloudDirective
   /** The harness row that rendered each emitted path (home paths absolute). */
   harnessOfPath: ReadonlyMap<string, string>
+  /**
+   * A plan's manifest failure it did not count (`countManifestFailure` absent): the plan is the
+   * one `main` made, with no manifest failure in it. Absent from every real run, which counts it.
+   */
+  uncountedManifestFailure?: FailedWrite
 }
+
+/**
+ * A recorder for the failures a run isolates (design decision 10): a path refused for leaving the
+ * project, or a permission or path-type errno, is listed in `into` against `path`; anything else
+ * is not the run's to hide and is rethrown.
+ */
+export function failureRecorder(into: FailedWrite[]): (path: string, error: unknown) => void {
+  return (path, error) => {
+    const message =
+      error instanceof OutsideProjectError ? error.message : isolatedWriteFailure(error)
+    if (message === undefined) throw error
+    into.push({ path, error: message })
+  }
+}
+
+/**
+ * A failed file `update` reports as the binary's one cloud-sync warning rather than a failure: a
+ * Copilot cloud file, unless its path is a link loop, where `main` ended the run.
+ */
+const cloudWarning = (f: FailedWrite): boolean =>
+  isCopilotCloudPath(f.path) && !isLoopRefusal(f.error)
 
 /** Run one file operation, recording an isolated write failure against `path` instead of throwing. */
 type Attempt = <T>(path: string, op: () => T) => T | undefined
+
+/**
+ * Run one write or removal under the given options as {@link Attempt} does (`done`); in a plan
+ * whose attempt failed, also what the operation would do (`planned`).
+ */
+type PlannedAttempt = <T>(
+  path: string,
+  o: WriteOpts,
+  op: (o: WriteOpts) => T,
+) => { done?: T; planned?: T }
 
 interface FlatFile {
   relpath: string
@@ -466,7 +601,12 @@ interface FlatFile {
  * every file. `dryRun` computes outcomes without touching disk.
  */
 export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
-  const writeOpts: WriteOpts = { dryRun: opts.dryRun ?? false, force: opts.force ?? false }
+  const writeOpts: WriteOpts = {
+    dryRun: opts.dryRun ?? false,
+    force: opts.force ?? false,
+    contain: cwd,
+    probe: opts.probeWrites ?? false,
+  }
   const version = opts.version ?? CURRENT_GENERATED_BY
   const prev = readManifest(cwd)
   const prevFiles = prev?.files ?? {}
@@ -575,7 +715,21 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   const cloudDirective = opts.cloud ?? implicitCopilotCloudDirective(cwd, opts.harnesses, prev)
   let cloudActive = cloudDirective !== 'leave'
   let removeManagedAgent = false
-  if (cloudDirective === 'write') {
+  // Set once removal's guards passed: only then is a cloud file's manifest record settled.
+  let removalRan = false
+  // A refused removal guard is a removal that could not be made, not a failed write: it is listed
+  // once cleanup has been decided, and neither blocks cleanup nor names a failed tool.
+  const removalGuardFailures: FailedWrite[] = []
+  if (cloudDirective === 'remove') {
+    try {
+      assertCopilotCloudRemovalPaths(cwd)
+      removalRan = true
+    } catch (error) {
+      const failure = expectedCloudFailure(error, COPILOT_CLOUD_FILES.agent)
+      if (failure === undefined) throw error
+      removalGuardFailures.push(failure)
+    }
+  } else if (cloudDirective === 'write') {
     try {
       assertCopilotCloudPaths(cwd)
       const reconciliation = classifyCopilotAgentReconciliation(cwd, prev)
@@ -602,20 +756,36 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   }
   // A permission or path-type error costs only its own file (design decision 10); any other
   // error is not this run's to hide and propagates.
+  const isolate = failureRecorder(failed)
   const attempt: Attempt = (path, op) => {
     try {
       return op()
     } catch (error) {
-      const message = isolatedWriteFailure(error)
-      if (message === undefined) throw error
-      failed.push({ path, error: message })
+      isolate(path, error)
       return undefined
+    }
+  }
+  // Every write and removal below goes through this one path (design: "A plan foresees the
+  // write a permission refuses"). A run records a refused or failed operation and reports only
+  // the failure. A plan records the failure too, and also what the operation would do: the same
+  // operation with no containment check and no probe, which touches nothing. So `--check` still
+  // counts the drift `main` counted and `--dry-run` lists the change, beside the failure.
+  const attemptPlanned: PlannedAttempt = (path, o, op) => {
+    const before = failed.length
+    const done = attempt(path, () => op(o))
+    if (failed.length === before || !o.dryRun) return { done }
+    try {
+      return { planned: op({ ...o, contain: undefined, refuseLoops: false, probe: false }) }
+    } catch (error) {
+      // A read that fails here failed in the attempt too, and is recorded against this path.
+      if (isolatedWriteFailure(error) === undefined) throw error
+      return {}
     }
   }
 
   for (const f of flat) {
-    const written = attempt(f.relpath, () =>
-      writeFrontmatterless(f.abspath, f.relpath, f.content, prevFiles[f.relpath], writeOpts),
+    const { done: written, planned } = attemptPlanned(f.relpath, writeOpts, (o) =>
+      writeFrontmatterless(f.abspath, f.relpath, f.content, prevFiles[f.relpath], o),
     )
     if (written !== undefined) {
       results.push(written)
@@ -623,49 +793,161 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
       // its hash as ours would later report it as "edited since cospec wrote it".
       const neverOurs = isCopilotCloudPath(f.relpath) && written.outcome === 'preserved-foreign'
       if (!neverOurs) newManifest.files[f.relpath] = computeContentHash(f.content)
-    } else if (prevFiles[f.relpath] !== undefined) {
+      continue
+    }
+    if (prevFiles[f.relpath] !== undefined) {
       // Still the last content cospec wrote, so the next run can tell it from a user's edit.
       newManifest.files[f.relpath] = prevFiles[f.relpath]!
     }
+    if (planned !== undefined) results.push(planned)
   }
   const mdEmitted = new Set(md.map((f) => f.relpath))
   for (const f of md) {
-    const written = attempt(f.relpath, () =>
-      writeMarkdown(f.abspath, f.relpath, f.content, writeOpts),
+    // A home-scoped file lives outside the project by design; only a project path is contained,
+    // and a home path is refused only when it is, or runs through, a link loop.
+    const mdOpts =
+      f.scope === 'home' ? { ...writeOpts, contain: undefined, refuseLoops: true } : writeOpts
+    const { done, planned } = attemptPlanned(f.relpath, mdOpts, (o) =>
+      writeMarkdown(f.abspath, f.relpath, f.content, o),
     )
+    const written = done ?? planned
     if (written !== undefined)
       results.push(f.scope === 'home' ? { ...written, scope: 'home' } : written)
   }
 
+  // A harness with a file that failed is retried by the next `update`, however little of it exists.
+  // Decided from the failed writes alone, so it is known before the manifest below is judged.
+  const setupFailures = opts.setupFailures ?? []
+  const harnessOfPath = new Map(
+    rendered.map((f) => [f.scope === 'home' ? join(home, f.path) : f.path, f.harness as string]),
+  )
+  const retry = new Set(
+    (prev?.retry ?? []).filter((id) => !opts.harnesses.includes(id as HarnessName)),
+  )
+  const failedTools = new Set<string>()
+  // A write failure no tool owns (a schema, the manifest, a file of `init`'s setup that is no
+  // tool's) leaves it unknown which replacement is missing, so it keeps every tool's legacy copies
+  // in place.
+  let unattributed = false
+  const attribute = (harness: string | undefined): void => {
+    if (harness === undefined) {
+      unattributed = true
+      return
+    }
+    retry.add(harness)
+    failedTools.add(harness)
+  }
+  // A link loop on a cloud path is where `main` ended every mode with a bare errno, before any write
+  // or removal: for `update` as for `init` it is a failed file rather than a warning, and it holds
+  // back every removal and move, as a failure no tool owns does.
+  const cloudLoop = [...failed, ...removalGuardFailures].some(
+    (f) => isCopilotCloudPath(f.path) && isLoopRefusal(f.error),
+  )
+  if (cloudLoop) unattributed = true
+  for (const f of failed) {
+    if (isCopilotCloudPath(f.path)) {
+      // The cloud files belong to GitHub Copilot, whose setup fails only for `init`.
+      if (opts.cloudFailureBlocks === true) attribute(copilotHarnessId())
+      continue
+    }
+    attribute(harnessOfPath.get(f.path))
+  }
+  for (const f of setupFailures) attribute(f.harness)
+  if (retry.size > 0) newManifest.retry = [...retry]
+
+  // The manifest is generated output too, and the one write left for after the removals (its
+  // content records them). The removals can only drop the record of a path tracked before and no
+  // longer emitted (or keep it), and a cloud path's record stays for certain while its removal
+  // guards have not passed. With no other such path, the manifest the run ends with is known now:
+  // when the file already holds it, nothing is written, so nothing is checked or probed, and an
+  // up-to-date read-only checkout is not a failed run. Otherwise whether it can be written is asked
+  // here, before cleanup is decided: refused when `openspec/` (or the file) resolves outside the
+  // project, and, in a real run and in a plan that probes, failed when the file system would refuse
+  // it (the folder, and the file itself when it is there: a directory, an immutable file). A run
+  // counts that failure. A plan counts it only when asked to (`countManifestFailure`): the manifest
+  // is written after every other write, so its failure changes only what the run removes or moves
+  // after it, and a plan with nothing of the kind pending keeps `main`'s verdict.
+  const flatEmitted = new Set(flat.map((f) => f.relpath))
+  const pendingRecords = Object.keys(prevFiles).filter((relpath) => !flatEmitted.has(relpath))
+  const manifestKnown = pendingRecords.every(
+    (relpath) => isCopilotCloudPath(relpath) && !removalRan,
+  )
+  const manifestUnchanged =
+    manifestKnown &&
+    manifestUpToDate(cwd, {
+      ...newManifest,
+      files: {
+        ...newManifest.files,
+        ...Object.fromEntries(pendingRecords.map((relpath) => [relpath, prevFiles[relpath]!])),
+      },
+    })
+  const manifestFailures: FailedWrite[] = []
+  if (!manifestUnchanged) {
+    try {
+      assertInsideProject(cwd, manifestPath(cwd))
+      if (!writeOpts.dryRun || writeOpts.probe) probeWrite(manifestPath(cwd))
+    } catch (error) {
+      failureRecorder(manifestFailures)(MANIFEST_RELPATH, error)
+    }
+  }
+  const manifestFailure = manifestFailures[0]
+  const manifestWritable = !manifestUnchanged && manifestFailure === undefined
+  const countManifest = !writeOpts.dryRun || opts.countManifestFailure === true
+  if (manifestFailure !== undefined && countManifest) {
+    failed.push(manifestFailure)
+    unattributed = true
+  }
+
+  // Decided once, after every write has been tried (including `init`'s own, passed in) and
+  // before any removal step: a file that failed may be the replacement for what a removal would
+  // take, so no step below removes anything this run (the retry marker above keeps the next run
+  // coming back for it). A Copilot cloud failure is a warning for `update`, as it is for the
+  // binary, and a failed GitHub Copilot setup for `init` (`cloudFailureBlocks`); a link loop on a
+  // cloud path blocks for both (`cloudLoop`).
+  const blocksCleanup = (path: string): boolean =>
+    opts.cloudFailureBlocks === true || !isCopilotCloudPath(path)
+  const cleanupBlocked =
+    setupFailures.length > 0 || cloudLoop || failed.some((f) => blocksCleanup(f.path))
+  // The failures of writes, all recorded by now. What follows records removals that could not be
+  // made, which are listed but name no failed tool: a refused removal blocks nothing.
+  const writeFailures = failed.slice()
+  failed.push(...removalGuardFailures)
+  // What a blocked run would have removed: planned in a dry run so the receipt can say what was
+  // kept. Nothing is attempted, so nothing is checked or probed either.
+  const removeOpts: WriteOpts = cleanupBlocked
+    ? { ...writeOpts, dryRun: true, probe: false, contain: undefined }
+    : writeOpts
+  const withheld: WriteResult[] = []
+  const removals = cleanupBlocked ? withheld : results
+
   const cloud = cloudActive ? emptyCopilotCloudReport() : undefined
-  // Set once removal's guards passed: only then is a cloud file's manifest record settled.
-  let removalRan = false
   if (cloud !== undefined) {
     const removeCloudFile = (relpath: string): void => {
       const state = classifyCloudFile(cwd, relpath, prev)
       if (state === 'managed') {
-        const removed = attempt(relpath, () => {
-          if (!writeOpts.dryRun) rmSync(join(cwd, relpath))
+        if (cleanupBlocked) {
+          withheld.push({ path: relpath, outcome: 'removed' })
+          return
+        }
+        const { done, planned } = attemptPlanned(relpath, writeOpts, (o) => {
+          drop(join(cwd, relpath), o)
           return true
         })
-        if (removed !== undefined) {
+        if (done !== undefined) {
           results.push({ path: relpath, outcome: 'removed' })
           cloud.removed.push(relpath)
+        } else if (planned !== undefined) {
+          // `update` only warns about the failure; the plan still counts the removal as drift.
+          results.push({ path: relpath, outcome: 'removed' })
         }
       } else if (state === 'modified') {
         cloud.leftInPlace.push(relpath)
       }
     }
     if (cloudDirective === 'remove') {
-      try {
-        assertCopilotCloudRemovalPaths(cwd)
-        removalRan = true
+      if (removalRan) {
         removeCloudFile(COPILOT_CLOUD_FILES.setupSteps)
         removeCloudFile(COPILOT_CLOUD_FILES.agent)
-      } catch (error) {
-        const failure = expectedCloudFailure(error, COPILOT_CLOUD_FILES.agent)
-        if (failure === undefined) throw error
-        failed.push(failure)
       }
     } else {
       if (removeManagedAgent) removeCloudFile(COPILOT_CLOUD_FILES.agent)
@@ -682,14 +964,13 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
 
   // Removals: frontmatter-less files the previous manifest tracked that we no
   // longer emit; and orphaned cospec-managed markdown in the harness dirs.
-  const flatEmitted = new Set(flat.map((f) => f.relpath))
-  for (const relpath of Object.keys(prevFiles)) {
-    if (flatEmitted.has(relpath)) continue
+  for (const relpath of pendingRecords) {
     // The cloud workflow is the directive's to remove (above), never this loop's: an edited one
     // is reported, not drift, and an undecided run keeps its record.
     if (isCopilotCloudPath(relpath)) {
       const settled =
         removalRan &&
+        !cleanupBlocked &&
         !cloud?.leftInPlace.includes(relpath) &&
         !failed.some((f) => f.path === relpath)
       if (!settled) newManifest.files[relpath] = prevFiles[relpath]!
@@ -700,55 +981,107 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     // key like `../victim.txt` resolves outside and is skipped entirely.
     const abspath = resolveContainedPath(cwd, relpath, MANAGED_REMOVAL_ROOTS)
     if (abspath === undefined) continue
-    const removed = attempt(relpath, () =>
-      removeFrontmatterless(abspath, relpath, prevFiles[relpath], writeOpts),
+    const { done: removed, planned } = attemptPlanned(relpath, removeOpts, (o) =>
+      removeFrontmatterless(abspath, relpath, prevFiles[relpath], o),
     )
     if (removed === undefined) {
       // Not removed because it could not be: keep tracking it so the next run tries again.
       if (failed.some((f) => f.path === relpath)) newManifest.files[relpath] = prevFiles[relpath]!
+      if (planned !== undefined) removals.push(planned)
       continue
     }
-    results.push(removed)
+    removals.push(removed)
+    // Still the last content cospec wrote, so the run that does remove it can tell it from an edit.
+    if (cleanupBlocked) newManifest.files[relpath] = prevFiles[relpath]!
   }
   for (const removed of removeOrphanMarkdown(
     cwd,
     home,
     opts.harnesses.map((id) => adapterFor(id, table)),
     mdEmitted,
-    writeOpts,
+    removeOpts,
     attempt,
+    attemptPlanned,
   )) {
-    results.push(removed)
+    removals.push(removed)
   }
 
-  // A harness with a file that failed is retried by the next `update`, however little of it exists.
-  const harnessOfPath = new Map(
-    rendered.map((f) => [f.scope === 'home' ? join(home, f.path) : f.path, f.harness as string]),
-  )
-  const retry = new Set(
-    (prev?.retry ?? []).filter((id) => !opts.harnesses.includes(id as HarnessName)),
-  )
-  for (const f of failed) {
-    const harness = harnessOfPath.get(f.path)
-    if (harness !== undefined) retry.add(harness)
+  // Written before the `.codex/skills` migration, the last removal step, so that a manifest that
+  // fails with a permission or path-type errno although its probe passed (an ACL that denies
+  // replacing it, a file system that changed since) keeps the migration and every tool's legacy
+  // moves back, as any failed write no tool owns does (`setupBlocked`); `init` reads it before
+  // removing any OpenSpec leftover. Nothing is written when the file already holds the same bytes.
+  let manifestFailed = false
+  if (!writeOpts.dryRun && manifestWritable && !manifestUpToDate(cwd, newManifest)) {
+    const written = attempt(MANIFEST_RELPATH, () => {
+      writeManifest(cwd, newManifest)
+      return true
+    })
+    manifestFailed = written === undefined
+    if (manifestFailed) unattributed = true
   }
-  if (retry.size > 0) newManifest.retry = [...retry]
 
-  // After generation, never before: the fresh copy under `.agents/skills` must
-  // already exist before a legacy duplicate is removed.
-  const migration = migrateLegacySkills(cwd, mdEmitted, writeOpts)
+  // After generation, never before: the fresh copy under `.agents/skills` must already exist
+  // before a legacy duplicate is removed, so a failure writing that root keeps the move back.
+  // A failure under another tool's own files does not: the tool that wrote the root set up, and
+  // the binary moves each such tool's legacy copies whichever other tool failed. But
+  // `.codex/skills` is codex's legacy copy: it stays while codex itself failed, or a failure no
+  // tool owns leaves it unknown whether the replacement is there.
+  const rootFailed = writeFailures.some((f) => f.path.startsWith(`${SHARED_SKILL_ROOT}/`))
+  const codexFailed = table.some(
+    (row) => failedTools.has(row.id) && legacySkillsRoots(row).includes(LEGACY_CODEX_SKILL_ROOT),
+  )
+  const holdMigration = rootFailed || codexFailed || unattributed
+  const migrated = migrateLegacySkills(
+    cwd,
+    mdEmitted,
+    holdMigration
+      ? { dryRun: true, force: writeOpts.force }
+      : {
+          dryRun: writeOpts.dryRun,
+          force: writeOpts.force,
+          probe: writeOpts.probe,
+          onFailure: isolate,
+        },
+  )
+  if (holdMigration) withheld.push(...migrated)
+  const migration = holdMigration ? [] : migrated
 
-  if (!writeOpts.dryRun) writeManifest(cwd, newManifest)
   return {
     results,
     failed,
+    cleanupBlocked,
+    writeFailed: cleanupBlocked || manifestFailed,
+    setupBlocked: unattributed,
+    withheld,
+    failedTools,
     migration,
     manifest: newManifest,
     skillWriters,
     cloud,
     cloudDirective,
     harnessOfPath,
+    ...(manifestFailure !== undefined && !countManifest
+      ? { uncountedManifestFailure: manifestFailure }
+      : {}),
   }
+}
+
+/**
+ * Whether a run would remove or move anything that a manifest it cannot write holds back: a
+ * removal generation makes (an orphan, a tracked file, a cloud file, done or planned), the
+ * `.codex/skills` migration or a legacy move after generation. A plan with none of these pending
+ * leaves the manifest out of its verdict, since then the manifest is the only thing that differs.
+ */
+export function manifestHoldsBack(
+  generated: Pick<GenerateResult, 'results' | 'migration'>,
+  moves: readonly LegacyToolMove[],
+): boolean {
+  return (
+    generated.results.some((r) => r.outcome === 'removed') ||
+    generated.migration.some((r) => r.outcome === 'removed') ||
+    movesAnything(moves)
+  )
 }
 
 /**
@@ -763,7 +1096,15 @@ function removeOrphanMarkdown(
   emitted: Set<string>,
   opts: WriteOpts,
   attempt: Attempt,
+  attemptPlanned: PlannedAttempt,
 ): WriteResult[] {
+  // A removal that could not be made is listed by `attemptPlanned`; a plan still reports it.
+  const remove = (relpath: string, abspath: string, o: WriteOpts): WriteResult | undefined => {
+    const { done, planned } = attemptPlanned(relpath, o, (oo) =>
+      removeMarkdown(abspath, relpath, oo),
+    )
+    return done ?? planned
+  }
   const skillBases = new Map<string, 'project' | 'home'>()
   // Command dir -> the extensions its rows render markdown commands with. A
   // frontmatter-less (TOML) command is the manifest's to remove, so its dir is
@@ -795,7 +1136,13 @@ function removeOrphanMarkdown(
       if (scope === 'home' && resolveContainedPath(cwd, abspath, [], [absBase]) === undefined) {
         continue
       }
-      const removed = attempt(relpath, () => removeMarkdown(abspath, relpath, opts))
+      // A home-scoped orphan lives outside the project by design; only a project path is contained,
+      // and a home path is checked for a link loop wherever a project path would be checked.
+      const removeOpts =
+        scope === 'home'
+          ? { ...opts, contain: undefined, refuseLoops: opts.contain !== undefined }
+          : opts
+      const removed = remove(relpath, abspath, removeOpts)
       if (removed) out.push(scope === 'home' ? { ...removed, scope } : removed)
     }
   }
@@ -807,7 +1154,7 @@ function removeOrphanMarkdown(
       if (!entry.isFile() || ![...extensions].some((ext) => entry.name.endsWith(ext))) continue
       const relpath = `${dir}/${entry.name}`
       if (emitted.has(relpath)) continue
-      const removed = attempt(relpath, () => removeMarkdown(join(cwd, relpath), relpath, opts))
+      const removed = remove(relpath, join(cwd, relpath), opts)
       if (removed) out.push(removed)
     }
   }
@@ -825,6 +1172,23 @@ const DRIFT_OUTCOMES = new Set<WriteResult['outcome']>([
   'preserved-modified',
   'removed',
 ])
+
+/** Drift among the files a run wrote or would write: a kept edited file is reported, not drift. */
+const isDrift = (r: WriteResult): boolean => DRIFT_OUTCOMES.has(r.outcome) && !isKeptEdited(r)
+
+/**
+ * The receipt block for edited files a run kept because cospec no longer generates them (a
+ * command file under delivery `skills`, for one); empty when none. Shared with `init`'s receipt.
+ */
+export function keptLines(results: readonly WriteResult[]): string[] {
+  const kept = results.filter(isKeptEdited)
+  if (kept.length === 0) return []
+  return [
+    `Kept ${kept.length} edited file(s) cospec no longer generates (nothing was written beside them):`,
+    ...kept.map((r) => `  ${r.path}`),
+    'Move anything worth keeping elsewhere, then delete them by hand.',
+  ]
+}
 
 /** Whether the directory exists; any other stat failure propagates. */
 function invocationDirectoryExists(cwd: string): boolean {
@@ -890,11 +1254,16 @@ export async function run(ctx: CommandContext): Promise<number> {
   settings ??= await readGlobalSettings(cwd, { warn: true })
   const priorManifest = dryRun ? readManifest(cwd) : undefined
 
+  // A legacy file that cannot be moved stays where it is and is listed, as the binary leaves it.
+  const moveFailed: FailedWrite[] = []
+  const onMoveFailure = failureRecorder(moveFailed)
   // Upstream's order: legacy tool roots move before detection, so a renamed tool's files
   // are where its row looks; the consent-gated ones are asked about (or, unattended, moved).
   const moves: LegacyToolMove[] = moveLegacyToolRoots(cwd, {
     timing: 'before-generation',
     dryRun: check,
+    probe: check,
+    onFailure: onMoveFailure,
   })
   if (!check) {
     const interactive = canAskLegacyConsent({
@@ -903,7 +1272,9 @@ export async function run(ctx: CommandContext): Promise<number> {
       json: flags.json,
       force,
     })
-    moves.push(...consentLegacyMoves(cwd, { interactive, ask: askOnTerminal }))
+    moves.push(
+      ...consentLegacyMoves(cwd, { interactive, ask: askOnTerminal, onFailure: onMoveFailure }),
+    )
   }
 
   const harnesses = detectHarnesses(cwd)
@@ -911,31 +1282,58 @@ export async function run(ctx: CommandContext): Promise<number> {
   // upstream's built-in default is not a choice they made, so a repo that sets nothing keeps
   // every workflow and both surfaces.
   const selection = selectWorkflows(undefined, settings.global)
-  const generated = generate(cwd, {
+  const generateOpts: GenerateOptions = {
     harnesses,
     force,
     dryRun: check,
     workflows: selection.installed,
     delivery: selection.delivery,
-  })
+    // A plan, and `--check`, foresee the write a permission refuses, as the run would meet it.
+    probeWrites: check,
+  }
+  // A legacy copy goes only once its replacement is there, and only for a tool that set up: a
+  // failed tool's stay where they are, as for the binary, and the receipt says so.
+  const afterFailed: FailedWrite[] = []
+  const planAfter = (g: GenerateResult): ReturnType<typeof afterGenerationMoves> => {
+    afterFailed.length = 0
+    return afterGenerationMoves(cwd, g, harnesses, {
+      dryRun: check,
+      probe: check,
+      onFailure: failureRecorder(afterFailed),
+    })
+  }
+  let generated = generate(cwd, generateOpts)
+  let after = planAfter(generated)
+  // A manifest the run could not write fails the plan only where it holds something back; with
+  // nothing pending, the manifest is all that differs and the plan keeps `main`'s verdict. A plan
+  // writes nothing, so planning again with the failure counted plans the run that would happen.
+  if (
+    generated.uncountedManifestFailure !== undefined &&
+    manifestHoldsBack(generated, after.moves)
+  ) {
+    generated = generate(cwd, { ...generateOpts, countManifestFailure: true })
+    after = planAfter(generated)
+  }
+  moveFailed.push(...afterFailed)
   const { results, migration } = generated
   // The binary catches a failed cloud sync into one Warning and keeps the exit code; cospec does
   // the same for the failures it expects there (a profile conflict, a path guard, the errno set)
   // and leaves every other failed write a failed run.
-  const failed = generated.failed.filter((f) => !isCopilotCloudPath(f.path))
-  const cloudWarnings = generated.failed.filter((f) => isCopilotCloudPath(f.path))
-  moves.push(
-    ...moveLegacyToolRoots(cwd, {
-      timing: 'after-generation',
-      toolIds: harnesses,
-      emitted: emittedPaths(results),
-      dryRun: check,
-    }),
-  )
+  const cloudWarnings = generated.failed.filter(cloudWarning)
+  moves.push(...after.moves)
+  const failed = [...generated.failed.filter((f) => !cloudWarning(f)), ...moveFailed]
+  // Only a failed write withholds anything; a removal that could not be made is listed, not this.
+  // A manifest that failed after generation's removals still holds back the moves that follow.
+  const cleanupSkipped =
+    generated.writeFailed &&
+    (generated.withheld.some((r) => r.outcome === 'removed') || movesAnything(after.withheld))
   // A remaining legacy layout is drift: `cospec update --check` (and therefore
   // `generate:check` in CI) must fail while `.codex/skills` still holds cospec files,
   // or while a legacy tool root holds OpenSpec files the update would move.
-  const drifted = [...results, ...migration].filter((r) => DRIFT_OUTCOMES.has(r.outcome))
+  const drifted = [
+    ...results.filter(isDrift),
+    ...migration.filter((r) => DRIFT_OUTCOMES.has(r.outcome)),
+  ]
   const wouldMove = legacyMoveEntries(moves).some(
     (e) => e.outcome === 'moved' || e.outcome === 'removed',
   )
@@ -950,10 +1348,11 @@ export async function run(ctx: CommandContext): Promise<number> {
       results,
       migration,
       moves,
-      failed: generated.failed,
+      failed: [...generated.failed, ...moveFailed],
       harnessOfPath: generated.harnessOfPath,
       harnesses,
       priorManifest,
+      cleanupSkipped,
     })
     process.stdout.write(
       flags.json
@@ -1016,6 +1415,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   for (const line of migrationLines(migration, check)) process.stdout.write(`${line}\n`)
   for (const line of legacyMoveLines(moves, check)) process.stdout.write(`${line}\n`)
   for (const line of failedLines(failed)) process.stdout.write(`${line}\n`)
+  if (cleanupSkipped) process.stdout.write(`${cleanupLine(generated)}\n`)
   const cloudLines = copilotCloudUpdateLines({
     directive: generated.cloudDirective,
     configured: copilotSelected(harnesses),
@@ -1037,6 +1437,45 @@ export async function run(ctx: CommandContext): Promise<number> {
 /** The repo-relative paths a `generate()` run wrote or would write (everything but removals). */
 export function emittedPaths(results: readonly WriteResult[]): Set<string> {
   return new Set(results.filter((r) => r.outcome !== 'removed').map((r) => r.path))
+}
+
+/**
+ * The legacy tool-root moves that run after generation, as the binary runs them: for each tool
+ * that set up, whichever other tool failed, and for none that failed (a failed tool's
+ * replacement may be missing). `withheld` is what the failed tools' moves would have done, so a
+ * receipt can say cleanup was skipped; it is planned in a dry run and moves nothing.
+ */
+export function afterGenerationMoves(
+  cwd: string,
+  generated: Pick<GenerateResult, 'results' | 'failed' | 'failedTools' | 'setupBlocked'>,
+  harnesses: readonly string[],
+  opts: Pick<LegacyMoveOptions, 'dryRun' | 'probe' | 'onFailure'>,
+): { moves: LegacyToolMove[]; withheld: LegacyToolMove[] } {
+  const emitted = emittedPaths(generated.results)
+  // A failure no tool owns keeps every tool's legacy copies in place, as a failed tool's own stay.
+  const isFailed = (id: string): boolean => generated.setupBlocked || generated.failedTools.has(id)
+  const moves = moveLegacyToolRoots(cwd, {
+    timing: 'after-generation',
+    toolIds: harnesses.filter((id) => !isFailed(id)),
+    emitted,
+    ...opts,
+  })
+  const failedIds = harnesses.filter(isFailed)
+  if (failedIds.length === 0) return { moves, withheld: [] }
+  // What a failed tool would have written is what its legacy copies would have moved for.
+  const planned = new Set([...emitted, ...generated.failed.map((f) => f.path)])
+  const withheld = moveLegacyToolRoots(cwd, {
+    timing: 'after-generation',
+    toolIds: failedIds,
+    emitted: planned,
+    dryRun: true,
+  })
+  return { moves, withheld }
+}
+
+/** Whether any of these planned moves would have moved or removed a file. */
+export function movesAnything(moves: readonly LegacyToolMove[]): boolean {
+  return legacyMoveEntries(moves).some((e) => e.outcome === 'moved' || e.outcome === 'removed')
 }
 
 /**
@@ -1098,6 +1537,22 @@ export function migrationLines(migration: WriteResult[], check: boolean): string
   return lines
 }
 
+/** What a run that removed or moved nothing because a file failed to write tells the reader. */
+export const CLEANUP_SKIPPED_LINE =
+  'Cleanup skipped: a file failed to write, so removals, and the legacy moves of the failed tool, were skipped. Fix the failure and run again.'
+
+/**
+ * What a run tells the reader when the manifest failed to write although its probe passed: the
+ * removals before it were made, and every removal and move after it was skipped.
+ */
+export const CLEANUP_STOPPED_LINE =
+  'Cleanup stopped: the manifest failed to write after the run removed the files it no longer generates, so the removals and legacy moves still to come were skipped. Fix the failure and run again.'
+
+/** The receipt line for a run whose cleanup a failed write held back (`writeFailed`). */
+export function cleanupLine(generated: Pick<GenerateResult, 'cleanupBlocked'>): string {
+  return generated.cleanupBlocked ? CLEANUP_SKIPPED_LINE : CLEANUP_STOPPED_LINE
+}
+
 /** The receipt's `Failed:` block, one line per file `generate()` could not write; empty when none. */
 export function failedLines(failed: readonly FailedWrite[]): string[] {
   if (failed.length === 0) return []
@@ -1114,13 +1569,16 @@ function renderHuman(
     failed: boolean
   },
 ): void {
-  const changed = results.filter((r) => DRIFT_OUTCOMES.has(r.outcome))
+  const changed = results.filter(isDrift)
+  const kept = keptLines(results)
   if (changed.length === 0) {
     // The legacy-root and `Failed:` lines that follow say what changed (or would, or could not).
-    if (opts.movesPending || opts.failed) return
-    process.stdout.write(
-      opts.check ? 'cospec update --check: no drift\n' : 'cospec update: everything up to date\n',
-    )
+    if (!opts.movesPending && !opts.failed) {
+      process.stdout.write(
+        opts.check ? 'cospec update --check: no drift\n' : 'cospec update: everything up to date\n',
+      )
+    }
+    if (kept.length > 0) process.stdout.write(`${kept.join('\n')}\n`)
     return
   }
 
@@ -1144,6 +1602,7 @@ function renderHuman(
     )
     lines.push('Reconcile the .cospec-new sidecars, or re-run with --force to overwrite.')
   }
+  if (kept.length > 0) lines.push('', ...kept)
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
@@ -1258,6 +1717,8 @@ export function dryRunPlan(input: {
   harnessOfPath: ReadonlyMap<string, string>
   harnesses: readonly HarnessName[]
   priorManifest: Manifest | undefined
+  /** The run would remove or move nothing because a file would fail to write. */
+  cleanupSkipped?: boolean
   home?: string
 }): UpdatePlan {
   const home = input.home ?? resolveHomeDir()
@@ -1269,6 +1730,7 @@ export function dryRunPlan(input: {
     changes.set(path, { path, action, tool: toolOf(rowPath, row), row, reason })
   }
   let sidecars = 0
+  let kept = 0
   for (const r of input.results) {
     switch (r.outcome) {
       case 'created':
@@ -1286,7 +1748,10 @@ export function dryRunPlan(input: {
       case 'preserved-modified':
       case 'preserved-foreign': {
         // The edit stays; the new version would be written beside it.
-        if (r.sidecar === undefined) break
+        if (r.sidecar === undefined) {
+          if (isKeptEdited(r)) kept++
+          break
+        }
         sidecars++
         const sidecarAbs = r.scope === 'home' ? r.sidecar : join(input.cwd, r.sidecar)
         add(
@@ -1309,15 +1774,26 @@ export function dryRunPlan(input: {
       add(e.to, 'add', 'legacy-layout')
     } else if (e.outcome === 'removed') add(e.path, 'delete', 'legacy-layout')
   }
-  const notes: UpdatePlan['notes'] =
-    sidecars > 0
-      ? [
-          {
-            code: 'cospec_sidecars',
-            message: `${sidecars} file(s) carry edits cospec keeps: the update would write each new version beside it as .cospec-new (or rerun with --force to overwrite)`,
-          },
-        ]
-      : []
+  const notes: UpdatePlan['notes'] = []
+  if (sidecars > 0) {
+    notes.push({
+      code: 'cospec_sidecars',
+      message: `${sidecars} file(s) carry edits cospec keeps: the update would write each new version beside it as .cospec-new (or rerun with --force to overwrite)`,
+    })
+  }
+  if (kept > 0) {
+    notes.push({
+      code: 'cospec_kept',
+      message: `${kept} edited file(s) cospec no longer generates would be kept as they are (nothing is written beside them)`,
+    })
+  }
+  if (input.cleanupSkipped === true) {
+    notes.push({
+      code: 'cospec_cleanup_skipped',
+      message:
+        "Cleanup skipped: a file would fail to write, so a run would remove nothing and would keep the failed tool's legacy copies in place. Fix the failure first.",
+    })
+  }
   const failures = input.failed.map((f) => {
     const row = rowOf(f.path)
     return { tool: toolOf(f.path, row), error: f.error, path: f.path, row }

@@ -46,6 +46,7 @@ import {
 } from '../core/installation.ts'
 import {
   CURRENT_GENERATED_BY,
+  isKeptEdited,
   readManifest,
   splitFrontmatter,
   type WriteResult,
@@ -86,11 +87,12 @@ import {
   skillsRoot,
   workflowReferencePattern,
 } from '../harness/adapters.ts'
+import { isCopilotCloudPath } from '../harness/copilot-cloud.ts'
 import { homeSkillsDir } from '../harness/home-root.ts'
 import { findLegacyConfigBlocks } from '../harness/legacy-config-blocks.ts'
 import { residualWorkflowMarker } from '../harness/optional-workflow.ts'
 import { readWorkflowManifest } from '../harness/render.ts'
-import { walkProjectFiles } from '../harness/scan-walk.ts'
+import { isLoopRefusal, isRefusal, walkProjectFiles } from '../harness/scan-walk.ts'
 import {
   profileWorkflows,
   selectWorkflows,
@@ -196,6 +198,22 @@ function reportAbsentWorkflows(
   }
 }
 
+/**
+ * A path cospec refuses to write, remove or read through (a link that leaves the project, or
+ * loops): an ERROR, since `update` fails on it, except a refused Copilot cloud file that is not a
+ * loop, which `update` only warns about.
+ */
+function refusedPathFinding(f: { path: string; error: string }): Finding {
+  return {
+    level: isCopilotCloudPath(f.path) && !isLoopRefusal(f.error) ? 'WARNING' : 'ERROR',
+    check: 'refused-path',
+    message: `${f.error}; cospec will not write or remove it`,
+    // A refused path is a link, which no permission fixes.
+    remedy:
+      'replace the link along this path with a real directory inside the project (or one that resolves inside it), then re-run `cospec doctor`',
+  }
+}
+
 function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelection): WriteResult[] {
   const manifest = readManifest(cwd)
   if (manifest === undefined) {
@@ -220,8 +238,13 @@ function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelecti
     delivery: selection.delivery,
   })
   if (selection.installed === undefined) reportAbsentWorkflows(cwd, harnesses, manifest, findings)
-  // A dry run writes nothing, so what fails here is a managed file cospec cannot read.
+  // A dry run writes nothing, so what fails here is a managed file cospec cannot read, or a path
+  // it refuses to write or remove: a link that leaves the project, or loops.
   for (const f of failed) {
+    if (isRefusal(f.error)) {
+      findings.push(refusedPathFinding(f))
+      continue
+    }
     findings.push({
       level: 'ERROR',
       check: 'unreadable-file',
@@ -244,6 +267,15 @@ function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelecti
         check: 'drift',
         message: `${r.path} is out of date with canon (${r.outcome})`,
         remedy: 'run `cospec update`',
+      })
+    } else if (isKeptEdited(r)) {
+      // An edit kept because cospec no longer generates the file: no run can reconcile it, so it
+      // is told once at INFO and is not drift.
+      findings.push({
+        level: 'INFO',
+        check: 'kept-edited',
+        message: `${r.path} is an edited file cospec no longer generates; it is kept as it is`,
+        remedy: 'move anything worth keeping elsewhere, then delete the file by hand',
       })
     } else if (r.outcome === 'preserved-modified' || r.outcome === 'preserved-foreign') {
       findings.push({
@@ -613,7 +645,22 @@ export function checkOpsx(
   // The block OpenSpec's earlier versions wrote into a root config file: the same consent
   // removes it, and the file is kept. One whose markers share a line with other text is
   // reported but not removable, so its remedy is the hand edit.
-  for (const block of findLegacyConfigBlocks(cwd)) {
+  // A root config file that cannot be read is reported, not a crash, as `init` lists it.
+  const unreadableConfig: { path: string; error: string }[] = []
+  const legacyBlocks = findLegacyConfigBlocks(cwd, unreadableConfig)
+  for (const f of unreadableConfig) {
+    findings.push(
+      isRefusal(f.error)
+        ? refusedPathFinding(f)
+        : {
+            level: 'ERROR',
+            check: 'unreadable-file',
+            message: `${f.path} cannot be read to look for a leftover openspec marker block (${f.error})`,
+            remedy: 'fix the permissions on the file or its directory, then re-run `cospec doctor`',
+          },
+    )
+  }
+  for (const block of legacyBlocks) {
     const removable = block.stripped !== block.text
     findings.push({
       level: 'WARNING',
