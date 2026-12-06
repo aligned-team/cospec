@@ -21,7 +21,14 @@ import {
   CAPTURE_GLOBAL_CONFIG,
 } from '../contract/support/upstream-init-capture.ts'
 import { oracleSpawn } from '../contract/support/upstream-oracle.ts'
-import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
+import {
+  cleanupAll,
+  cospec,
+  entryArgv,
+  mkTempRepo,
+  openspec,
+  oracleEnv,
+} from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/init.ts'
@@ -166,6 +173,21 @@ describe('legacy tool roots move on init', () => {
     const run = await cospec(['init', '--harness', 'kimi'], { cwd: repo.dir, env: repo.env })
     expect(run.exitCode).toBe(0)
     expect(run.stdout).toContain('Migrated 12 skills: .kimi → .kimi-code\n')
+  }, 120_000)
+
+  test('kimi: a root needing no consent moves whatever is selected, as the binary moves it', async () => {
+    const upstream = await upstreamInit('kimi')
+    const twin = freshRepo()
+    plant(upstream, '.kimi-code', twin, '.kimi')
+    expect((await openspec(['init', '--tools', 'claude'], twin.dir)).exitCode).toBe(0)
+    expect(files(twin.dir, '.kimi-code')).toEqual(skillPaths('.kimi-code'))
+
+    const repo = freshRepo()
+    plant(upstream, '.kimi-code', repo, '.kimi')
+    const doc = await initJson(repo, 'claude')
+    expect(doc.harnesses).toEqual(['claude'])
+    expect(existsSync(join(repo.dir, '.kimi'))).toBe(false)
+    expect(files(repo.dir, '.kimi-code')).toEqual(files(twin.dir, '.kimi-code'))
   }, 120_000)
 
   test('devin: selecting it moves .windsurf; a user workflow there stays', async () => {

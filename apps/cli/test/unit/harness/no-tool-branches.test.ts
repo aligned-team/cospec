@@ -25,8 +25,8 @@ const CLAUDE_ONLY: readonly { file: string; id: string; count: number; why: stri
   {
     file: 'init.ts',
     id: 'claude',
-    count: 2,
-    why: 'the fresh-repo default harness and the .claude/settings.json permission merge',
+    count: 3,
+    why: 'the fresh-repo default harness, the .claude/settings.json permission merge, and the attribution of a refused settings merge to the claude row',
   },
 ]
 

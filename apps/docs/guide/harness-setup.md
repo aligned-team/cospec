@@ -280,14 +280,17 @@ through the shared tree are kept only when they are the writer, so a repo with
 just an `AGENTS.md` (or notes under `.agents/`) is not a harness. Auto-detection
 keys on `.agents/skills`, not a bare `.agents/` directory.
 
-::: tip Coexisting with OpenSpec's own `.agents/skills/` A project previously
-initialized with `openspec` **1.7.0+** (its vendor-neutral `agents` target, or
-1.8.0's Codex output, 1.10's `zed`, or 1.11's `antigravity`) may already have
-`openspec-*` skills in this root. The two coexist: cospec owns only its
-`cospec-*` directories and the marker, and `cospec init --remove-opsx` still
-removes only openspec-authored files (frontmatter `author: openspec`), plus
-OpenSpec's ownership marker `.agents/skills/.openspec-target` once no
-`openspec-*` skill is left beside it. :::
+::: tip Coexisting with OpenSpec's own `.agents/skills/`
+
+A project previously initialized with `openspec` **1.7.0+** (its vendor-neutral
+`agents` target, or 1.8.0's Codex output, 1.10's `zed`, or 1.11's `antigravity`)
+may already have `openspec-*` skills in this root. The two coexist: cospec owns
+only its `cospec-*` directories and the marker, and `cospec init --remove-opsx`
+still removes only openspec-authored files (frontmatter `author: openspec`),
+plus OpenSpec's ownership marker `.agents/skills/.openspec-target` once no
+`openspec-*` skill is left beside it.
+
+:::
 
 ## Legacy tool roots
 
@@ -355,18 +358,142 @@ on the machine.
   and `cospec doctor`. `cospec init --remove-opsx` deletes it, and only once
   this run has written the cospec skill that replaces it.
 
-::: tip Managed files, not hand-edited ones Everything above is a _managed
-file_: cospec tracks it by content hash and regenerates it on `cospec update`.
-If you've hand-edited one, cospec writes its version alongside as
-`<file>.cospec-new` rather than overwriting your changes. See
-[Configuration](/reference/configuration) for the full managed-file protocol.
+::: tip Managed files, not hand-edited ones
+
+Everything above is a _managed file_: cospec tracks it by content hash and
+regenerates it on `cospec update`. If you've hand-edited one, cospec writes its
+version alongside as `<file>.cospec-new` rather than overwriting your changes.
+See [Configuration](/reference/configuration) for the full managed-file
+protocol.
+
 :::
 
-::: warning Failed writes If a file cannot be written (permissions, a read-only
-filesystem, or a path that is a file where a directory belongs), `init` and
-`update` skip only that file, print a `Failed:` block naming its path and the
-reason, and exit `1`. Every other file is still written, and the failed file is
-retried by the next run. :::
+## Writes that fail or leave the project
+
+::: warning Failed writes
+
+If a file cannot be written (permissions, a read-only filesystem, or a path that
+is a file where a directory belongs), `init` and `update` skip only that file,
+print a `Failed:` block naming its path and the reason, and exit `1`. Every
+other file is still written, and the failed file is retried by the next run.
+This holds for `init`'s own files too (the scaffold folders, the gate files and
+`.claude/settings.json`, and a `.claude/settings.json` or `mise.toml` that
+cannot be read, a directory say): one that fails is listed under `Failed:` and
+in the `--json` document, which is still printed, not reported as a bare error.
+So does a step of the cleanup that cannot be made: a leftover that cannot be
+deleted, a `CLAUDE.md` block that cannot be stripped, a `.codex/skills` copy
+that cannot be removed (one behind a link out of the project included) or a
+legacy file that cannot be moved stays where it is and is listed under
+`Failed:`, while the rest of the cleanup goes on (OpenSpec prints these as
+warnings and exits `0`; cospec exits `1`). A `config.yaml` that cannot be
+written is skipped instead, as OpenSpec skips it: the receipt says
+`Config:  skipped (<reason>)`, `--json` carries the reason as `config.skipped`,
+and the exit code is unchanged, unless `--language` needs the file, which
+refuses the run before anything is written.
+
+:::
+
+::: warning Links out of the project
+
+`init` and `update` check where a path really resolves right before each write
+and each removal of a generated file: the harness files, the schemas, the
+manifest, `config.yaml`, `.claude/settings.json` and the gate files (`hk.pkl`,
+`commitlint.config.mjs`, `mise.toml`). A file whose directory is a link to
+somewhere outside the project (a `.clinerules/workflows` pointing at a shared
+folder, say) is never written or deleted through it: it is listed under
+`Failed:` and the run exits `1`. A link that resolves back inside the project is
+followed. A link to a directory cospec cannot read, a dangling link and a link
+loop are refused too, a loop with a message of its own
+(`refused: <path> is, or runs through, a link loop`). A loop is refused the same
+way by `update --check`, `update --dry-run` and a real run, never left to end
+the run with a bare error, and that holds for every path above, for a
+home-scoped skill (where it resolves is not judged, but a loop is refused), for
+the shared skills root's `.cospec-target` marker and for a root config file
+(`CLAUDE.md`, `AGENTS.md`, ...) `init` reads for a leftover block. A Copilot
+cloud-agent path that loops is a failed file for `update` too, not the warning a
+link out of the project gets: `update` and both plans exit `1` and the run
+removes nothing. A refused file is never reported as written: the receipt prints
+no `Permissions: merged` or `Schemas:` line for it, and `--json` reports no
+settings merge. The one write that is not a failure when refused is the
+`githubCopilot.cloudAgent` save into an existing `config.yaml`, which prints a
+warning and keeps the exit code, as OpenSpec's own save does.
+
+`cospec doctor` reports each refused path as a `refused-path` finding at ERROR,
+so it exits `1`, beside the drift it reports for the same file. The message is
+`refused: <path> resolves outside the project; …` for a link out of the project
+and `refused: <path> is, or runs through, a link loop; …` for a loop, each
+ending `cospec will not write or remove it`. Doctor does not measure home-scoped
+skills (`update` refuses a looping one; doctor reports nothing). A Copilot
+cloud-agent file that links out of the project is a WARNING instead, as `update`
+only warns about it; one that loops stays an ERROR.
+
+:::
+
+::: warning Cleanup after a failed write
+
+When a file of a run fails to write (a tool's own file, the schemas, the
+manifest, or for `init` the scaffold folders, the gate files or the Claude
+settings, whether refused or failing for a permission or a path type), that run
+removes nothing: no `--remove-opsx` removal and no block strip, and no pruning
+of files cospec no longer generates. Whether anything may be removed is decided
+once, before the first removal, so a failure found late (the Claude settings, a
+gate file) counts as much as the first. The manifest, which is written after the
+removals because it records them, is asked beforehand whether it can be written
+(its folder, and the file itself when it is there: a directory in its place or
+an immutable file), and a manifest that cannot be is a failed file like any
+other. The receipt says `Cleanup skipped`, and the next successful run does the
+cleanup. A legacy move that follows generation (`.codex` to `.agents`) still
+runs for each tool that set up, as OpenSpec does it, and is skipped for a tool
+with a failed file, for the `.codex/skills` migration when codex failed or
+`.agents/skills` could not be written, and for every tool when the failed file
+belongs to none (a schema, the manifest, a gate file); the moves that come
+before generation (`.kimi`, `.windsurf`) precede generation and are not
+affected. Only a failure writing a file blocks cleanup: a removal that is itself
+refused (a Copilot cloud file `init` was told to take away included) is listed
+under `Failed:` while the run's other removals and moves proceed, and the
+receipt does not say `Cleanup skipped` for it. A refused Copilot cloud-agent
+file fails the GitHub Copilot setup for `init`, as it does for OpenSpec's
+`init`, and is one warning for `update`, as it is for OpenSpec's `update`.
+
+A file that is already up to date, the manifest included, is not written, so it
+is never checked or probed: a read-only checkout with nothing to change passes
+`update --check` and `update --dry-run`, and `update` exits `0`. A manifest that
+differs only in its line endings or a leading BOM is up to date. When the
+manifest is the only thing a run would change (it still records a harness folder
+you deleted, say, or an older cospec wrote it), `update --check` and
+`update --dry-run` give the verdict they give on a writable checkout, whether or
+not the manifest could be written (a locked folder, a link out of the project):
+it is written after every other file, so it changes what a run does only when a
+removal or a legacy move would follow it, and only then does a plan list it.
+`update` itself, which has to write it, lists it under `Failed:` and exits `1`.
+`update --dry-run` and `--check` run the same link check and ask the file system
+whether each write, removal and move would be allowed, so for a permission, a
+path type or an immutable file they list the failure a run would meet and exit
+`1` as the run does (the manifest only as above); a write that would fail also
+makes them say the cleanup would be skipped. They still name what the run would
+do to that file, so `--check` reports the same change as before beside the
+failure, a Copilot cloud file `update` would write or, under
+`cloudAgent: false`, remove included (the dry run keeps exit `0` for a cloud
+file, which the run only warns about). What a plan cannot foresee, a run meets
+as it comes: an ACL that denies replacing a file, or a file system that changes
+during the run. When that is the manifest, the removals before it have been
+made; the run lists the manifest under `Failed:`, says `Cleanup stopped`, and
+makes no removal or legacy move that would have followed.
+
+:::
+
+::: tip Kept, edited files
+
+Under delivery `skills` or `commands`, a cospec file of the surface you switched
+away from that you had edited is kept, since cospec no longer generates it; so
+is any edited file a newer cospec stops generating. The receipt lists it as kept
+(nothing is written beside it, so there is no `.cospec-new`), `update --check`
+does not count it as drift, and `cospec doctor` mentions it once at INFO. Delete
+it by hand when you no longer need it. Whether a file counts as edited is
+decided by
+[the managed-file protocol](/reference/configuration#the-managed-file-protocol).
+
+:::
 
 ## GitHub Copilot cloud agent (opt-in)
 
@@ -512,8 +639,13 @@ at a lookalike OpenCode path or id, or one whose own prose happens to mention
 the same upstream command; an old pre-opsx command such as
 `.cursor/commands/openspec-*.md` counts as OpenSpec's only when it carries
 OpenSpec's `<!-- OPENSPEC:START -->` markers, so a same-named file without them
-is left alone (OpenSpec's own cleanup would remove it). The scan also never
-descends into a nested git worktree checkout (such as one under
+is left alone (OpenSpec's own cleanup would remove it). The pre-opsx
+`openspec/AGENTS.md` is listed and removed the same way, when it opens as the
+instructions file OpenSpec's pre-opsx releases (0.2.0 through 0.23.0) wrote
+whole to that path (they never wrapped it in the marker pair) and is a regular
+file reached without a link at any component, so a linked `openspec/` is never
+read for it; an edited copy that keeps the opening is listed too. The scan also
+never descends into a nested git worktree checkout (such as one under
 `.claude/worktrees/`, or a scan directory that is itself an embedded clone or a
 symlink into such a checkout) — that copy of the project is cleaned up by its
 own `cospec init --remove-opsx` — and never follows a symlinked scan root (a

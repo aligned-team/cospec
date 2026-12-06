@@ -21,6 +21,12 @@ describe('isolatedWriteFailure', () => {
     expect(isolatedWriteFailure(error)).toBe(error.message)
   })
 
+  test('EEXIST from mkdir (a file where a directory belongs) is isolated, from nothing else', () => {
+    const mkdir = errno('EEXIST', 'file already exists', 'mkdir')
+    expect(isolatedWriteFailure(mkdir)).toBe(mkdir.message)
+    expect(isolatedWriteFailure(errno('EEXIST', 'file already exists', 'open'))).toBeUndefined()
+  })
+
   test.each(['ENOSPC', 'EMFILE', 'ENOENT', 'ELOOP', 'EBUSY'])('%s is not isolated', (code) => {
     expect(isolatedWriteFailure(errno(code, 'no good'))).toBeUndefined()
   })
@@ -37,5 +43,17 @@ describe('isolatedWriteFailure', () => {
       { code: 'EACCES', syscall: 'open' },
     )
     expect(isolatedWriteFailure(error)).toBe("EACCES: permission denied, open '/p/SKILL.md'")
+  })
+
+  test("the manifest staging file's suffix is dropped too", () => {
+    const error = Object.assign(
+      new Error(
+        "EACCES: permission denied, open '/p/openspec/.cospec-manifest.json.tmp-76827-1796523426813-r2610utdmgs'",
+      ),
+      { code: 'EACCES', syscall: 'open' },
+    )
+    expect(isolatedWriteFailure(error)).toBe(
+      "EACCES: permission denied, open '/p/openspec/.cospec-manifest.json'",
+    )
   })
 })

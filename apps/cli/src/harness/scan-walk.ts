@@ -1,5 +1,14 @@
-import { type Dirent, existsSync, readdirSync, realpathSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import {
+  accessSync,
+  constants,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
 
@@ -22,8 +31,238 @@ export function isOutsideProject(cwdReal: string, abs: string): boolean {
   } catch {
     return true
   }
+  return escapesProject(cwdReal, real)
+}
+
+/** Whether the real path `real` is not at or under `cwdReal`: the one comparison every containment check makes. */
+function escapesProject(cwdReal: string, real: string): boolean {
   const rel = relative(cwdReal, real)
-  return rel === '..' || rel.startsWith(`..${sep}`) || resolve(rel) === rel
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+const errnoCode = (error: unknown): unknown => (error as NodeJS.ErrnoException).code
+
+/** Why a path could not be judged to stay inside the project. */
+type Refusal = 'unprovable' | 'loop'
+
+/**
+ * The real path `abs` would have once created: the real path of its nearest existing ancestor
+ * (the path itself when it exists) with the missing rest appended. The walk goes up only past a
+ * path that is missing (`ENOENT`, `ENOTDIR`), sits below a directory this process may not search
+ * (`EACCES`, `EPERM`), or is itself a directory or file this process may not resolve: the write
+ * that follows fails with its own error, not one invented here. A *link* that exists but cannot
+ * be resolved (to a directory this process may not read, or dangling) is never walked past: what
+ * it points at cannot be proven confined, so it is refused, as the pinned binary's
+ * `canonicalizePotentialPath` refuses a dangling link. A link loop is refused under its own
+ * reason; any other error propagates.
+ */
+function resolveTarget(abs: string): { real: string } | { refused: Refusal } {
+  const missing: string[] = []
+  for (let at = abs; ;) {
+    let isLink: boolean | undefined
+    try {
+      isLink = lstatSync(at).isSymbolicLink()
+    } catch (error) {
+      const code = errnoCode(error)
+      if (code === 'ELOOP') return { refused: 'loop' }
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
+        throw error
+      }
+    }
+    if (isLink !== undefined) {
+      try {
+        return { real: resolve(realpathSync.native(at), ...missing) }
+      } catch (error) {
+        const code = errnoCode(error)
+        if (code === 'ELOOP') return { refused: 'loop' }
+        const unreadable = code === 'EACCES' || code === 'EPERM'
+        // Not a link: its own parent decides, and the write reports the permission error.
+        if (!isLink && unreadable) {
+          // falls through to the walk up
+        } else if (code === 'ENOENT' || code === 'ENOTDIR' || unreadable) {
+          return { refused: 'unprovable' }
+        } else {
+          throw error
+        }
+      }
+    }
+    const up = dirname(at)
+    if (up === at) return { refused: 'unprovable' }
+    missing.unshift(basename(at))
+    at = up
+  }
+}
+
+/**
+ * True when `abs` resolves, symlinks followed and the not-yet-existing tail kept, to somewhere
+ * inside `cwd`. A target that does not exist yet is judged by its nearest existing ancestor.
+ * The write-side counterpart of {@link isOutsideProject}, over the same comparison.
+ */
+export function resolvesInsideProject(cwd: string, abs: string): boolean {
+  const target = resolveTarget(abs)
+  return 'real' in target && !escapesProject(realpathSync.native(cwd), target.real)
+}
+
+/** The start of every refusal message, which `doctor` and the receipts recognise a refused path by. */
+export const REFUSAL_PREFIX = 'refused: '
+
+/** Whether `message` is a {@link OutsideProjectError} message, as recorded in a `failed` entry. */
+export const isRefusal = (message: string): boolean => message.startsWith(REFUSAL_PREFIX)
+
+/** How a {@link LinkLoopError} message ends, after the path it names. */
+const LOOP_REASON = 'is, or runs through, a link loop'
+
+/** Whether `message` is a {@link LinkLoopError} message, as recorded in a `failed` entry. */
+export const isLoopRefusal = (message: string): boolean =>
+  isRefusal(message) && message.endsWith(` ${LOOP_REASON}`)
+
+/** A generated write or removal refused because its path resolves outside the project. */
+export class OutsideProjectError extends Error {
+  constructor(
+    readonly relpath: string,
+    reason = 'resolves outside the project',
+  ) {
+    super(`${REFUSAL_PREFIX}${relpath} ${reason}`)
+    this.name = 'OutsideProjectError'
+  }
+}
+
+/** A refused path that is, or runs through, a link loop: inside the project, but never resolvable. */
+export class LinkLoopError extends OutsideProjectError {
+  constructor(relpath: string) {
+    super(relpath, LOOP_REASON)
+    this.name = 'LinkLoopError'
+  }
+}
+
+/**
+ * Throws {@link OutsideProjectError} unless `abs` resolves inside `cwd` ({@link LinkLoopError}
+ * for a link loop). Every generated write and every removal calls it immediately before touching
+ * the file system, never once per run: a link can appear between planning and writing.
+ */
+export function assertInsideProject(cwd: string, abs: string): void {
+  const target = resolveTarget(abs)
+  const relpath = relative(cwd, abs).split(sep).join('/')
+  if ('refused' in target) {
+    throw target.refused === 'loop' ? new LinkLoopError(relpath) : new OutsideProjectError(relpath)
+  }
+  if (escapesProject(realpathSync.native(cwd), target.real)) throw new OutsideProjectError(relpath)
+}
+
+/**
+ * Throws {@link LinkLoopError}, naming `shown`, when `abs` is, or runs through, a link loop. The
+ * check a path outside the project by design (a home-scoped skill) gets in place of
+ * {@link assertInsideProject}: where it resolves is not judged, but a loop is refused the same way
+ * in a plan and in a run, never left to the write's own errno (`EEXIST` from `mkdir` on a looping
+ * folder, `ELOOP` below one, and `ELOOP` from a plan's probe).
+ */
+export function assertNoLinkLoop(abs: string, shown: string): void {
+  const target = resolveTarget(abs)
+  if ('refused' in target && target.refused === 'loop') throw new LinkLoopError(shown)
+}
+
+/**
+ * What replacing or unlinking the entry already at `abspath` would meet that its directory's
+ * permissions do not show: a directory where the file belongs (`EISDIR`, for a replacement), or
+ * a file the system refuses to change whatever its mode, as an immutable flag makes it (`access`
+ * answers `EPERM`, where a mode that only forbids writing answers `EACCES` and a rename over the
+ * file still succeeds). A missing entry and a link (the link itself is replaced) pass. A refusal
+ * `access` cannot see, such as an ACL that denies delete, is not foreseen.
+ */
+function probeExisting(abspath: string, replace: boolean): void {
+  let isDirectory: boolean
+  try {
+    const stats = lstatSync(abspath)
+    if (stats.isSymbolicLink()) return
+    isDirectory = stats.isDirectory()
+  } catch (error) {
+    const code = errnoCode(error)
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') return
+    throw error
+  }
+  if (isDirectory) {
+    if (!replace) return
+    throw Object.assign(
+      new Error(`EISDIR: illegal operation on a directory, rename '${abspath}'`),
+      {
+        code: 'EISDIR',
+        syscall: 'rename',
+        path: abspath,
+      },
+    )
+  }
+  try {
+    accessSync(abspath, constants.W_OK)
+  } catch (error) {
+    if (errnoCode(error) === 'EPERM') throw error
+  }
+}
+
+/**
+ * What a write at `abspath` needs, asked without writing: the nearest existing ancestor of its
+ * directory must be a directory the process may create in (a write makes the directory, then a
+ * staging file beside the target), and an entry already at `abspath` must be one a rename can
+ * replace ({@link probeExisting}). Throws the errno failure a real write would.
+ */
+export function probeWrite(abspath: string): void {
+  let dir = dirname(abspath)
+  const parentExists = existsSync(dir)
+  for (;;) {
+    let isDirectory: boolean
+    try {
+      isDirectory = statSync(dir).isDirectory()
+    } catch (error) {
+      // A path that is not there yet is made by the write; look at what would hold it.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        dir = dirname(dir)
+        continue
+      }
+      throw error
+    }
+    if (!isDirectory) {
+      throw Object.assign(new Error(`ENOTDIR: not a directory, mkdir '${dir}'`), {
+        code: 'ENOTDIR',
+        syscall: 'mkdir',
+        path: dir,
+      })
+    }
+    accessSync(dir, constants.W_OK | constants.X_OK)
+    if (parentExists) probeExisting(abspath, true)
+    return
+  }
+}
+
+/**
+ * What a removal (or a rename away) of `abspath` needs, asked without removing: a writable
+ * directory, and a file the system does not refuse to change ({@link probeExisting}).
+ */
+export function probeRemove(abspath: string): void {
+  accessSync(dirname(abspath), constants.W_OK | constants.X_OK)
+  probeExisting(abspath, false)
+}
+
+/**
+ * Whether `relpath` is reached from `cwd` without crossing a symbolic link at any component, the
+ * pinned binary's `reachesWithoutLink`: every path component is `lstat`ed (the project root
+ * itself by its real path) and one that is a link refuses it, even a link that resolves back
+ * inside the project. A component that does not exist ends the walk with `true`: there is
+ * nothing to follow, and the caller's own read of the path reports the absence. Any other
+ * error propagates.
+ */
+export function reachesWithoutLink(cwd: string, relpath: string): boolean {
+  let current = realpathSync.native(cwd)
+  for (const segment of relpath.split(/[\\/]+/).filter(Boolean)) {
+    if (segment === '..' || segment === '.') return false
+    current = join(current, segment)
+    try {
+      if (lstatSync(current).isSymbolicLink()) return false
+    } catch (error) {
+      const code = errnoCode(error)
+      if (code === 'ENOENT' || code === 'ENOTDIR') return true
+      throw error
+    }
+  }
+  return true
 }
 
 /**

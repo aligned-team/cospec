@@ -7,8 +7,14 @@
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { isolatedWriteFailure } from '../core/errno.ts'
 import { detectLineEnding } from '../core/lines.ts'
-import { isInsideNestedCheckout, isOutsideProject } from './scan-walk.ts'
+import {
+  assertInsideProject,
+  isInsideNestedCheckout,
+  isOutsideProject,
+  LinkLoopError,
+} from './scan-walk.ts'
 
 /** `LEGACY_CONFIG_FILES`, in the binary's order. */
 export const LEGACY_CONFIG_FILES: readonly string[] = [
@@ -92,9 +98,14 @@ export interface LegacyConfigBlock {
 /**
  * The root config files holding a legacy block, in the binary's order. A file that is a link
  * leaving the project, or inside a nested checkout, is not this project's to edit and is
- * skipped, as the opsx scan skips it; one that is not a regular file is not read.
+ * skipped, as the opsx scan skips it; one that is not a regular file is not read. One that
+ * cannot be read for a permission, or is a link loop, is recorded in `unreadable` when the caller
+ * passes it, so it is reported rather than hidden; without it, the error propagates.
  */
-export function findLegacyConfigBlocks(cwd: string): LegacyConfigBlock[] {
+export function findLegacyConfigBlocks(
+  cwd: string,
+  unreadable?: { path: string; error: string }[],
+): LegacyConfigBlock[] {
   const cwdReal = realpathSync(cwd)
   const out: LegacyConfigBlock[] = []
   for (const relpath of LEGACY_CONFIG_FILES) {
@@ -103,13 +114,28 @@ export function findLegacyConfigBlocks(cwd: string): LegacyConfigBlock[] {
     try {
       isFile = statSync(abs).isFile()
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') continue
+      // A link loop cannot be read either: recorded as the refusal every other loop is, where a
+      // file that cannot be read is recorded; without the list, it propagates as that one does.
+      if (code === 'ELOOP' && unreadable !== undefined) {
+        unreadable.push({ path: relpath, error: new LinkLoopError(relpath).message })
+        continue
+      }
       throw error
     }
     if (!isFile || isOutsideProject(cwdReal, abs) || isInsideNestedCheckout(cwd, cwdReal, abs)) {
       continue
     }
-    const text = readFileSync(abs, 'utf8')
+    let text: string
+    try {
+      text = readFileSync(abs, 'utf8')
+    } catch (error) {
+      const message = unreadable === undefined ? undefined : isolatedWriteFailure(error)
+      if (message === undefined) throw error
+      unreadable?.push({ path: relpath, error: message })
+      continue
+    }
     if (hasOpenSpecMarkers(text)) out.push({ relpath, text, stripped: removeMarkerBlock(text) })
   }
   return out
@@ -118,16 +144,29 @@ export function findLegacyConfigBlocks(cwd: string): LegacyConfigBlock[] {
 /**
  * Writes each file back without its block, never deleting one (an empty result is written
  * empty). A file whose markers are only inline mentions comes back byte-identical and is left
- * unwritten; the returned list names the files whose content changed.
+ * unwritten; the returned list names the files whose content changed. The path is checked
+ * again right before its write: one that now resolves outside the project, or whose write
+ * fails, is left as it is and handed to `onFailure`, which records a refusal or a permission or
+ * path-type failure and rethrows anything else, as the binary collects each cleanup error and
+ * carries on. Without a callback the error propagates.
  */
 export function stripLegacyConfigBlocks(
   cwd: string,
   blocks: readonly LegacyConfigBlock[],
+  onFailure?: (relpath: string, error: unknown) => void,
 ): string[] {
   const changed: string[] = []
   for (const block of blocks) {
     if (block.stripped === block.text) continue
-    writeFileSync(join(cwd, block.relpath), block.stripped)
+    const abs = join(cwd, block.relpath)
+    try {
+      assertInsideProject(cwd, abs)
+      writeFileSync(abs, block.stripped)
+    } catch (error) {
+      if (onFailure === undefined) throw error
+      onFailure(block.relpath, error)
+      continue
+    }
     changed.push(block.relpath)
   }
   return changed

@@ -8,6 +8,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -18,7 +19,7 @@ import { join } from 'node:path'
 import { run as doctorRun } from '../../../src/commands/doctor.ts'
 import { run as initRun } from '../../../src/commands/init.ts'
 import { generate, run as updateRun } from '../../../src/commands/update.ts'
-import { readManifest } from '../../../src/core/managed-files.ts'
+import { readManifest, writeManifest } from '../../../src/core/managed-files.ts'
 import { errnoShape } from '../../fixtures/errno.ts'
 import { captureAsync, cleanup, ctx, makeRepo } from './helpers.ts'
 
@@ -132,10 +133,116 @@ describe('generate() isolates a per-file write failure', () => {
     expect(existsSync(join(dir, CODEX_RULES))).toBe(false)
   })
 
-  test('an errno outside the isolated set still propagates', () => {
+  test('a dry run with probeWrites foresees the failures a run meets, and without it none', () => {
+    mkdirSync(join(dir, '.cursor'))
+    lock('.cursor')
+    const planned = generate(dir, { harnesses: ['claude', 'cursor'], dryRun: true })
+    expect(planned.failed).toEqual([])
+
+    const probed = generate(dir, {
+      harnesses: ['claude', 'cursor'],
+      dryRun: true,
+      probeWrites: true,
+    })
+    const real = generate(dir, { harnesses: ['claude', 'cursor'] })
+    expect(probed.failed.map((f) => f.path).toSorted()).toEqual(
+      real.failed.map((f) => f.path).toSorted(),
+    )
+    for (const f of probed.failed) expect(errnoShape(f.error).code).toBe('EACCES')
+    expect(probed.cleanupBlocked).toBe(true)
+  })
+
+  test('a probed dry run still says what each failed write would do, beside its failure', () => {
+    mkdirSync(join(dir, '.cursor'))
+    lock('.cursor')
+    const probed = generate(dir, {
+      harnesses: ['claude', 'cursor'],
+      dryRun: true,
+      probeWrites: true,
+    })
+    const expected = pathsOf('cursor', '.cursor/')
+    expect(probed.failed.map((f) => f.path).toSorted()).toEqual(expected)
+    expect(
+      probed.results
+        .filter((r) => r.path.startsWith('.cursor/'))
+        .map((r) => [r.path, r.outcome])
+        .toSorted(),
+    ).toEqual(expected.map((path) => [path, 'created']))
+  })
+
+  test('an up-to-date manifest is neither rewritten nor probed', () => {
+    expect(generate(dir, { harnesses: ['claude'] }).failed).toEqual([])
+    lock('openspec', 0o555)
+    const real = generate(dir, { harnesses: ['claude'] })
+    expect(real.failed).toEqual([])
+    expect(real.cleanupBlocked).toBe(false)
+    const plan = generate(dir, { harnesses: ['claude'], dryRun: true, probeWrites: true })
+    expect(plan.failed).toEqual([])
+  })
+
+  test('a manifest that is a directory is known before any removal, and leaves no staged copy', () => {
+    generate(dir, { harnesses: ['claude'] })
+    rmSync(join(dir, 'openspec/.cospec-manifest.json'))
+    mkdirSync(join(dir, 'openspec/.cospec-manifest.json'))
+    // Delivery `skills` makes the command files orphans this run would otherwise prune.
+    const result = generate(dir, { harnesses: ['claude'], delivery: 'skills' })
+    expect(result.failed.map((f) => f.path)).toEqual(['openspec/.cospec-manifest.json'])
+    expect(errnoShape(result.failed[0]!.error).code).toBe('EISDIR')
+    expect(result.cleanupBlocked).toBe(true)
+    expect(result.setupBlocked).toBe(true)
+    expect(existsSync(join(dir, '.claude/commands/cospec/propose.md'))).toBe(true)
+    expect(readdirSync(join(dir, 'openspec')).filter((n) => n.includes('.tmp-'))).toEqual([])
+  })
+
+  test('a manifest whose rename fails leaves no staged copy beside it', () => {
+    mkdirSync(join(dir, 'openspec/.cospec-manifest.json'), { recursive: true })
+    expect(() => writeManifest(dir, { cospecVersion: 'x', files: {} })).toThrow(/EISDIR/)
+    expect(readdirSync(join(dir, 'openspec'))).toEqual(['.cospec-manifest.json'])
+  })
+
+  test('a probed dry run sees a regular file where a directory belongs', () => {
+    writeFileSync(join(dir, '.cursor'), 'not a directory\n')
+    const probed = generate(dir, { harnesses: ['cursor'], dryRun: true, probeWrites: true })
+    expect(probed.failed.map((f) => f.path).toSorted()).toEqual(pathsOf('cursor', '.cursor/'))
+    for (const f of probed.failed) expect(errnoShape(f.error).code).toBe('ENOTDIR')
+  })
+
+  test('setupFailures block cleanup, and a failure of no tool keeps every tool`s legacy copies', () => {
+    const clean = generate(dir, { harnesses: ['claude'] })
+    expect(clean.cleanupBlocked).toBe(false)
+    expect(clean.setupBlocked).toBe(false)
+
+    const owned = generate(dir, {
+      harnesses: ['claude'],
+      setupFailures: [{ path: '.claude/settings.json', harness: 'claude' }],
+    })
+    expect(owned.cleanupBlocked).toBe(true)
+    expect([...owned.failedTools]).toEqual(['claude'])
+    expect(owned.setupBlocked).toBe(false)
+
+    const unowned = generate(dir, {
+      harnesses: ['claude'],
+      setupFailures: [{ path: 'hk.pkl' }],
+    })
+    expect(unowned.cleanupBlocked).toBe(true)
+    expect(unowned.setupBlocked).toBe(true)
+  })
+
+  test('a link loop at a generated path is refused as a loop, not as leaving the project', () => {
     // A symlink that points at itself: every access to it is ELOOP.
     symlinkSync('.cursor', join(dir, '.cursor'))
-    expect(() => generate(dir, { harnesses: ['claude', 'cursor'] })).toThrow(/ELOOP/)
+    const result = generate(dir, { harnesses: ['claude', 'cursor'] })
+    expect(result.failed.map((f) => f.path).toSorted()).toEqual(pathsOf('cursor', '.cursor/'))
+    for (const f of result.failed) {
+      expect(f.error).toBe(`refused: ${f.path} is, or runs through, a link loop`)
+    }
+    expect(existsSync(join(dir, '.claude/skills/cospec-propose/SKILL.md'))).toBe(true)
+  })
+
+  test('an errno outside the isolated set still propagates', () => {
+    // A link whose target has an over-long name: every access through it is ENAMETOOLONG.
+    symlinkSync('x'.repeat(300), join(dir, '.cursor'))
+    expect(() => generate(dir, { harnesses: ['claude', 'cursor'] })).toThrow(/ENAMETOOLONG/)
   })
 })
 

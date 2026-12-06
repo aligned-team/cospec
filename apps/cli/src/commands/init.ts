@@ -18,7 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { canonFile } from '../canon/embedded.ts'
 import type { CommandContext } from '../cli.ts'
@@ -34,7 +34,12 @@ import { isolatedWriteFailure } from '../core/errno.ts'
 import { readGlobalProfile } from '../core/global-profile.ts'
 import { languageDirective, languageRefusal, normalizeLanguage } from '../core/init-language.ts'
 import { askLine, isInteractive } from '../core/interactive.ts'
-import { splitFrontmatter, type WriteResult } from '../core/managed-files.ts'
+import {
+  isKeptEdited,
+  normalizeEquivalent,
+  splitFrontmatter,
+  type WriteResult,
+} from '../core/managed-files.ts'
 import { initPointerCheck, RootSelectionError } from '../core/root.ts'
 import {
   adapterFor,
@@ -93,7 +98,14 @@ import {
 import { mergeMiseToml, type MiseMergeResult } from '../harness/mise-merge.ts'
 import { isOpenCodeOpsxCommand, OPENCODE_COMMANDS_PREFIX } from '../harness/opencode-opsx.ts'
 import { readWorkflowManifest, skillByWorkflowId } from '../harness/render.ts'
-import { isInsideNestedCheckout, isOutsideProject, walkProjectFiles } from '../harness/scan-walk.ts'
+import {
+  assertInsideProject,
+  isInsideNestedCheckout,
+  isOutsideProject,
+  OutsideProjectError,
+  reachesWithoutLink,
+  walkProjectFiles,
+} from '../harness/scan-walk.ts'
 import {
   COSPEC_PERMISSION,
   mergeClaudeSettings,
@@ -108,12 +120,17 @@ import {
   workflowsLine,
 } from '../harness/workflow-set.ts'
 import {
+  afterGenerationMoves,
+  cleanupLine,
   detectHarnesses,
   emittedPaths,
   failedLines,
   type FailedWrite,
+  failureRecorder,
   generate,
+  keptLines,
   migrationLines,
+  movesAnything,
 } from './update.ts'
 
 // --- repo state -------------------------------------------------------------
@@ -313,7 +330,7 @@ interface GateResult {
   mise?: MiseMergeResult
 }
 
-function scaffoldGate(cwd: string): GateResult {
+function scaffoldGate(cwd: string, failed: FailedWrite[]): GateResult {
   const written: string[] = []
   const snippets: { file: string; content: string }[] = []
   for (const target of GATE_TARGETS) {
@@ -324,8 +341,7 @@ function scaffoldGate(cwd: string): GateResult {
     const dest = join(cwd, target.file)
     if (existsSync(dest)) {
       snippets.push({ file: target.file, content })
-    } else {
-      writeFileSync(dest, content)
+    } else if (containedWrite(cwd, dest, failed, () => writeFileSync(dest, content))) {
       written.push(target.file)
     }
   }
@@ -338,18 +354,70 @@ function scaffoldGate(cwd: string): GateResult {
   const misePath = join(cwd, 'mise.toml')
   let mise: MiseMergeResult | undefined
   if (existsSync(misePath)) {
-    mise = mergeMiseToml(readFileSync(misePath, 'utf8'), template)
-    if (mise.content !== undefined) writeFileSync(misePath, mise.content)
-    // An existing-but-empty mise.toml merges as 'created' (the whole template is
-    // written): that is a real write and must be reported like any other, not
-    // silently absorbed into the mise-only `gate.mise` sub-report.
-    if (mise.status === 'created') written.push('mise.toml')
-  } else {
-    writeFileSync(misePath, template)
+    // A mise.toml that cannot be read (a directory, no permission) is a failed gate file, as a
+    // refused write is: no merge is reported for it.
+    const existing = isolatedRead(cwd, misePath, failed)
+    const merged = existing === undefined ? undefined : mergeMiseToml(existing, template)
+    const content = merged?.content
+    // A refused write is not a merge: the receipt reports the failure, not a result.
+    const wrote =
+      content === undefined ||
+      containedWrite(cwd, misePath, failed, () => writeFileSync(misePath, content))
+    if (merged !== undefined && wrote) {
+      mise = merged
+      // An existing-but-empty mise.toml merges as 'created' (the whole template is
+      // written): that is a real write and must be reported like any other, not
+      // silently absorbed into the mise-only `gate.mise` sub-report.
+      if (merged.status === 'created') written.push('mise.toml')
+    }
+  } else if (containedWrite(cwd, misePath, failed, () => writeFileSync(misePath, template))) {
     written.push('mise.toml')
   }
 
   return { written, snippets, mise }
+}
+
+/**
+ * The text of one of init's own setup files, or undefined when it cannot be read for a permission
+ * or a path type (a directory where the file belongs), which is recorded in `failed` against it;
+ * any other error propagates. A read changes nothing, so no containment check precedes it.
+ */
+function isolatedRead(target: string, abs: string, failed: FailedWrite[]): string | undefined {
+  try {
+    return readFileSync(abs, 'utf8')
+  } catch (error) {
+    const message = isolatedWriteFailure(error)
+    if (message === undefined) throw error
+    failed.push({ path: relative(target, abs), error: message })
+    return undefined
+  }
+}
+
+/**
+ * Run one generated write (`op`) after re-checking that `abs` resolves inside the project. A
+ * refused path, and a write that fails for a permission or a path type (a file where a directory
+ * belongs), is recorded in `failed` instead of written; any other error propagates.
+ */
+function containedWrite(
+  target: string,
+  abs: string,
+  failed: FailedWrite[],
+  op: () => void,
+): boolean {
+  try {
+    assertInsideProject(target, abs)
+    op()
+  } catch (error) {
+    if (error instanceof OutsideProjectError) {
+      failed.push({ path: error.relpath, error: error.message })
+      return false
+    }
+    const message = isolatedWriteFailure(error)
+    if (message === undefined) throw error
+    failed.push({ path: relative(target, abs), error: message })
+    return false
+  }
+  return true
 }
 
 // --- opsx detection / removal (§6.6) ----------------------------------------
@@ -376,6 +444,22 @@ export const OPSX_TARGET_MARKER = `${OPSX_SHARED_SKILL_ROOT}/.openspec-target`
 
 // The pinned binary's pre-opsx markers: every legacy slash command it wrote carries the pair.
 const OPENSPEC_MARKERS = { start: '<!-- OPENSPEC:START -->', end: '<!-- OPENSPEC:END -->' }
+
+/**
+ * The pre-opsx project instructions file the pinned binary's legacy cleanup deletes. It is not
+ * under a scan root (`openspec/` also holds the user's specs and changes), so the scan probes
+ * this one path directly, and the released template's own opening is its provenance.
+ */
+export const OPSX_AGENTS_FILE = 'openspec/AGENTS.md'
+
+/**
+ * How every release from 0.2.0 to 0.23.0 opens the `agentsTemplate` it wrote whole to
+ * `openspec/AGENTS.md` (no marker pair: those wrap the root-level config files, not this file):
+ * the title, the one-line purpose and the first heading, which no release ever changed.
+ * Compared after {@link normalizeEquivalent}, so a CRLF checkout or a BOM still matches.
+ */
+const OPSX_AGENTS_OPENING =
+  '# OpenSpec Instructions\n\nInstructions for AI coding assistants using OpenSpec for spec-driven development.\n\n## TL;DR Quick Checklist\n'
 
 // Every command and skill the pinned binary writes carries its project-root guard, which names
 // this command whatever the wrapper: YAML, a Markdown header, TOML or none.
@@ -419,6 +503,9 @@ export function isOpsxLeftover(
   const name = frontmatter?.name
   if (typeof name === 'string' && /^"?OPSX:/.test(name)) return true
   if (relpath.split('/').at(-1) === SKILL_FILE) return false
+  // The binary deletes a file at this path whatever it holds; cospec only one that opens as the
+  // released template does, so a user's own file there survives.
+  if (relpath === OPSX_AGENTS_FILE) return normalizeEquivalent(text).startsWith(OPSX_AGENTS_OPENING)
   // OpenCode's current command directory is decided by the adapter's own output shape alone: a
   // bare root-guard reference there is as likely a user's command as the binary's.
   if (relpath.startsWith(OPENCODE_COMMANDS_PREFIX)) {
@@ -454,11 +541,27 @@ export function homeSkillLeftovers(rows: readonly string[]): GlobalPromptLeftove
   return out
 }
 
-/** Removes a leftover home skill's now-empty `openspec-*` directory; never any other folder. */
-function removeHomeSkillFile(path: string): void {
-  rmSync(path)
+/**
+ * Removes a leftover home skill, and its now-empty `openspec-*` directory; never any other
+ * folder. A file that cannot be removed is handed to `onFailure` and stays: false.
+ */
+function removeHomeSkillFile(
+  path: string,
+  onFailure: (path: string, error: unknown) => void,
+): boolean {
+  try {
+    rmSync(path)
+  } catch (error) {
+    onFailure(path, error)
+    return false
+  }
   const dir = dirname(path)
-  if (basename(dir).startsWith('openspec-') && readdirSync(dir).length === 0) rmdirSync(dir)
+  try {
+    if (basename(dir).startsWith('openspec-') && readdirSync(dir).length === 0) rmdirSync(dir)
+  } catch (error) {
+    onFailure(dir, error)
+  }
+  return true
 }
 
 /**
@@ -475,7 +578,7 @@ export function isLeftoverCandidate(
   relpath: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
 ): boolean {
-  if (relpath === OPSX_TARGET_MARKER) return true
+  if (relpath === OPSX_TARGET_MARKER || relpath === OPSX_AGENTS_FILE) return true
   if (relpath.startsWith(`${OPSX_SHARED_SKILL_ROOT}/`) && relpath.endsWith(SKILL_EXTENSION)) {
     return true
   }
@@ -544,7 +647,46 @@ export function leftoverScanFiles(
           unreadable.push({ path: relpath, error: message })
         },
   )
+  probeAgentsFile(cwd, out, unreadable)
   return [...out.values()]
+}
+
+/**
+ * Adds `openspec/AGENTS.md` to the scan when it is a regular file reached without a link at any
+ * component (`openspec` included), as the binary's `reachesWithoutLink` requires: a symlinked
+ * file, a linked `openspec/` (even one resolving back inside the project), or a file under a
+ * nested checkout is never read. Only this one path of `openspec/` is looked at.
+ */
+function probeAgentsFile(
+  cwd: string,
+  out: Map<string, { relpath: string; text: string }>,
+  unreadable: FailedWrite[] | undefined,
+): void {
+  const abs = join(cwd, OPSX_AGENTS_FILE)
+  let isFile: boolean
+  try {
+    if (!reachesWithoutLink(cwd, OPSX_AGENTS_FILE)) return
+    isFile = lstatSync(abs).isFile()
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return
+    if (unreadable === undefined) throw error
+    const message = isolatedWriteFailure(error)
+    if (message === undefined) throw error
+    unreadable.push({ path: OPSX_AGENTS_FILE, error: message })
+    return
+  }
+  if (!isFile) return
+  const cwdReal = realpathSync(cwd)
+  if (isOutsideProject(cwdReal, abs) || isInsideNestedCheckout(cwd, cwdReal, abs)) return
+  try {
+    out.set(OPSX_AGENTS_FILE, { relpath: OPSX_AGENTS_FILE, text: readFileSync(abs, 'utf8') })
+  } catch (error) {
+    if (unreadable === undefined) throw error
+    const message = isolatedWriteFailure(error)
+    if (message === undefined) throw error
+    unreadable.push({ path: OPSX_AGENTS_FILE, error: message })
+  }
 }
 
 /** A marker holds one tool id; anything else in that file is not the binary's. */
@@ -594,25 +736,43 @@ export function findOpsxFiles(
  * (a defense-in-depth pairing with the walk-time check, not a replacement for it).
  * `table` is a test seam. A folder of a row's `legacyCommandPaths` directory entry goes once
  * nothing is left in it, as upstream's `settleLegacyCommandDir` does, never recursively:
- * whatever remains is the user's. A folder that is itself a link is never followed.
+ * whatever remains is the user's. A folder that is itself a link is never followed. A file or
+ * folder that cannot be removed for a permission or a path type is handed to `onFailure` and
+ * stays (without one, the error propagates); returns how many leftover files stayed so.
  */
 function removeOpsxFiles(
   cwd: string,
   files: OpsxFile[],
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
-): void {
+  onFailure?: (path: string, error: unknown) => void,
+): number {
   const cwdReal = realpathSync(cwd)
   const dirs = new Set<string>()
+  const attempt = (path: string, op: () => void): boolean => {
+    try {
+      op()
+      return true
+    } catch (error) {
+      if (onFailure === undefined) throw error
+      onFailure(path, error)
+      return false
+    }
+  }
+  let kept = 0
   for (const f of files) {
     const abs = join(cwd, f.relpath)
     if (
       existsSync(abs) &&
       !isOutsideProject(cwdReal, abs) &&
-      !isInsideNestedCheckout(cwd, cwdReal, abs)
+      !isInsideNestedCheckout(cwd, cwdReal, abs) &&
+      // The one file of `openspec/` the binary deletes, and only without a link on the way.
+      (f.relpath !== OPSX_AGENTS_FILE || reachesWithoutLink(cwd, OPSX_AGENTS_FILE)) &&
+      !attempt(f.relpath, () => rmSync(abs))
     ) {
-      rmSync(abs)
+      kept++
     }
-    dirs.add(join(abs, '..'))
+    // `openspec/` is the project's own folder, not one openspec created for this file.
+    if (f.relpath !== OPSX_AGENTS_FILE) dirs.add(join(abs, '..'))
   }
   // Prune now-empty containing dirs (openspec-* skill dirs, opsx command dir).
   for (const dir of dirs) {
@@ -622,7 +782,7 @@ function removeOpsxFiles(
       !isInsideNestedCheckout(cwd, cwdReal, dir) &&
       readdirSync(dir).length === 0
     ) {
-      rmSync(dir, { recursive: true })
+      attempt(relative(cwd, dir), () => rmSync(dir, { recursive: true }))
     }
   }
   for (const rel of legacyCommandDirs(table)) {
@@ -634,9 +794,10 @@ function removeOpsxFiles(
       !isInsideNestedCheckout(cwd, cwdReal, abs) &&
       readdirSync(abs).length === 0
     ) {
-      rmdirSync(abs)
+      attempt(rel, () => rmdirSync(abs))
     }
   }
+  return kept
 }
 
 // --- receipt ----------------------------------------------------------------
@@ -840,11 +1001,16 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   const notGitTree = !existsSync(join(target, '.git'))
 
+  // A legacy file that cannot be moved stays where it is and is listed, as the binary leaves it;
+  // like any removal that could not be made, it blocks nothing.
+  const moveFailed: FailedWrite[] = []
+  const onMoveFailure = failureRecorder(moveFailed)
   // Upstream's order: roots needing no consent move first, whichever tools are selected,
   // so a renamed tool's files sit where detection and generation look.
   const moves: LegacyToolMove[] = moveLegacyToolRoots(target, {
     timing: 'before-generation',
     dryRun: false,
+    onFailure: onMoveFailure,
   })
 
   const selection = selectHarnesses(target, state, harnessArg, flagSpelling(parsed, '--harness'))
@@ -871,10 +1037,15 @@ export async function run(ctx: CommandContext): Promise<number> {
     else process.stdout.write(notice)
   }
 
-  // Scaffold the tree.
+  // Scaffold the tree. A write outside `generate()` that is refused is a failed setup like any
+  // other: it joins `failed` and, with it, keeps this run from removing anything.
+  const setupFailed: FailedWrite[] = []
   if (!integrationsOnly) {
-    mkdirSync(join(target, 'openspec', 'specs'), { recursive: true })
-    mkdirSync(join(target, 'openspec', 'changes', 'archive'), { recursive: true })
+    for (const dir of [join('openspec', 'specs'), join('openspec', 'changes', 'archive')]) {
+      containedWrite(target, join(target, dir), setupFailed, () =>
+        mkdirSync(join(target, dir), { recursive: true }),
+      )
+    }
   }
 
   // Selecting a renamed tool is consent to leave its former root (`.windsurf`).
@@ -883,39 +1054,89 @@ export async function run(ctx: CommandContext): Promise<number> {
       timing: 'before-generation',
       toolIds: harnesses,
       dryRun: false,
+      onFailure: onMoveFailure,
     }),
   )
+
+  // The files of init's own setup are written before generation, so that a refusal of any of
+  // them is known when generation decides whether it may remove anything: a run that failed to
+  // write a file removes nothing, for that file may be the replacement for what a removal takes.
+  // config.yaml — only if neither config file exists (never modified once present). A
+  // config.yml-only repo already has its config; a config.yaml beside it would shadow it.
+  let configWritten = false
+  let configSkipped: string | undefined
+  if (!integrationsOnly && resolveConfigFilePath(target) === undefined) {
+    const configPath = join(target, 'openspec', 'config.yaml')
+    const configFailed: FailedWrite[] = []
+    configWritten = containedWrite(target, configPath, configFailed, () =>
+      writeFileSync(configPath, configYaml(directive)),
+    )
+    // As the binary's `createConfig`: a config that cannot be written is skipped, and the run goes
+    // on as if it were not asked for, unless `--language` needs it (its writability was checked
+    // before any write, so this is a file system that changed since): then it is a failed file.
+    if (directive !== undefined) setupFailed.push(...configFailed)
+    else configSkipped = configFailed[0]?.error
+  }
+
+  // Gate.
+  const gate = gateEnabled ? scaffoldGate(target, setupFailed) : undefined
+
+  // Claude settings merge. A refused write reports no merge: only what was written is told.
+  let settings: SettingsMergeResult | undefined
+  const claudeFailures = new Set<FailedWrite>()
+  if (harnesses.includes('claude')) {
+    const settingsPath = join(target, '.claude', 'settings.json')
+    const before = setupFailed.length
+    // Settings that cannot be read (a directory, no permission) fail like a refused write.
+    const existing = existsSync(settingsPath)
+      ? isolatedRead(target, settingsPath, setupFailed)
+      : null
+    if (existing !== undefined) {
+      const merge = mergeClaudeSettings(existing)
+      settings = merge
+      if (merge.content !== undefined && merge.status !== 'unchanged') {
+        const content = merge.content
+        const written = containedWrite(target, settingsPath, setupFailed, () => {
+          mkdirSync(join(target, '.claude'), { recursive: true })
+          writeFileSync(settingsPath, content)
+        })
+        if (!written) settings = undefined
+      }
+    }
+    // The settings are claude's own file: only claude's legacy copies stay in place for them.
+    for (const f of setupFailed.slice(before)) claudeFailures.add(f)
+  }
 
   // Schemas + harness files + manifest.
   // A selected row may share its skills root with a configured owner; the owner joins the
   // generation so the arbiter keeps its marker (design decision 6). Read before anything is
   // written, as `generate` reads the marker itself.
   const generated = withSharedRootOwners(target, harnesses, new Set(detectHarnesses(target)))
-  const { results, failed, migration, skillWriters, cloud } = generate(target, {
+  const generation = generate(target, {
     harnesses: generated as HarnessName[],
     force,
     cloud: copilotCloudDirective(cloudDecision),
     workflows: workflowSel.installed,
     delivery: workflowSel.delivery,
+    // Decided inside generation, before it removes anything: a refused file of the setup above
+    // counts, and a refused Copilot cloud file is a failed GitHub Copilot setup, as for the binary.
+    setupFailures: setupFailed.map((f) => ({
+      path: f.path,
+      ...(claudeFailures.has(f) ? { harness: 'claude' } : {}),
+    })),
+    cloudFailureBlocks: true,
   })
+  const { results, failed, migration, skillWriters, cloud } = generation
+  failed.push(...setupFailed)
   const emitted = emittedPaths(results)
-  // After generation, so cospec's replacement exists before a legacy file moves.
-  moves.push(
-    ...moveLegacyToolRoots(target, {
-      timing: 'after-generation',
-      toolIds: harnesses,
-      emitted,
-      dryRun: false,
-    }),
-  )
-
-  // config.yaml — only if neither config file exists (never modified once present). A
-  // config.yml-only repo already has its config; a config.yaml beside it would shadow it.
-  let configWritten = false
-  if (!integrationsOnly && resolveConfigFilePath(target) === undefined) {
-    writeFileSync(join(target, 'openspec', 'config.yaml'), configYaml(directive))
-    configWritten = true
-  }
+  // After generation, so cospec's replacement exists before a legacy file moves, and for each
+  // tool that set up, as the binary does it: a failed tool's stay where they are.
+  const after = afterGenerationMoves(target, generation, harnesses, {
+    dryRun: false,
+    onFailure: onMoveFailure,
+  })
+  moves.push(...after.moves)
+  failed.push(...moveFailed)
 
   // Only a decision made this run is remembered (a flag or an answered confirm), and only once
   // config.yaml exists, so a later `update`, which never asks, honors it.
@@ -931,21 +1152,10 @@ export async function run(ctx: CommandContext): Promise<number> {
     failed.map((f) => f.path),
   )
 
-  // Gate.
-  const gate = gateEnabled ? scaffoldGate(target) : undefined
-
-  // Claude settings merge.
-  let settings: SettingsMergeResult | undefined
-  if (harnesses.includes('claude')) {
-    const settingsPath = join(target, '.claude', 'settings.json')
-    settings = mergeClaudeSettings(
-      existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : null,
-    )
-    if (settings.content !== undefined && settings.status !== 'unchanged') {
-      mkdirSync(join(target, '.claude'), { recursive: true })
-      writeFileSync(settingsPath, settings.content)
-    }
-  }
+  // Decided once inside generation (a failed tool, or a refused file of the setup above, removes
+  // nothing), with the manifest's own write, which follows generation's removals, counted too:
+  // the removals below come after it. A removal generation could not make blocks nothing.
+  const cleanupBlocked = generation.writeFailed
 
   // Opsx detection / removal.
   // A directory the scan cannot read is reported with the failed writes, unless a failed write
@@ -953,15 +1163,22 @@ export async function run(ctx: CommandContext): Promise<number> {
   const unreadable: FailedWrite[] = []
   // A pointer repo keeps its local files untouched: the binary skips its legacy cleanup there.
   const opsx = integrationsOnly ? [] : findOpsxFiles(target, undefined, unreadable)
-  failed.push(...unreadable.filter((u) => !failed.some((f) => f.path.startsWith(`${u.path}/`))))
   // The pre-opsx block in a root config file (CLAUDE.md, AGENTS.md, ...) is stripped under the
   // same consent, and the file is never deleted, as the binary's cleanup never deletes it.
-  const legacyBlocks = integrationsOnly ? [] : findLegacyConfigBlocks(target)
-  const opsxRemoved = (opsx.length > 0 || legacyBlocks.length > 0) && (removeOpsx || yes)
+  const legacyBlocks = integrationsOnly ? [] : findLegacyConfigBlocks(target, unreadable)
+  failed.push(...unreadable.filter((u) => !failed.some((f) => f.path.startsWith(`${u.path}/`))))
+  const opsxWanted = (opsx.length > 0 || legacyBlocks.length > 0) && (removeOpsx || yes)
+  const opsxRemoved = opsxWanted && !cleanupBlocked
   const legacyStripped = new Set<string>()
+  // A leftover that cannot be removed or stripped stays and is listed; the rest still go, as the
+  // binary's cleanup collects each error and carries on.
+  const onCleanupFailure = failureRecorder(failed)
+  let opsxKept = 0
   if (opsxRemoved) {
-    removeOpsxFiles(target, opsx)
-    for (const relpath of stripLegacyConfigBlocks(target, legacyBlocks)) legacyStripped.add(relpath)
+    opsxKept = removeOpsxFiles(target, opsx, undefined, onCleanupFailure)
+    for (const relpath of stripLegacyConfigBlocks(target, legacyBlocks, onCleanupFailure)) {
+      legacyStripped.add(relpath)
+    }
   }
   // Outside the project: only the explicit flag removes them, and only once this run wrote
   // the skill that replaces each one.
@@ -969,10 +1186,17 @@ export async function run(ctx: CommandContext): Promise<number> {
     ...findGlobalPromptLeftovers(harnesses),
     ...homeSkillLeftovers(harnesses),
   ].map((p) => {
-    const removed = removeOpsx && emitted.has(p.replacement)
-    if (removed) removeHomeSkillFile(p.path)
+    const wanted = removeOpsx && !cleanupBlocked && emitted.has(p.replacement)
+    const removed = wanted && removeHomeSkillFile(p.path, onCleanupFailure)
     return { path: p.path, replacement: p.replacement, removed }
   })
+  // The receipt says so when a failed tool kept this run from removing something it would have.
+  const cleanupSkipped =
+    cleanupBlocked &&
+    (opsxWanted ||
+      (removeOpsx && homeOpsx.some((h) => emitted.has(h.replacement))) ||
+      generation.withheld.some((r) => r.outcome === 'removed') ||
+      movesAnything(after.withheld))
 
   if (flags.json) {
     process.stdout.write(
@@ -997,7 +1221,10 @@ export async function run(ctx: CommandContext): Promise<number> {
                   : null,
               }
             : null,
-          config: { written: configWritten },
+          config: {
+            written: configWritten,
+            ...(configSkipped === undefined ? {} : { skipped: configSkipped }),
+          },
           copilotCloud: {
             tier: cloudDecision.tier,
             enabled: cloudDecision.write,
@@ -1038,10 +1265,15 @@ export async function run(ctx: CommandContext): Promise<number> {
     migration,
     moves,
     configWritten,
+    configSkipped,
     gate,
     settings,
     opsx,
     opsxRemoved,
+    opsxKept,
+    opsxWanted,
+    cleanupSkipped,
+    cleanupNote: cleanupLine(generation),
     legacyBlocks,
     legacyStripped,
     homeOpsx,
@@ -1104,10 +1336,20 @@ interface ReceiptData {
   migration: WriteResult[]
   moves: LegacyToolMove[]
   configWritten: boolean
+  /** Why `config.yaml` was not written although none existed (the binary's `skipped`). */
+  configSkipped?: string
   gate?: GateResult
   settings?: SettingsMergeResult
   opsx: OpsxFile[]
   opsxRemoved: boolean
+  /** Leftovers the removal could not delete (listed under `Failed:`). */
+  opsxKept: number
+  /** The run was asked to remove the leftovers it found (`--remove-opsx` or `--yes`). */
+  opsxWanted: boolean
+  /** A tool failed to set up, so a removal this run would have made was not (`generate`'s `writeFailed`). */
+  cleanupSkipped: boolean
+  /** The receipt line saying so: skipped before any removal, or stopped by a late manifest failure. */
+  cleanupNote: string
   /** Root config files holding a pre-opsx block, and those whose content the strip changed. */
   legacyBlocks: LegacyConfigBlock[]
   legacyStripped: ReadonlySet<string>
@@ -1126,7 +1368,8 @@ function printReceipt(target: string, d: ReceiptData): void {
   const lines: string[] = []
   const created = d.results.filter((r) => r.outcome === 'created').length
   const preserved = d.results.filter(
-    (r) => r.outcome === 'preserved-modified' || r.outcome === 'preserved-foreign',
+    (r) =>
+      (r.outcome === 'preserved-modified' && !isKeptEdited(r)) || r.outcome === 'preserved-foreign',
   )
 
   lines.push(`cospec initialized in ${target}  (state ${d.state})`)
@@ -1134,12 +1377,17 @@ function printReceipt(target: string, d: ReceiptData): void {
   if (d.autoNote !== undefined) lines.push(`  ${d.autoNote}`)
   lines.push('')
 
-  lines.push(`Schemas: 11 types in openspec/schemas/`)
+  // Only when every schema file was written: a refused or failed one is told under `Failed:`.
+  if (!d.failed.some((f) => f.path.startsWith('openspec/schemas/'))) {
+    lines.push(`Schemas: 11 types in openspec/schemas/`)
+  }
   if (d.configWritten) lines.push('Config:  openspec/config.yaml (schema: feat)')
+  else if (d.configSkipped !== undefined) lines.push(`Config:  skipped (${d.configSkipped})`)
   if (created > 0) lines.push(`Files:   ${created} created`)
   if (preserved.length > 0) {
     lines.push(`Preserved: ${preserved.length} edited file(s) — new versions in .cospec-new`)
   }
+  lines.push(...keptLines(d.results))
 
   const workflowsNote = workflowsLine(d.workflows)
   if (workflowsNote !== undefined) lines.push(workflowsNote)
@@ -1215,22 +1463,28 @@ function printReceipt(target: string, d: ReceiptData): void {
     lines.push('')
     lines.push(...failedLines(d.failed))
   }
+  if (d.cleanupSkipped) {
+    lines.push('')
+    lines.push(d.cleanupNote)
+  }
 
   if (d.opsx.length > 0) {
     lines.push('')
     if (d.opsxRemoved) {
-      lines.push(`Removed ${d.opsx.length} leftover openspec (opsx) file(s).`)
+      lines.push(`Removed ${d.opsx.length - d.opsxKept} leftover openspec (opsx) file(s).`)
     } else {
       lines.push(
         `Found ${d.opsx.length} leftover openspec (opsx) file(s) — two propose commands confuse agents:`,
       )
       for (const o of d.opsx) lines.push(`  ${o.relpath}`)
-      lines.push(
-        'Re-run with --remove-opsx to delete them (only provably openspec-generated files).',
-      )
-      lines.push(
-        'These files will be deleted entirely. Back up any custom content before proceeding.',
-      )
+      if (!d.opsxWanted) {
+        lines.push(
+          'Re-run with --remove-opsx to delete them (only provably openspec-generated files).',
+        )
+        lines.push(
+          'These files will be deleted entirely. Back up any custom content before proceeding.',
+        )
+      }
     }
   }
 
@@ -1254,9 +1508,11 @@ function printReceipt(target: string, d: ReceiptData): void {
         `Found an OpenSpec block in ${d.legacyBlocks.length} project config file(s) — its instructions are superseded:`,
       )
       for (const block of d.legacyBlocks) lines.push(`  ${block.relpath}`)
-      lines.push(
-        'Re-run with --remove-opsx to strip each block (the rest of the file is kept, and no file is deleted).',
-      )
+      if (!d.opsxWanted) {
+        lines.push(
+          'Re-run with --remove-opsx to strip each block (the rest of the file is kept, and no file is deleted).',
+        )
+      }
     }
   }
 
@@ -1273,7 +1529,9 @@ function printReceipt(target: string, d: ReceiptData): void {
     for (const h of homeKept) lines.push(`  ${h.path}`)
     lines.push(
       d.removeOpsx
-        ? 'Kept: this run wrote no cospec skill to replace them.'
+        ? d.cleanupSkipped
+          ? 'Kept: a file failed to write, so cleanup was skipped.'
+          : 'Kept: this run wrote no cospec skill to replace them.'
         : 'Re-run with --remove-opsx to delete them (only the names openspec wrote there).',
     )
   }

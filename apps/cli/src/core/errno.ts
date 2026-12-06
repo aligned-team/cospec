@@ -19,8 +19,11 @@ const ISOLATED_WRITE_ERRNOS: ReadonlySet<string> = new Set([
   'EISDIR',
 ])
 
-/** The temp file `atomicWrite` stages a write in: its name varies per run and means nothing to a reader. */
-const STAGING_SUFFIX = /\.cospec-tmp-\d+-\d+/g
+/**
+ * The temp file a write is staged in (`update`'s `atomicWrite`, `.cospec-tmp-<pid>-<ms>`, and
+ * the manifest's, `.tmp-<pid>-<ms>-<random>`): its name varies per run and means nothing to a reader.
+ */
+const STAGING_SUFFIX = /\.cospec-tmp-\d+-\d+|\.tmp-\d+-\d+-[0-9a-z]+/g
 
 /**
  * The message of a permission or path-type errno failure (tool-matrix design decision 10),
@@ -30,10 +33,13 @@ const STAGING_SUFFIX = /\.cospec-tmp-\d+-\d+/g
 export function isolatedWriteFailure(error: unknown): string | undefined {
   const message = errnoMessage(error)
   if (message === undefined) return undefined
-  const { code } = error as NodeJS.ErrnoException
-  return code !== undefined && ISOLATED_WRITE_ERRNOS.has(code)
-    ? message.replace(STAGING_SUFFIX, '')
-    : undefined
+  const { code, syscall } = error as NodeJS.ErrnoException
+  // `mkdir -p` onto a regular file where a directory belongs answers EEXIST, not the ENOTDIR a
+  // write below it gets: the same path-type failure, which the binary reports as ENOTDIR.
+  const isolated =
+    code !== undefined &&
+    (ISOLATED_WRITE_ERRNOS.has(code) || (code === 'EEXIST' && syscall === 'mkdir'))
+  return isolated ? message.replace(STAGING_SUFFIX, '') : undefined
 }
 
 /**

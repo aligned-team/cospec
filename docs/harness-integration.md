@@ -140,11 +140,107 @@ its stamped `contentHash`.
 
 Failures are isolated per file. `generate()` catches only the errno codes
 `EACCES`, `EPERM`, `EROFS`, `ENOTDIR` and `EISDIR` on a write, sidecar or
-removal, records `{ path, error }` (`error` is `<code>: <syscall> <path>`),
-skips that file's manifest entry so the next run retries it, and continues; init
-and update print a `Failed:` block and exit 1. Any other error propagates. Tool
-ids may be retired: `HARNESS_ID_ALIASES` in `adapters.ts` maps `windsurf` to
-`devin` before the `--harness` list is checked.
+removal (and `EEXIST` from `mkdir`, a file where a directory belongs), records
+`{ path, error }` (`error` is `<code>: <syscall> <path>`), skips that file's
+manifest entry so the next run retries it, and continues; init and update print
+a `Failed:` block and exit 1. `init`'s own writes (`containedWrite`) isolate the
+same errnos, so a read-only `settings.json` or `mise.toml`, an unwritable
+`openspec/` or a `.claude` that is a regular file is a `Failed:` entry and a
+printed `--json` document, not a bare errno. Any other error propagates.
+
+Every generated write, sidecar write, manifest write and orphan delete goes
+through `assertInsideProject` (`harness/scan-walk.ts`) right before the
+operation: `commands/update.ts` `put`/`drop` for the generated files,
+`writeManifest` in `core/managed-files.ts` for the manifest, and
+`containedWrite` in `commands/init.ts` for the scaffold folders, `config.yaml`,
+`.claude/settings.json` and the three gate files. It judges the deepest existing
+ancestor by realpath, so a directory linked outside the project is refused (an
+`OutsideProjectError`, recorded in `failed` with the other isolated failures)
+while a link resolving back inside is followed; home-scoped files are exempt
+from containment but still refused when they loop (`assertNoLinkLoop`, through
+`put`/`drop`'s `refuseLoops`). The walk up passes only a missing path, a path
+below a directory the process may not search, or a real directory or file it may
+not resolve; a link that exists but cannot be resolved (unreadable target,
+dangling) is refused as leaving the project, a link loop is a `LinkLoopError`
+(its own message, still a refusal, `isLoopRefusal`), and any other errno
+propagates. A loop is the same refusal in a plan and a run on every path a run
+reads or writes, never a bare `ELOOP`: a manifest that loops is not up to date
+(`manifestUpToDate`) and is refused by its containment check; a Copilot cloud
+path that loops fails its path guard with the loop message and, because `main`
+ended every mode there, is a failed file for `update` too (`cloudLoop`: it
+blocks cleanup and holds every move); a loop at the shared root's marker is no
+ownership signal (`isProjectPath`), so the marker's write refuses it; a root
+config file that loops is recorded in `unreadable` as one that cannot be read
+is. `doctor` reports a refused path as a `refused-path` ERROR, a WARNING for a
+Copilot cloud file that links out (as `update` only warns), and a root config
+file it cannot read as an `unreadable-file` ERROR. What `containedWrite` returns
+is what the receipt and `--json` report: a refused file is never a merged
+permission, a written schema or a gate file written. `reachesWithoutLink` is the
+binary's own component-by-component link test, used for the one
+`openspec/AGENTS.md` probe.
+
+Cleanup is all-or-nothing per run for every removal, and per tool for the moves
+after generation. `generate()` decides `cleanupBlocked` once, after its writes
+and before its first removal, from every write that failed: its own, the
+manifest (its containment and a `probeWrite` of its folder and of the file
+itself when it is there, asked ahead of the removals though the manifest is
+written after them), and the files of `init`'s own setup (scaffold folders, gate
+files, Claude settings, written or read), which `init` handles before generating
+and passes in as `setupFailures`. A manifest whose bytes already equal the run's
+(`manifestUpToDate`; known before the removals when no record of a path no
+longer emitted is pending) is neither written, checked nor probed. When any
+write failed it removes nothing, plans the removals in a dry run into `withheld`
+for the receipt's `Cleanup skipped` line, and keeps those files' manifest
+entries; `init` then skips `--remove-opsx` removal and block stripping on
+`generation.writeFailed` (`cleanupBlocked`, or a manifest write that failed
+after its probe passed, which also sets `setupBlocked` and prints
+`Cleanup stopped`; the manifest is written before the `.codex/skills` migration
+so that holds the migration too, and its staging file is removed). A Copilot
+cloud failure follows the binary per command: a failed GitHub Copilot setup for
+`init` (`cloudFailureBlocks`), one warning for `update`. Only a failure writing
+a file blocks: the failed-tool set, `setupBlocked` and the `.agents/skills` test
+read the failures recorded up to the decision (`writeFailures`), so a removal
+that is itself refused (a Copilot cloud removal guard included) goes to `failed`
+after it while the run's other removals and moves proceed. Every read, removal,
+strip and move goes through one `failureRecorder` (`commands/update.ts`; the
+legacy moves take it as `OnFailure` in `harness/legacy-skills.ts`): a refused
+link or an `isolatedWriteFailure` errno is a failure of its own file, anything
+else propagates. A refused `config.yaml` is the binary's `createConfig`
+`skipped` (receipt `Config:  skipped`, `--json` `config.skipped`), not a
+failure, unless `--language` needs it. The legacy tool-root moves after
+generation follow the binary, which moves each tool that set up whichever other
+tool failed: `afterGenerationMoves` (`commands/update.ts`) runs them for every
+selected row without a failed file (`GenerateResult.failedTools`) and plans a
+failed row's in a dry run for the receipt. A failed write that belongs to no
+tool (a schema, the manifest, a gate file) sets `GenerateResult.setupBlocked`,
+which keeps every tool's in place, and the `.codex/skills` migration is held
+back by that, by a failed codex row, and by a failed file under
+`.agents/skills`. The moves before generation (`.kimi`, `.windsurf`) precede
+generation and are never gated. A `--dry-run` or `--check` runs the same
+containment check and, with `probeWrites`, asks the file system (`probeWrite`:
+`access` on the nearest existing directory, then a directory or an immutable
+file already at the path; `probeRemove` for a removal or a move, in
+`harness/scan-walk.ts`) whether each write, delete and legacy move would be
+allowed, so it lists the permission, path-type or immutable-file failure a run
+would meet and withholds the removals as the run does. Every write and removal
+goes through `attemptPlanned` (and the plan branches of `migrateLegacySkills`
+and `moveOne`): a plan whose attempt is refused or fails the probe still records
+what the operation would do, so `--check` names the drift `main` named for every
+class, a Copilot cloud write or removal included. An up-to-date file is never
+written, so never probed; the manifest is compared through `normalizeEquivalent`
+too. A plan sets a manifest it could not write aside
+(`uncountedManifestFailure`) and plans again counting it
+(`countManifestFailure`) only when `manifestHoldsBack`: a removal, the
+`.codex/skills` migration or a legacy move after generation is pending, the only
+steps a manifest written last can hold back. A manifest-only difference keeps
+`main`'s verdict; a real run always counts it. A plan cannot foresee an ACL that
+denies the change or a race. `doctor` does not probe and never counts the
+manifest. A removal that leaves an edited file in place has `preserved-modified`
+and no sidecar (`isKeptEdited`): it is a kept file in the receipt,
+`update --check` and `doctor` (INFO `kept-edited`), never drift.
+`normalizeEquivalent` is the equivalence in the protocol above. Tool ids may be
+retired: `HARNESS_ID_ALIASES` in `adapters.ts` maps `windsurf` to `devin` before
+the `--harness` list is checked.
 
 The oracle the rows are checked against is the pinned binary's own output, not
 cospec's. `apps/cli/test/fixtures/upstream-init/<id>.json` records each
@@ -282,20 +378,23 @@ per-file outcome:
 writeManaged(path, newBody):
   not exists                          → CREATED (write frontmatter + body)
   author ≠ cospec or no contentHash   → PRESERVED_FOREIGN (write path.cospec-new)
-  sha256(body) == contentHash:        # unmodified managed file
-    body == newBody and version match → UNCHANGED (byte no-op)
-    else                              → UPDATED (rewrite)
+  sha256(normalize(body)) == contentHash:   # unmodified managed file
+    normalize(body) == newBody and version match → UNCHANGED (no write)
+    else                                         → UPDATED (rewrite)
   else:                               # user modified a managed file
     --force                           → FORCED (rewrite)
     else                              → PRESERVED_MODIFIED (write path.cospec-new)
 ```
 
 Schema files (YAML, no frontmatter) use hashes in
-`openspec/.cospec-manifest.json` with the same outcomes. All writes are atomic
-(tmp + rename). Files the current version no longer emits are deleted only when
-unmodified, else preserved and reported. **Idempotence is a tested property**: a
-second consecutive `init`/`update` returns UNCHANGED for every file and leaves
-`git status` clean.
+`openspec/.cospec-manifest.json` with the same outcomes. `normalize` is
+`normalizeEquivalent`: a leading BOM and CRLF line endings are dropped before
+hashing and comparing, nothing else, so a CRLF checkout of an unedited file is
+unchanged and is not rewritten, and LF text keeps every hash ever stamped. All
+writes are atomic (tmp + rename). Files the current version no longer emits are
+deleted only when unmodified; an edited one is kept and reported as kept, with
+no `.cospec-new`. **Idempotence is a tested property**: a second consecutive
+`init`/`update` returns UNCHANGED for every file and leaves `git status` clean.
 
 ### Reconciling `.cospec-new`
 
@@ -321,14 +420,24 @@ merged entry. If it does not parse, cospec prints the snippet and skips.
   `--remove-opsx` (or interactive confirm; `--yes` = yes). User-authored files
   (no `generatedBy`, no `name: "OPSX: …"`) are never touched. `doctor` warns
   while both command sets coexist, because two propose commands confuse agents.
-  OpenCode's command adapter writes frontmatter with only `description` — no
-  `name`, no `metadata` — so neither marker above ever matches its own
-  `.opencode/commands/opsx-<id>.md` leftovers. Those are detected instead by the
-  combination of the adapter's exact path restricted to one of the 12 workflow
-  ids the pinned dist ever generates (`propose`, `explore`, `new`, `continue`,
-  `apply`, `update`, `ff`, `sync`, `archive`, `bulk-archive`, `verify`,
-  `onboard`), a frontmatter with no key but `description`, and the pinned dist's
-  `PROJECT_ROOT_GUARD` template's literal lead sentence
+  The pre-opsx `openspec/AGENTS.md` (`OPSX_AGENTS_FILE`) is probed directly,
+  since `openspec/` holds user content: it is a leftover only as a regular file
+  reached without a link at any component (`reachesWithoutLink`, the binary's
+  own test, repeated right before the delete) and opening as the
+  `agentsTemplate` every release from 0.2.0 to 0.23.0 wrote whole to it (title,
+  purpose line, `## TL;DR Quick Checklist`; it never carried the marker pair;
+  `test/fixtures/openspec-released-agents-md.ts` holds verbatim 0.16.0 and
+  0.23.0 captures), and its directory is never removed. The binary deletes it
+  whatever it holds; cospec requires the opening, so a user's own file there
+  survives. OpenCode's command adapter writes frontmatter with only
+  `description` — no `name`, no `metadata` — so neither marker above ever
+  matches its own `.opencode/commands/opsx-<id>.md` leftovers. Those are
+  detected instead by the combination of the adapter's exact path restricted to
+  one of the 12 workflow ids the pinned dist ever generates (`propose`,
+  `explore`, `new`, `continue`, `apply`, `update`, `ff`, `sync`, `archive`,
+  `bulk-archive`, `verify`, `onboard`), a frontmatter with no key but
+  `description`, and the pinned dist's `PROJECT_ROOT_GUARD` template's literal
+  lead sentence
   (`**Project check:** These steps expect a project that already uses OpenSpec.`)
   plus its backtick-quoted `` `openspec list --json` `` command reference —
   never on path shape, frontmatter shape, or the bare command reference alone,
