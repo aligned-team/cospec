@@ -26,6 +26,7 @@ import {
   changeNameProblem,
   diagnostics,
   failureDocument,
+  isSpecUpdateRefusal,
   readArchiveSummary,
   relayedReason,
 } from '../core/archive-output.ts'
@@ -70,7 +71,7 @@ import { parseTasks } from '../core/tasks.ts'
 import { rootOutput } from '../core/upstream-keys.ts'
 import { computeVerificationVerdict, parseVerification } from '../core/verification.ts'
 import { archiveMap, atomicWrite, closest, computeGate } from './apply.ts'
-import { readValidateContext, validateChange } from './validate.ts'
+import { readValidateContext, refusesBeforeMerge, validateChange } from './validate.ts'
 
 const ABORTED_RE = /\bAborted\b/
 const CANCELLED_RE = /\bArchive cancelled\b/
@@ -492,7 +493,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   const report = noValidate
     ? undefined
     : await validateChange(root, change, vctx, { strict: false, fast: skipSpecs })
-  if (report !== undefined && !report.valid) {
+  if (report !== undefined && refusesBeforeMerge(report)) {
     if (!flags.json)
       process.stdout.write(
         renderHuman([report], { noColor: flags.noColor, title: 'cospec archive' }),
@@ -669,7 +670,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     })
     return refuse(
       aborted ? 'aborted' : 'half-state',
-      diagnostics.error(relayedReason(`${res.stdout}\n${res.stderr}`)),
+      refusalDiagnostic(`${res.stdout}\n${res.stderr}`),
       { openspecExit: res.exitCode },
       moved,
     )
@@ -882,6 +883,18 @@ interface VerifyState {
  * Step 9 failure branch: clean abort vs. loud half-state, on stderr. True for
  * a clean abort (nothing moved), false for a half-state.
  */
+/**
+ * The `--json` diagnostic of a failed wrapped archive: the binary's own
+ * `archive_spec_update_failed` (with its fix) when it refused the spec merge,
+ * its generic `archive_error` otherwise.
+ */
+function refusalDiagnostic(output: string): ArchiveDiagnostic {
+  const reason = relayedReason(output)
+  return isSpecUpdateRefusal(output)
+    ? diagnostics.specUpdateFailed(reason)
+    : diagnostics.error(reason)
+}
+
 function reportArchiveFailure(
   change: Change,
   res: { stdout: string; stderr: string; exitCode: number },

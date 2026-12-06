@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { cleanupAll, cospec, mkTempRepo, writeFiles } from '../fixtures/support.ts'
+import { cleanupAll, cospec, mkTempRepo, openspec, writeFiles } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/apply.ts'
@@ -279,17 +279,27 @@ const BROKEN: [string, (root: string) => void, string][] = [
 
 describe('a config that cannot be read or parsed fails loud', () => {
   test.each(BROKEN)(
-    'every gate, status, list and doctor name it when it %s',
+    'validate refuses the run; every other gate, status, list and doctor name it when it %s',
     async (_name, breakIt, doctorSays) => {
       const root = await repoWith([BASE_ROW, UAT_ROW], 'verification:\n  layers: [uat]\n')
       breakIt(root)
 
+      // openspec 1.16.0 (#2127): `validate` refuses the whole run on a config it
+      // cannot read or parse, with the binary's two lines and no item report. The
+      // ledger's own `verification/config-unreadable` is for the other gates.
       const validate = await cospec(['validate', 'my-fix', '--strict'], { cwd: root })
+      const binary = await openspec(['validate', 'my-fix', '--strict'], root)
+      expect(binary.exitCode).toBe(1)
       expect(validate.exitCode).toBe(1)
-      expect(validate.stdout).toContain('verification/config-unreadable')
-      expect(validate.stdout).toContain('openspec/config.yaml')
+      const refusal = (text: string): string[] =>
+        text.split('\n').filter((line) => /^(?:Error|Fix): /.test(line))
+      expect(refusal(validate.stderr)).toEqual(refusal(binary.stderr))
+      expect(refusal(validate.stderr)).toHaveLength(2)
+      expect(validate.stderr).toContain('openspec/config.yaml')
+      expect(validate.stdout).not.toContain('verification/config-unreadable')
       expect(validate.stdout).not.toContain('verification/layer-unknown')
-      expect(parseWarnings(validate.stderr)).toBe(1)
+      expect(validate.stdout + validate.stderr).not.toContain('openspec/validate')
+      expect(parseWarnings(validate.stderr)).toBe(0)
 
       const status = await cospec(['status', '--change', 'my-fix', '--json'], { cwd: root })
       expect(status.exitCode).toBe(0)
@@ -313,11 +323,13 @@ describe('a config that cannot be read or parsed fails loud', () => {
       const apply = await cospec(['apply', 'my-fix'], { cwd: root })
       expect(apply.exitCode).not.toBe(0)
       expect(apply.stdout + apply.stderr).toContain('verification/config-unreadable')
+      expect(apply.stdout + apply.stderr).not.toContain('openspec/validate')
       expect(parseWarnings(apply.stderr)).toBe(1)
 
       const archive = await cospec(['archive', 'my-fix'], { cwd: root })
       expect(archive.exitCode).not.toBe(0)
       expect(archive.stdout + archive.stderr).toContain('verification/config-unreadable')
+      expect(archive.stdout + archive.stderr).not.toContain('openspec/validate')
       expect(parseWarnings(archive.stderr)).toBe(1)
       expect(existsSync(join(root, C))).toBe(true)
 

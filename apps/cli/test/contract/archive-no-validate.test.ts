@@ -48,6 +48,9 @@ import {
   type R7Fixture,
   restoreArchiveMode,
   restoreUnrelatedMode,
+  SP_PROSE_SECTION,
+  SP_UNRECOGNIZED_SECTION,
+  SP_UNRECOGNIZED_SECTION_CLOSED,
 } from './fixtures.ts'
 import { byKey, checkNativeKeys, compareDocuments, type OracleSpec } from './support/key-oracle.ts'
 import { oracle, oracleEnv } from './support/upstream-oracle.ts'
@@ -742,7 +745,80 @@ describe('7. the Specs line and early-synced archives', () => {
     })
 })
 
+// --- 9. a requirement under an unrecognized `## … Requirements` section ------------------------
+//
+// openspec 1.16.1 (#2207): the orphan is an ERROR and its archive refuses the
+// merge ("would not be applied"), even under `--no-validate`. cospec refuses it
+// natively at every gate that validates, and under `--no-validate` reports the
+// wrapped archive's refusal and leaves the change and the main specs alone.
+
+describe('9. archive refuses a requirement under an unrecognized Requirements section', () => {
+  for (const fixture of [SP_UNRECOGNIZED_SECTION, SP_UNRECOGNIZED_SECTION_CLOSED]) {
+    test(`9.1 ${fixture.key}: cospec archive refuses it natively, as the binary's archive does`, async () => {
+      const { root, copy, name } = twin(fixture)
+      const before = specsOf(root)
+      const up = await binary(copy, ['archive', name, '-y'])
+      expect({ exit: up.exitCode, archived: archived(copy, name) }).toEqual({
+        exit: 1,
+        archived: false,
+      })
+      const res = await own('9.1', root, ['archive', name])
+      expect(res.exitCode).toBe(1)
+      expect(archived(root, name)).toBe(false)
+      expect(specsOf(root)).toEqual(before)
+      // Native: cospec's own finding names the rule, not only the wrapped archive's refusal.
+      expect(res.stdout + res.stderr).toContain('deltas/orphaned-requirement')
+    })
+
+    test(`9.2 ${fixture.key}: --no-validate leaves the change and the specs alone, as the binary's does`, async () => {
+      const { root, copy, name } = twin(fixture)
+      const before = specsOf(root)
+      const up = await binary(copy, ['archive', name, '-y', '--no-validate'])
+      expect({ exit: up.exitCode, archived: archived(copy, name) }).toEqual({
+        exit: 1,
+        archived: false,
+      })
+      const res = await own('9.2', root, ['archive', name, '--no-validate'])
+      expect(res.exitCode).toBe(1)
+      expectBanner(res.stderr)
+      expect(archived(root, name)).toBe(false)
+      expect(specsOf(root)).toEqual(before)
+      expect(specsOf(copy)).toEqual(before)
+    })
+  }
+
+  // The binary's `--json` refusal of a merge it will not make is `archive_spec_update_failed`, with
+  // its own fix; the wrapped human-mode archive only prints the sentence and `Aborted.`, so cospec
+  // relays the same code and fix with that sentence rather than its generic `archive_error`.
+  for (const fixture of [SP_UNRECOGNIZED_SECTION, SP_UNRECOGNIZED_SECTION_CLOSED])
+    test(`9.3 ${fixture.key}: --no-validate --json relays the binary's archive_spec_update_failed, code, message and fix`, async () => {
+      const { root, copy, name } = twin(fixture)
+      const up = await binary(copy, ['archive', name, '-y', '--no-validate', '--json'])
+      const upStatus = (document(up.stdout).status as { code: string }[]).find((s) =>
+        s.code.startsWith('archive_'),
+      )
+      expect(upStatus?.code).toBe('archive_spec_update_failed')
+      const res = await own('9.3', root, ['archive', name, '--no-validate', '--json'])
+      expect(res.exitCode).toBe(1)
+      const status = (document(res.stdout).status as { code: string }[]).find((s) =>
+        s.code.startsWith('archive_'),
+      )
+      expect(status).toEqual(upStatus!)
+    })
+
+  test('9.4 a requirement under a prose section is still archived, as the binary archives it', async () => {
+    const { root, copy, name } = twin(SP_PROSE_SECTION)
+    const up = await binary(copy, ['archive', name, '-y'])
+    const res = await own('9.4', root, ['archive', name])
+    expect([res.exitCode, up.exitCode]).toEqual([0, 0])
+    expect([archived(root, name), archived(copy, name)]).toEqual([true, true])
+    expect(specsOf(root)).toEqual(specsOf(copy))
+  })
+})
+
 // --- 8. relayed archive output is spelled cospec ---------------------------------
+//
+// Declared after section 9: its sweep reads what every `archive` row above printed.
 
 describe('8. relayed archive output is spelled cospec', () => {
   test('8.1 the carried-Purpose warning names cospec validate', async () => {

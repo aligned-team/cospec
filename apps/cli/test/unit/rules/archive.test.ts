@@ -149,13 +149,13 @@ The system SHALL exist.
 - **WHEN** a
 - **THEN** b
 `
-    expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toHaveLength(0)
+    expect(archiveRules(change(text, { living: LIVING }))).toHaveLength(0)
   })
 
   test('the early-sync no-op survives CRLF and trailing-blank-line differences', () => {
     const text =
       '## ADDED Requirements\r\n\r\n### Requirement: Existing\r\n\r\nThe system SHALL exist.\r\n\r\n#### Scenario: s\r\n\r\n- **WHEN** a\r\n- **THEN** b\r\n\r\n\r\n'
-    expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toHaveLength(0)
+    expect(archiveRules(change(text, { living: LIVING }))).toHaveLength(0)
   })
 
   test('an ADDED block differing only in one scenario line is still a collision', () => {
@@ -473,7 +473,7 @@ The system SHALL other.
         '## RENAMED Requirements\n\n' +
         '- FROM: `### Requirement: Existing`\n- TO: `### Requirement: Renamed`\n\n' +
         `## MODIFIED Requirements\n\n${body('Renamed', 'exist better')}`
-      expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toHaveLength(0)
+      expect(archiveRules(change(text, { living: LIVING }))).toHaveLength(0)
     })
 
     test('a REMOVED naming a header an earlier RENAMED created is applied', () => {
@@ -481,7 +481,7 @@ The system SHALL other.
         '## RENAMED Requirements\n\n' +
         '- FROM: `### Requirement: Existing`\n- TO: `### Requirement: Renamed`\n\n' +
         '## REMOVED Requirements\n\n- `### Requirement: Renamed`\n'
-      expect(archiveRules(change(text, { living: LIVING_TWO }), { strict: true })).toHaveLength(0)
+      expect(archiveRules(change(text, { living: LIVING_TWO }))).toHaveLength(0)
     })
 
     test("a chained RENAMED taking the previous rename's target is applied", () => {
@@ -497,7 +497,7 @@ The system SHALL other.
         '## RENAMED Requirements\n\n' +
         '- FROM: `### Requirement: Existing`\n- TO: `### Requirement: Renamed`\n\n' +
         `## ADDED Requirements\n\n${body('Existing', 'exist for a new reason')}`
-      expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toHaveLength(0)
+      expect(archiveRules(change(text, { living: LIVING }))).toHaveLength(0)
     })
 
     // Not the RENAMED case above: openspec's validator checks each delta file's
@@ -508,7 +508,7 @@ The system SHALL other.
       const text =
         '## REMOVED Requirements\n\n- `### Requirement: Existing`\n\n' +
         `## ADDED Requirements\n\n${body('Existing', 'exist for a new reason')}`
-      const found = archiveRules(change(text, { living: LIVING }), { strict: true })
+      const found = archiveRules(change(text, { living: LIVING }))
       expect(found.map((i) => [i.rule, i.line, i.message])).toEqual([
         [
           'archive/added-exists',
@@ -589,7 +589,7 @@ The system SHALL other.
         '## RENAMED Requirements\n\n' +
         '- FROM: `### Requirement: Existing`\n- TO: `### Requirement: Renamed`\n\n' +
         '## MODIFIED Requirements\n\n### Requirement: Renamed\n\nThe system SHALL exist better.\n\n#### Scenario: other\n\n- **WHEN** a\n- **THEN** b\n'
-      const issues = archiveRules(change(text, { living: LIVING }), { strict: true })
+      const issues = archiveRules(change(text, { living: LIVING }))
       expect(rules(issues)).toEqual(['archive/scenario-preservation'])
       expect(issues[0]?.message).toContain('MODIFIED "Renamed" drops scenario(s) "s"')
     })
@@ -633,20 +633,16 @@ The system SHALL exist.
 - **THEN** d
 `
 
-describe('archiveRules: archive/scenario-preservation (advisory mirror)', () => {
-  test('fires as WARNING by default when a MODIFIED delta drops a scenario', () => {
+// The binary's own scenario-loss check is an ERROR in `validate`, strict or
+// not (1.8.0+). A native WARNING beside it would leave the binary's ERROR
+// relayed as a second finding, since a twin suppresses only at its own level.
+describe('archiveRules: archive/scenario-preservation (validate-time mirror)', () => {
+  test('fires as ERROR, strict or not, when a MODIFIED delta drops a scenario', () => {
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n'
     const issues = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }))
     const issue = issues.find((i) => i.rule === 'archive/scenario-preservation')
-    expect(issue?.level).toBe('WARNING')
-  })
-
-  test('is ERROR under --strict', () => {
-    const text =
-      '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n'
-    const issues = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), { strict: true })
-    expect(issues.find((i) => i.rule === 'archive/scenario-preservation')?.level).toBe('ERROR')
+    expect(issue?.level).toBe('ERROR')
   })
 
   // openspec 1.8.0's own scenario-loss check refuses a MODIFIED block that omits
@@ -657,7 +653,7 @@ describe('archiveRules: archive/scenario-preservation (advisory mirror)', () => 
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n- Scenario removed: s2 was redundant.\n\n#### Scenario: s1\n\n- **WHEN** a\n'
     const issues = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }))
     const issue = issues.find((i) => i.rule === 'archive/scenario-preservation')
-    expect(issue?.level).toBe('WARNING')
+    expect(issue?.level).toBe('ERROR')
     expect(issue?.hint).toContain('no longer excuses the drop')
   })
 
@@ -678,9 +674,7 @@ describe('archiveRules: archive/scenario-preservation (advisory mirror)', () => 
   })
 
   test('an unchanged scenario count never fires', () => {
-    expect(rules(archiveRules(change(ADD), { strict: true }))).not.toContain(
-      'archive/scenario-preservation',
-    )
+    expect(rules(archiveRules(change(ADD)))).not.toContain('archive/scenario-preservation')
   })
 
   test('the message names the dropped scenario and both counts', () => {
@@ -699,9 +693,9 @@ describe('archiveRules: archive/scenario-preservation (advisory mirror)', () => 
   test('a same-count scenario NAME swap fires, naming the lost scenario', () => {
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n\n#### Scenario: s3\n\n- **WHEN** c\n'
-    const issue = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), {
-      strict: true,
-    }).find((i) => i.rule === 'archive/scenario-preservation')
+    const issue = archiveRules(change(text, { living: TWO_SCENARIO_LIVING })).find(
+      (i) => i.rule === 'archive/scenario-preservation',
+    )
     expect(issue?.level).toBe('ERROR')
     // 1.14.2's balance names the scenario the block introduces, so a rename reads as one.
     expect(issue?.message).toBe(
@@ -713,9 +707,9 @@ describe('archiveRules: archive/scenario-preservation (advisory mirror)', () => 
   test('reordering the living scenarios never fires', () => {
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s2\n\n- **WHEN** c\n\n#### Scenario: s1\n\n- **WHEN** a\n'
-    expect(
-      rules(archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), { strict: true })),
-    ).not.toContain('archive/scenario-preservation')
+    expect(rules(archiveRules(change(text, { living: TWO_SCENARIO_LIVING })))).not.toContain(
+      'archive/scenario-preservation',
+    )
   })
 })
 
@@ -741,6 +735,33 @@ describe('archive gates count only scenarios that have a body', () => {
     )
   })
 
+  // The binary's `validate` checks scenario NAMES only, so it accepts this block
+  // (exit 0, plain and --strict): the count arm is cospec's own and keeps the
+  // grade it always had, instead of failing a plain validate the binary passes.
+  test('a count-arm-only drop is a WARNING by default and an ERROR under --strict', () => {
+    const text =
+      '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n\n#### Scenario: s2\n'
+    const level = (opts?: { strict: boolean }) =>
+      archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), opts).find(
+        (i) => i.rule === 'archive/scenario-preservation',
+      )?.level
+    expect([level(), level({ strict: false }), level({ strict: true })]).toEqual([
+      'WARNING',
+      'WARNING',
+      'ERROR',
+    ])
+  })
+
+  test('a dropped scenario name is an ERROR whatever --strict says', () => {
+    const text =
+      '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n'
+    const level = (strict: boolean) =>
+      archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), { strict }).find(
+        (i) => i.rule === 'archive/scenario-preservation',
+      )?.level
+    expect([level(false), level(true)]).toEqual(['ERROR', 'ERROR'])
+  })
+
   // The other direction: gating the delta side alone would refuse a faithful
   // reproduction of a living block that happens to carry a bare header.
   test('a bodyless living header does not inflate the living count into a loss', () => {
@@ -749,7 +770,7 @@ describe('archive gates count only scenarios that have a body', () => {
 `
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n\n#### Scenario: s2\n\n- **WHEN** c\n\n#### Scenario: s3\n'
-    expect(rules(archiveRules(change(text, { living }), { strict: true }))).not.toContain(
+    expect(rules(archiveRules(change(text, { living })))).not.toContain(
       'archive/scenario-preservation',
     )
   })
@@ -898,7 +919,7 @@ describe('archiveRules: case-variant requirement headers reach the gates', () =>
   test('archive/scenario-preservation refuses a drop under a lowercase header', () => {
     const text =
       '## MODIFIED Requirements\n\n### requirement: Existing\n\nThe system SHALL exist.\n\n#### Scenario: s1\n\n- **WHEN** a\n'
-    const issues = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }), { strict: true })
+    const issues = archiveRules(change(text, { living: TWO_SCENARIO_LIVING }))
     const issue = issues.find((i) => i.rule === 'archive/scenario-preservation')
     expect(issue?.level).toBe('ERROR')
     expect(issue?.message).toContain('"s2"')
@@ -934,7 +955,7 @@ describe('archive/added-exists: cross-section conflicts in one delta', () => {
     const text =
       `## ADDED Requirements\n\n${block('Existing', 'exist differently')}\n` +
       `## MODIFIED Requirements\n\n${block('Existing', 'exist better')}`
-    const found = archiveRules(change(text, { living: LIVING }), { strict: true })
+    const found = archiveRules(change(text, { living: LIVING }))
     expect(found.map((i) => [i.rule, i.line, i.message])).toEqual([
       ['archive/added-exists', 3, 'ADDED "Existing" is also MODIFIED in this delta'],
     ])
@@ -944,14 +965,14 @@ describe('archive/added-exists: cross-section conflicts in one delta', () => {
     const text =
       '## REMOVED Requirements\n\n- `### Requirement: Existing`\n\n' +
       `## ADDED Requirements\n\n${block('EXISTING', 'exist anew')}`
-    expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toEqual([])
+    expect(archiveRules(change(text, { living: LIVING }))).toEqual([])
   })
 
   test('a fold-variant MODIFIED+ADDED is the fold collision, not a cross-section one', () => {
     const text =
       `## MODIFIED Requirements\n\n${block('Existing', 'exist better')}\n` +
       `## ADDED Requirements\n\n${block('EXISTING', 'exist anew')}`
-    const found = archiveRules(change(text, { living: LIVING }), { strict: true })
+    const found = archiveRules(change(text, { living: LIVING }))
     expect(found.map((i) => i.rule)).toEqual(['archive/added-exists'])
     expect(found[0]?.message).toContain('differs only in case or spacing from "Existing"')
   })
@@ -981,7 +1002,7 @@ describe('archiveRules read the verbatim view the archive merges', () => {
     const text =
       '## REMOVED Requirements\n\n- `### Requirement: Existing`\n\n' +
       `## ADDED Requirements\n\n${block('Existing <!-- restated -->', 'exist anew')}`
-    expect(archiveRules(change(text, { living: LIVING }), { strict: true })).toEqual([])
+    expect(archiveRules(change(text, { living: LIVING }))).toEqual([])
   })
 
   test('a living requirement inside a comment is still a MODIFIED target', () => {
@@ -1003,7 +1024,7 @@ describe('archiveRules read the verbatim view the archive merges', () => {
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n' +
       '#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n\n<!--\n#### Scenario: t\n\n- **WHEN** c\n-->\n'
-    expect(archiveRules(change(text, { living }), { strict: true })).toEqual([])
+    expect(archiveRules(change(text, { living }))).toEqual([])
   })
 
   test('scenario-preservation reads the verbatim view: a living scenario inside a comment can be dropped', () => {
@@ -1014,7 +1035,7 @@ describe('archiveRules read the verbatim view the archive merges', () => {
     const text =
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n' +
       '#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'
-    const found = archiveRules(change(text, { living }), { strict: true })
+    const found = archiveRules(change(text, { living }))
     expect(found.map((i) => [i.rule, i.message])).toEqual([
       [
         'archive/scenario-preservation',
@@ -1034,7 +1055,7 @@ describe('archiveRules read the verbatim view the archive merges', () => {
       '## MODIFIED Requirements\n\n### Requirement: Existing\n\nThe system SHALL exist.\n\n' +
         '#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n',
     )
-    const found = archiveRules(change(text, { living }), { strict: true })
+    const found = archiveRules(change(text, { living }))
     expect(found.map((i) => i.message)).toEqual([
       'MODIFIED "Existing <!-- c -->" drops scenario(s) "t" (living 2 -> delta 1).' +
         ' The modified block has 1 scenario; the current spec has 2 scenarios. It adds none.',
@@ -1202,6 +1223,45 @@ describe('archive/target-invalid: living-spec structure', () => {
       ],
     ])
     expect(found[0]?.hint).toContain('under "## Requirements"')
+  })
+
+  // openspec 1.16.0 (#2133): the structure check's header pattern is `###\s*`.
+  test('an unspaced `###Requirement:` duplicate is refused, as the delta reader would read it', () => {
+    const found = invalid(
+      `${LIVING}\n${EXTRA.replace('### Requirement: Other', '###Requirement: Existing')}`,
+    )
+    expect(found.map((i) => [i.level, i.message])).toEqual([
+      [
+        'ERROR',
+        'living spec openspec/specs/x/spec.md is structurally invalid — line 18: requirement "Existing" duplicates the one declared on line 9',
+      ],
+    ])
+  })
+
+  test('an unspaced header outside ## Requirements is refused', () => {
+    const found = invalid(
+      `${LIVING}\n## Notes\n\n${EXTRA.replace('### Requirement: Other', '###Requirement: Other')}`,
+    )
+    expect(found).toHaveLength(1)
+    expect(found[0]?.message).toContain(
+      'requirement "Other" is outside the ## Requirements section',
+    )
+  })
+
+  test('an unspaced header is a requirement too when it is the one that is declared first', () => {
+    const living = LIVING.replace('### Requirement: Existing', '###Requirement: Existing')
+    expect(invalid(`${living}\n${EXTRA.replace('Other', 'Existing')}`)).toHaveLength(1)
+  })
+
+  test('a closed `## Requirements ##` is the Requirements section, and a closed delta header is a delta header', () => {
+    const closed = LIVING.replace('## Requirements', '## Requirements ##')
+    expect(invalid(closed)).toEqual([])
+    expect(invalid(`${closed}\n${EXTRA}`)).toEqual([])
+    const living = `${LIVING}\n## ADDED Requirements ##\n\nStray.\n`
+    const line = living.split('\n').indexOf('## ADDED Requirements ##') + 1
+    expect(invalid(living).map((i) => i.message)).toEqual([
+      `living spec openspec/specs/x/spec.md is structurally invalid — line ${line}: delta header "## ADDED Requirements ##" belongs only in a change's delta spec`,
+    ])
   })
 
   test('a closing ATX run does not make a second name', () => {

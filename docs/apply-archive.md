@@ -35,7 +35,18 @@ points, through the same runtime calls, so an unreadable
 2. The name check, the change lookup, and the namespace-folder refusal
    (`findNestedChangesIn`), before revalidation.
 3. Revalidation (skipped under `--no-validate`), reading the archive directory
-   the degraded way: an empty index plus a warning naming it, never a throw.
+   the degraded way: an empty index plus a warning naming it, never a throw. Any
+   ERROR but `archive/scenario-preservation` refuses (`refusesBeforeMerge`; the
+   binary's archive runs its validator without the scenario-loss check, and the
+   hard gate in step 6 refuses the same drops), and the binary's
+   `unparseable_config`/`unreadable_config` document is not a finding: its
+   archive warns and carries on, so cospec's does too (a ledger row on a layer
+   only the config can declare still fails `verification/config-unreadable`,
+   while a ledger of core-layer rows needs no config and passes). A closed
+   wrapped archive that printed its spec-update refusal and `Aborted.` (what
+   `--no-validate` lets through for a requirement under an unrecognized
+   `## … Requirements` section) is relayed as the binary's own
+   `archive_spec_update_failed`, with its fix, not as `archive_error`.
 4. The tasks gate, `archive/verification-incomplete`, the self-blocker warning.
 5. The slot check as an `lstat`, as the binary's
    `assertArchiveDestinationAvailable` does — any errno but `ENOENT` is

@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import {
+  buildCodeFenceMask,
   describeScenarioBalance,
   describeUnappliedContent,
   extractRequirementBody,
+  findLivingStructureIssues,
   findScenarioDrops,
   findUnappliedContent,
   foldRequirementName,
@@ -2332,6 +2334,66 @@ describe('parseLivingSpec: two views of one scan', () => {
   })
 })
 
+// The scenario baseline is the first `## Requirements` section's blocks, as the
+// binary's `extractRequirementsSection` windows them. A same-named block under a
+// later section is the structure check's finding; it must not replace the baseline
+// and invent a scenario drop the binary never reports.
+describe('parseLivingSpec: the scenario baseline is the first Requirements section', () => {
+  const REQ = (scenarios: string[]) =>
+    [
+      '### Requirement: Widget rendering',
+      '',
+      'The system SHALL render.',
+      '',
+      ...scenarios.flatMap((n) => [`#### Scenario: ${n}`, '', '- **WHEN** a', '']),
+    ].join('\n')
+  const text = [
+    '## Purpose',
+    '',
+    'Why.',
+    '',
+    '## Requirements',
+    '',
+    REQ(['Render a widget']),
+    '## Notes',
+    '',
+    REQ(['Render a widget', 'Render twice']),
+  ].join('\n')
+
+  test('a later copy under ## Notes neither replaces the names nor the counts', () => {
+    const spec = parseLivingSpec(text)
+    expect(spec.requirementScenarioNames.get('Widget rendering')).toEqual(['Render a widget'])
+    expect(spec.requirementScenarioCounts.get('Widget rendering')).toBe(1)
+    expect(spec.requirementBlocks.get('Widget rendering')).not.toContain('Render twice')
+  })
+
+  test('the structure check still sees the outside block, and the name still exists', () => {
+    const spec = parseLivingSpec(text)
+    expect(spec.requirementNames.has('Widget rendering')).toBe(true)
+    expect(spec.structureIssues.map((i) => i.kind)).toContain('requirement-outside-requirements')
+  })
+
+  test('a MODIFIED that keeps the first section scenario drops nothing', () => {
+    const living = parseLivingSpec(text)
+    const delta = parseDeltaSpec(
+      `## MODIFIED Requirements\n\n${REQ(['Render a widget'])}`,
+      'specs/w/spec.md',
+      'w',
+    )
+    expect(
+      findScenarioDrops([{ capability: 'w', ops: delta.ops }], new Map([['w', living]])),
+    ).toEqual([])
+  })
+
+  test('a requirement living only outside the section has no baseline to drop from', () => {
+    const outside = parseLivingSpec(
+      ['## Requirements', '', '## Notes', '', REQ(['Render a widget', 'Render twice'])].join('\n'),
+    )
+    expect(outside.requirementScenarioNames.get('Widget rendering')).toBeUndefined()
+    expect(outside.requirementBlocks.get('Widget rendering')).toContain('Render twice')
+  })
+})
+
 // openspec 1.14.2's `findUnappliedContent`: text the archive's merge never reads.
 describe('findUnappliedContent', () => {
   const REQ =
@@ -2390,5 +2452,330 @@ describe('findUnappliedContent', () => {
   test('a CRLF delta reports the same lines as its LF form', () => {
     const lf = `## ADDED Requirements\n\n${REQ}\n## Notes\n\nSome prose.\n`
     expect(findUnappliedContent(lf.replace(/\n/g, '\r\n'))).toEqual(findUnappliedContent(lf))
+  })
+})
+
+// --- openspec 1.16.0 / 1.16.1: fences, closed headings, own names, the unspaced header --------
+//
+// Each fixture is answered by cospec's reader and by the pinned dist's own
+// function, so a future divergence fails here. The dist's `code-fence`,
+// `requirement-blocks` and `spec-structure` modules are imported by path.
+
+const DIST = join(openspecPackageDir(), 'dist/core/parsers')
+
+interface UpstreamBlocks {
+  parseDeltaSpec: (text: string) => {
+    added: { name: string }[]
+    modified: { name: string }[]
+    removed: string[]
+    renamed: { from: string; to: string }[]
+    orphanedRequirements: { name: string; section: string | null; line: number }[]
+    unappliedContent: UnappliedContent[]
+    sectionPresence: Record<'added' | 'modified' | 'removed' | 'renamed', boolean>
+  }
+  extractRequirementsSection: (text: string) => {
+    headerLine: string
+    bodyBlocks: { name: string }[]
+  }
+  isUnrecognizedDeltaSection: (section: string | null) => boolean
+  stripClosingSequence: (title: string) => string
+}
+
+const importDist = async <T>(file: string): Promise<T> => (await import(join(DIST, file))) as T
+
+const REQ_BLOCK =
+  '### Requirement: A\n\nThe system SHALL a.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'
+const OTHER_BLOCK = REQ_BLOCK.replace('A', 'B')
+
+describe('the fence rule (openspec 1.16.0, #2131)', () => {
+  // [lines, the mask upstream's own tests pin for them]
+  const VECTORS: [string[], boolean[]][] = [
+    [
+      ['Run ```npm test``` first.', '```npm test``` must pass.', '### Requirement: B', 'text'],
+      [false, false, false, false],
+    ],
+    [
+      ['```npm test``` must pass.', '### Requirement: After'],
+      [false, false],
+    ],
+    [
+      ['```js `x`', '### Requirement: After'],
+      [false, false],
+    ],
+    [
+      ['~~~ `x`', '### Requirement: hidden', '~~~', 'after'],
+      [true, true, true, false],
+    ],
+    [
+      ['```ts\r', 'const a = 1\r', '```\r', 'after\r'],
+      [true, true, true, false],
+    ],
+    [
+      ['````md', '```', '### Requirement: Inner', '````', 'after'],
+      [true, true, true, true, false],
+    ],
+    [
+      ['``` ts', '# x', '```', 'after'],
+      [true, true, true, false],
+    ],
+    [
+      ['  ~~~md', '### Requirement: hidden', '  ~~~', 'after'],
+      [true, true, true, false],
+    ],
+    [
+      ['```', '### Requirement: hidden'],
+      [true, true],
+    ],
+  ]
+
+  for (const [lines, mask] of VECTORS)
+    test(`the mask of ${JSON.stringify(lines)} is ${JSON.stringify(mask)}, and the pinned dist's own`, async () => {
+      const upstream = await importDist<{ buildCodeFenceMask: (lines: string[]) => boolean[] }>(
+        'code-fence.js',
+      )
+      expect(buildCodeFenceMask(lines)).toEqual(mask)
+      expect(buildCodeFenceMask(lines)).toEqual(upstream.buildCodeFenceMask(lines))
+    })
+
+  test('an inline triple-backtick line hides no requirement below it', () => {
+    const text = `## ADDED Requirements\n\n${REQ_BLOCK}\n\`\`\`npm test\`\`\` must pass.\n\n${OTHER_BLOCK}`
+    expect(parseDeltaSpec(text, 'specs/x/spec.md', 'x').ops.map((o) => o.name)).toEqual(['A', 'B'])
+    expect(scanDocument(text).fenced.some(Boolean)).toBe(false)
+  })
+})
+
+describe('closing runs on `##` headings, the unspaced header and inherited names answer as the pinned dist', () => {
+  const ADDED = `## ADDED Requirements\n\n${REQ_BLOCK}`
+  const DELTA_FIXTURES: string[] = [
+    // closing runs on the four delta sections
+    ADDED.replace('## ADDED Requirements', '## ADDED Requirements ##'),
+    ADDED.replace('## ADDED Requirements', '## ADDED Requirements\t##'),
+    ADDED.replace('## ADDED Requirements', '## ADDED Requirements ###   '),
+    `${ADDED}\n## MODIFIED Requirements ##\n\n${OTHER_BLOCK}`,
+    `## REMOVED Requirements ##\n\n- \`### Requirement: A\`\n`,
+    '## RENAMED Requirements ##\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n',
+    // a run not preceded by a space or tab is part of the title
+    ADDED.replace('## ADDED Requirements', '## ADDED Requirements#'),
+    ADDED.replace('## ADDED Requirements', '## ADDED Requirements ##'),
+    `## C#\n\nSome prose about C#.\n\n${ADDED}`,
+    `## ##\n\nSome prose.\n\n${ADDED}`,
+    // orphans name the stripped section
+    `${ADDED}\n## Notes ##\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## DEPRECATED Requirements ##\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## DEPRECATED Requirements\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## Non-functional Requirements\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## Requirements\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## ADDED  Requirements\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    // unapplied content names the stripped section too
+    `${ADDED}\n## Notes ##\n\nSome prose.\n`,
+    `## ADDED Requirements ##\n\nWhy.\n\n${REQ_BLOCK}`,
+    // an inline triple-backtick line is not a fence
+    `${ADDED}\n\`\`\`npm test\`\`\` must pass.\n\n## MODIFIED Requirements\n\n${OTHER_BLOCK}`,
+    // sections named for properties every object inherits
+    `${ADDED}\n## constructor\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## __proto__\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## toString\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `${ADDED}\n## hasOwnProperty\n\n### Requirement: Old\n\nThe system SHALL old.\n`,
+    `## constructor\n\nProse about constructors.\n`,
+    `## __proto__\n\nProse about prototypes.\n`,
+    `## valueOf\n\n${REQ_BLOCK}`,
+  ]
+
+  test("every fixture's operations, orphans, unapplied content and header answer as the dist's parseDeltaSpec", async () => {
+    const upstream = await importDist<UpstreamBlocks>('requirement-blocks.js')
+    for (const text of DELTA_FIXTURES) {
+      const ours = parseDeltaSpec(text, 'specs/x/spec.md', 'x')
+      const theirs = upstream.parseDeltaSpec(text)
+      const named = (op: string): string[] =>
+        ours.ops.filter((o) => o.operation === op).map((o) => o.name ?? '')
+      expect({
+        text,
+        added: named('ADDED'),
+        modified: named('MODIFIED'),
+        removed: named('REMOVED'),
+        header: ours.headerPresent,
+        orphans: ours.orphanedRequirements.map((o) => ({ ...o, section: o.section ?? null })),
+        unapplied: findUnappliedContent(text),
+      }).toEqual({
+        text,
+        added: theirs.added.map((b) => b.name),
+        modified: theirs.modified.map((b) => b.name),
+        removed: theirs.removed,
+        header: Object.values(theirs.sectionPresence).some(Boolean),
+        orphans: theirs.orphanedRequirements,
+        unapplied: theirs.unappliedContent,
+      })
+    }
+  })
+
+  test('the fixtures reach every verdict: closed sections found, an NBSP run not, an inherited name not', async () => {
+    const upstream = await importDist<UpstreamBlocks>('requirement-blocks.js')
+    const present = (i: number): boolean =>
+      Object.values(upstream.parseDeltaSpec(DELTA_FIXTURES[i]!).sectionPresence).some(Boolean)
+    expect([0, 1, 2, 3, 4, 5].map(present)).toEqual([true, true, true, true, true, true])
+    expect([6, 7].map(present)).toEqual([false, false])
+    expect([23, 24].map(present)).toEqual([false, false])
+  })
+
+  test('a closed `## ADDED Requirements ##` is a delta section: header present, requirement applied', () => {
+    const p = parseDeltaSpec(DELTA_FIXTURES[0]!, 'specs/x/spec.md', 'x')
+    expect(p.headerPresent).toBe(true)
+    expect(p.ops.map((o) => [o.operation, o.name])).toEqual([['ADDED', 'A']])
+    expect(p.orphanedRequirements).toEqual([])
+  })
+
+  test('an orphan under a closed section names the section without its closing run', () => {
+    const p = parseDeltaSpec(DELTA_FIXTURES[11]!, 'specs/x/spec.md', 'x')
+    expect(p.orphanedRequirements).toEqual([
+      { name: 'Old', section: 'DEPRECATED Requirements', line: 14 },
+    ])
+  })
+
+  test('a section named constructor, __proto__ or toString is no delta section', () => {
+    for (const title of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const p = parseDeltaSpec(`## ${title}\n\n${REQ_BLOCK}`, 'specs/x/spec.md', 'x')
+      expect({ title, header: p.headerPresent, ops: p.ops.length }).toEqual({
+        title,
+        header: false,
+        ops: 0,
+      })
+      expect(p.orphanedRequirements).toEqual([{ name: 'A', section: title, line: 3 }])
+    }
+  })
+
+  test('a living spec with a section named constructor or __proto__ holds no delta header', () => {
+    for (const title of ['constructor', '__proto__', 'toString']) {
+      const spec = parseLivingSpec(`${LIVING_X}\n## ${title}\n\nProse.\n`)
+      expect({
+        title,
+        headers: spec.hasDeltaHeaders,
+        advisory: spec.advisory.hasDeltaHeaders,
+      }).toEqual({ title, headers: false, advisory: false })
+    }
+  })
+
+  const LIVING_X = [
+    '# X Specification',
+    '',
+    '## Purpose',
+    '',
+    'Why this exists, said at some length.',
+    '',
+    '## Requirements',
+    '',
+    REQ_BLOCK,
+  ].join('\n')
+
+  test('a closed `## Purpose ##` and `## Requirements ##` are read as the unclosed headings', () => {
+    const spec = parseLivingSpec(
+      LIVING_X.replace('## Purpose', '## Purpose ##').replace(
+        '## Requirements',
+        '## Requirements ##',
+      ),
+    )
+    expect(spec.hasPurpose).toBe(true)
+    expect(spec.hasRequirements).toBe(true)
+    expect(spec.purposeText).toBe('Why this exists, said at some length.')
+    expect([...spec.requirementNames]).toEqual(['A'])
+    expect(spec.structureIssues).toEqual([])
+    expect(spec.advisory.hasPurpose).toBe(true)
+  })
+
+  test('a closed delta header inside a living spec is still a structure issue', () => {
+    const spec = parseLivingSpec(`${LIVING_X}\n## ADDED Requirements ##\n\nStray.\n`)
+    expect(spec.hasDeltaHeaders).toBe(true)
+    expect(spec.structureIssues.map((s) => s.kind)).toEqual(['delta-header'])
+  })
+
+  const STRUCTURE_FIXTURES: string[] = [
+    LIVING_X,
+    `${LIVING_X}\n### Requirement: A\n\nThe system SHALL again.\n`,
+    // the unspaced header (#2133)
+    `${LIVING_X}\n###Requirement: A\n\nThe system SHALL again.\n`,
+    `${LIVING_X}\n###Requirement:A\n\nThe system SHALL again.\n`,
+    `${LIVING_X}\n## Notes\n\n###Requirement: Stray\n`,
+    `${LIVING_X}\n## Notes\n\n### Requirement: Stray\n`,
+    '# X\n\n## Purpose\n\nPurpose.\n\n###Requirement: Early\n\n## Requirements\n\n###Requirement: Ok\n',
+    // closed headings (#2205)
+    LIVING_X.replace('## Requirements', '## Requirements ##'),
+    LIVING_X.replace('## Requirements', '## Requirements ##').replace(
+      '### Requirement: A',
+      '### Requirement: A ###',
+    ) + '\n### Requirement: A\n\nDup.\n',
+    `${LIVING_X}\n## ADDED Requirements ##\n\nStray.\n`,
+    `${LIVING_X}\n## MODIFIED Requirements\t###\n\nStray.\n`,
+    `${LIVING_X}\n## REMOVED Requirements#\n\nNot a delta header.\n`,
+    // fences and CRLF
+    `${LIVING_X}\n\`\`\`md\n###Requirement: Hidden\n\`\`\`\n`,
+    `${LIVING_X}\n\`\`\`npm test\`\`\` must pass.\n\n###Requirement: Seen\n`,
+    LIVING_X.replace(/\n/g, '\r\n'),
+  ]
+
+  test("findLivingStructureIssues answers as the dist's findMainSpecStructureIssues, kind and line", async () => {
+    const upstream = await importDist<{
+      findMainSpecStructureIssues: (text: string) => { kind: string; line: number }[]
+    }>('spec-structure.js')
+    for (const text of STRUCTURE_FIXTURES) {
+      const ours = findLivingStructureIssues(text).map((i) => ({
+        kind: String(i.kind),
+        line: i.line,
+      }))
+      const theirs = upstream
+        .findMainSpecStructureIssues(text)
+        .map((i) => ({ kind: i.kind, line: i.line }))
+      expect({ text, found: ours }).toEqual({ text, found: theirs })
+    }
+    // The set reaches both verdicts, the unspaced shapes and the closed ones among them.
+    const verdicts = STRUCTURE_FIXTURES.map((t) => findLivingStructureIssues(t).length > 0)
+    expect(verdicts.filter(Boolean).length).toBeGreaterThan(7)
+    expect(verdicts.filter((v) => !v).length).toBeGreaterThan(4)
+  })
+
+  test("a living spec's requirements are the ones the dist's extractRequirementsSection finds", async () => {
+    const upstream = await importDist<UpstreamBlocks>('requirement-blocks.js')
+    for (const text of [
+      LIVING_X,
+      LIVING_X.replace('## Requirements', '## Requirements ##'),
+      LIVING_X.replace('## Requirements', '## Requirements\t###  '),
+    ]) {
+      const theirs = upstream.extractRequirementsSection(text).bodyBlocks.map((b) => b.name)
+      expect({ text, names: [...parseLivingSpec(text).requirementNames] }).toEqual({
+        text,
+        names: theirs,
+      })
+    }
+  })
+
+  // `Requirements#` is no `## Requirements` header, to the dist and to cospec alike. The dist then
+  // reads no requirement at all; cospec's `requirementNames` is not scoped to that section (a
+  // requirement under any `## ` section is a living requirement), so the two agree on the header
+  // and on the structure verdict instead, which is what refuses the archive.
+  test('a `## Requirements#` heading is no requirements section, and its requirement sits outside one', async () => {
+    const upstream = await importDist<UpstreamBlocks>('requirement-blocks.js')
+    const text = LIVING_X.replace('## Requirements', '## Requirements#')
+    expect(upstream.extractRequirementsSection(text).bodyBlocks).toEqual([])
+    expect(parseLivingSpec(text).hasRequirements).toBe(false)
+    expect(findLivingStructureIssues(text).map((i) => i.kind)).toEqual([
+      'requirement-outside-requirements',
+    ])
+  })
+
+  test("the closing-run rule is the dist's: a run counts only after a space or a tab", async () => {
+    const upstream = await importDist<UpstreamBlocks>('requirement-blocks.js')
+    for (const title of [
+      'Purpose ##',
+      'Purpose #',
+      'Purpose\t##',
+      'Purpose#',
+      'C#',
+      'Purpose ##',
+      '##',
+      'A ## B ##',
+    ])
+      expect({
+        title,
+        section: parseDeltaSpec(`## ${title}\n\n### Requirement: A\n`, 'specs/x/spec.md', 'x')
+          .orphanedRequirements[0]?.section,
+      }).toEqual({ title, section: upstream.stripClosingSequence(title) })
   })
 })

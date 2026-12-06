@@ -193,10 +193,11 @@ handling, and single reporting SHALL be unchanged.
 
 When merging delegated OpenSpec issues into its report, cospec SHALL suppress a
 delegated issue that duplicates a native cospec issue on the same file for the
-same defect, and only when that native rule actually fired; otherwise the
-delegated issue SHALL still be reported. Each pairing SHALL be keyed so a second
-real finding survives and contract-tested with the pinned binary's real message.
-Suppression SHALL NOT move a verdict or an exit code.
+same defect, only when that native rule fired at a level no lower than the
+delegated issue's; otherwise the delegated issue SHALL still be reported. Each
+pairing SHALL be keyed so a second real finding survives and contract-tested
+with the pinned binary's real message. Suppression SHALL NOT move a verdict or
+an exit code.
 
 #### Scenario: One diagnostic per defect
 
@@ -448,6 +449,20 @@ Suppression SHALL NOT move a verdict or an exit code.
   finding on the same file, and the dry-run issues arrive at INFO, counted and
   rendered but never scored
 
+#### Scenario: A delegated issue above its native twin's level survives
+
+- **WHEN** the wrapped binary reports an ERROR for a defect whose paired native
+  rule fired on the same file and key only as a WARNING or an INFO
+- **THEN** the binary's ERROR stays in the merged report beside the native
+  finding, so `valid` and the exit code are the ones the binary's ERROR gives,
+  and a delegated WARNING behind a native INFO survives the same way
+
+#### Scenario: Levels are ordered ERROR, WARNING, INFO
+
+- **WHEN** a delegated issue is compared with its native twin
+- **THEN** it is suppressed when the native level is the same or higher in the
+  order ERROR above WARNING above INFO, and kept otherwise
+
 ### Requirement: Requirement-block retention and scenario-name identity
 
 cospec's delta and living-spec parsers SHALL retain each `### Requirement:`
@@ -602,10 +617,11 @@ the same normalisation.
 
 cospec SHALL report a `### Requirement:` block that sits outside all four delta
 sections — before the first `## ` header, or under a section that is not
-`ADDED`, `MODIFIED`, `REMOVED` or `RENAMED Requirements` — instead of discarding
-it silently. The diagnostic SHALL carry rule id `deltas/orphaned-requirement` at
-WARNING level, naming the requirement and its line, because archived changes
-written before the current delta format legally carry this shape.
+`ADDED`, `MODIFIED`, `REMOVED` or `RENAMED Requirements` — as rule id
+`deltas/orphaned-requirement`, naming the requirement and its line. It SHALL be
+an ERROR under an unrecognized `## … Requirements` section, as the pinned binary
+decides, and a WARNING elsewhere, because pre-format archived changes legally
+carry that shape.
 
 #### Scenario: A requirement above the first section is reported
 
@@ -622,7 +638,8 @@ written before the current delta format legally carry this shape.
 
 #### Scenario: Orphaned blocks do not change the exit code
 
-- **WHEN** a delta's only defect is an orphaned requirement block
+- **WHEN** a delta's only defect is an orphaned requirement block above the
+  first section or under a prose section such as `## Notes`
 - **THEN** `cospec validate` reports the WARNING and the non-strict exit code is
   unchanged
 
@@ -641,6 +658,37 @@ written before the current delta format legally carry this shape.
   follows the comment
 - **THEN** `Foo` is reported as an orphan under `## Notes`, because section
   headers are read verbatim, as the pinned binary reads them
+
+#### Scenario: A requirement under an unrecognized Requirements section is an error
+
+- **WHEN** a delta holds `### Requirement: Old` under
+  `## DEPRECATED Requirements`
+- **THEN** `cospec validate` reports `deltas/orphaned-requirement` as an ERROR
+  naming `Old` and exits 1 without `--strict`, the binary's own ERROR for it is
+  not relayed beside it, and the pinned `openspec validate` exits 1 too
+
+#### Scenario: The section is judged with its closing run stripped
+
+- **WHEN** the requirement sits under `## DEPRECATED Requirements ##`, or under
+  `## Notes ##`
+- **THEN** the first is an ERROR quoting `## DEPRECATED Requirements` and the
+  second a WARNING quoting `## Notes`, as the pinned binary reports them
+
+#### Scenario: A commented requirement under an unrecognized section is no orphan
+
+- **WHEN** `### Requirement: Old` sits inside an HTML comment under
+  `## DEPRECATED Requirements`
+- **THEN** `cospec validate --strict` reports no `deltas/orphaned-requirement`
+  and `cospec archive` archives the change, as the pinned binary's
+  `validate --strict` and `archive` do
+
+#### Scenario: What makes a section unrecognized
+
+- **WHEN** an orphan's section title, closing run stripped, ends in the word
+  `Requirement` or `Requirements` in any case (`## Non-functional Requirements`,
+  `## Requirements`) and is not one of the four delta section titles
+- **THEN** the finding is an ERROR; above the first section, or under any other
+  title, it is a WARNING
 
 ### Requirement: Delta-shaped files at unread paths are reported
 
@@ -924,3 +972,268 @@ confined to the change directory.
 - **WHEN** a schema declares a `generates` pattern with 17 nested brace levels
 - **THEN** `cospec status` exits with an error naming the artifact and limit,
   not a stack overflow
+
+### Requirement: Section headings ignore a closing ATX run
+
+Every native reader of a `##` heading SHALL strip a CommonMark closing `#` run
+before comparing the title, by the pinned binary's rule: a run counts only after
+a space or a tab. cospec's own artifact grammars (`proposal.md`, `design.md`,
+the group headings of `tasks.md` and `verification.md`, the gated headings of
+`blocking-changes.md`) SHALL strip it through the same helper. A `#` with no
+space before it stays part of the title.
+
+#### Scenario: A closed delta header opens its delta section
+
+- **WHEN** a delta writes `## ADDED Requirements ##` above a complete
+  requirement
+- **THEN** `cospec validate --strict` reports no `deltas/header-present` and no
+  `deltas/orphaned-requirement`, and `cospec archive` archives the change, as
+  the pinned binary's validate and archive do
+
+#### Scenario: A closed living spec keeps its Purpose and Requirements
+
+- **WHEN** a living spec writes `## Purpose ##` and `## Requirements ##`, and a
+  delta MODIFIES one of its requirements
+- **THEN** cospec reports no `archive/target-invalid` and no
+  `archive/rebuilt-spec-invalid`, its rebuilt spec equals what the pinned
+  binary's archive writes, and `cospec archive` archives the change
+
+#### Scenario: A closed placeholder Purpose is flagged
+
+- **WHEN** a living spec's `## Purpose ##` section holds only `TBD`
+- **THEN** `cospec validate` reports `specs/purpose-tbd`, as the pinned binary
+  warns on the placeholder
+
+#### Scenario: A new capability keeps its closed Purpose
+
+- **WHEN** a delta for a capability with no living spec carries `## Purpose ##`
+  with text above its `## ADDED Requirements`
+- **THEN** the spec cospec rebuilds for it carries that Purpose text, byte for
+  byte what the pinned binary's archive writes
+
+#### Scenario: Dropped text names the section without its run
+
+- **WHEN** a delta carries prose under `## Notes ##`
+- **THEN** `deltas/dropped-text` names the section `Notes`, as the pinned
+  binary's unapplied-content finder does
+
+#### Scenario: A hash with no space before it is part of the title
+
+- **WHEN** a delta's only section heading is `## ADDED Requirements#`
+- **THEN** it is not a delta section, so `cospec validate` reports
+  `deltas/header-present`, as the pinned binary reports no delta section
+
+#### Scenario: A closed proposal heading is its section
+
+- **WHEN** a `feat` change's `proposal.md` writes `## Why ##`,
+  `## What Changes ##`, `## Capabilities ##`, `## Impact ##` and
+  `## Surfaces ##`
+- **THEN** `cospec validate` and `cospec apply` report no `proposal/sections`
+  finding and exit as they do for the unclosed headings, as the pinned
+  `openspec validate` accepts the change
+
+#### Scenario: A closed verification group keeps its critical marker
+
+- **WHEN** `verification.md` writes `## 1. Widgets behave [critical] ##` over a
+  single `@unit` row
+- **THEN** `cospec validate` reports `verification/critical-real-layer`, as it
+  does for the unclosed heading
+
+#### Scenario: A closed blocked-by heading still blocks
+
+- **WHEN** `blocking-changes.md` writes `## Blocked by ##` over an unchecked
+  entry whose change is still active
+- **THEN** `cospec status` and `cospec list` report the gate as blocked, as for
+  `## Blocked by`
+
+### Requirement: A closed Surfaces heading never drops a flag
+
+Stripping a closing run SHALL never drop a `## Surfaces` flag. Once any heading
+titled Surfaces carries a closing run, the checked flags and vocabulary tokens
+SHALL be the union of every section titled Surfaces; otherwise the block SHALL
+be the last section titled Surfaces, as before this change.
+
+#### Scenario: A closed Surfaces heading adds its flags
+
+- **WHEN** a `feat` proposal holds `## Surfaces` with a checked `interactive`
+  flag and, later, `## Surfaces ##` with only an unchecked `interactive`
+- **THEN** `cospec apply` soft-blocks on the interactive surface (exit 3), as it
+  does with the first section alone
+
+### Requirement: A closed heading never lets a rule pass that an unclosed one fails
+
+Stripping a closing run SHALL never let a rule read a section more leniently
+than main read the unclosed section. When a closed heading repeats a title that
+another section carries unclosed, a rule that judges that section's content
+(`proposal/why-substantive`, `proposal/benchmarks`, `proposal/revert-citation`)
+SHALL be raised if either the unclosed section or the last section of the title
+fails it. A closed heading that is its title's only section SHALL be read as
+that section.
+
+#### Scenario: A closed Reverts repeat does not hide an uncited one
+
+- **WHEN** a `revert` proposal holds `## Reverts` with no citation and, later,
+  `## Reverts ##` citing a commit sha
+- **THEN** `cospec validate`, `cospec apply` and `cospec archive` refuse on
+  `proposal/revert-citation` and leave the change in place
+
+#### Scenario: A closed Benchmarks repeat does not hide an empty one
+
+- **WHEN** a `perf` proposal holds `## Benchmarks` with no row and, later,
+  `## Benchmarks ##` holding a before/after row
+- **THEN** `cospec validate --strict`, `cospec apply` and `cospec archive`
+  refuse on `proposal/benchmarks` and leave the change in place
+
+#### Scenario: A closed Why repeat does not hide a short one
+
+- **WHEN** a `feat` proposal holds a `## Why` shorter than fifty characters and,
+  later, a long `## Why ##`
+- **THEN** `cospec validate --strict` reports `proposal/why-substantive`
+
+#### Scenario: Presence checks and lists lose nothing to a closed repeat
+
+- **WHEN** `design.md` writes `## Operational surface ##` (alone, or after
+  `## Operational surface`), or `blocking-changes.md` repeats `## Blocked by` as
+  `## Blocked by ##` over more entries
+- **THEN** `design/operational-surface` is not raised, and the entries under
+  both headings gate the change
+
+### Requirement: One fence rule serves every spec document parser
+
+cospec SHALL find fenced code in the documents the pinned binary's validate and
+archive read — delta specs and living specs — through one helper, ported from
+the binary's `buildCodeFenceMask` (1.16.0, #2131), which every delta and
+living-spec reader uses and none duplicates. A fence that never closes SHALL
+mask to the end of the file, as the binary's does.
+
+#### Scenario: Inline triple backticks open no fence
+
+- **WHEN** a requirement's statement reads ` ```npm test``` must pass ` and a
+  `### Requirement: After` block follows it
+- **THEN** `After` is counted by validation and by both hard archive gates, as
+  the pinned binary's delta reader counts it
+
+#### Scenario: A tilde fence may carry a backtick
+
+- **WHEN** a tilde opener whose info string holds a backtick (`` ~~~ `x` ``)
+  starts a block holding `### Requirement: Hidden`, and a bare tilde line closes
+  it
+- **THEN** `Hidden` is fenced content and no requirement, as for the pinned
+  binary
+
+#### Scenario: A CRLF opener opens a fence
+
+- **WHEN** a ` ```ts ` opener and its closer end in `\r` and the block holds a
+  `#### Scenario:` line
+- **THEN** that line is fenced content and counts as no scenario
+
+#### Scenario: Each spec reader masks exactly what the helper masks
+
+- **WHEN** the unit suite checks the source of the delta and living-spec readers
+  (`core/deltas.ts`, `core/rebuilt-spec.ts`)
+- **THEN** each takes its mask from `buildCodeFenceMask` and none keeps a
+  triple-backtick toggle of its own
+
+### Requirement: cospec's own artifacts read fences as before
+
+The parsers of `tasks.md`, `verification.md`, `proposal.md` (its `## Surfaces`
+block included) and `design.md` SHALL read fences as before this change: a line
+starting, after optional whitespace, with three backticks flips the fence state,
+an open fence hides the rest of the file, and no other line is a fence.
+`blocking-changes.md` SHALL mask no fences. With no closing-run `##` heading,
+every parsed fact and rule outcome SHALL be what it was before this change.
+
+#### Scenario: A tilde or four-backtick line in an own artifact reads as before
+
+- **WHEN** a proposal holds a `## Not a header` line between two `~~~` lines,
+  and `tasks.md` holds a four-backtick line, an example, a three-backtick line
+  and then an unchecked task
+- **THEN** the proposal reads `Not a header` as a section, and the task counts,
+  as they did before this change
+
+#### Scenario: A fence that never closes hides no task from archive
+
+- **WHEN** `tasks.md` holds a stray `~~~` line (that a later `~~~` pair does or
+  does not close), a four-backtick opener closed only by a three-backtick line
+  (with a later four-backtick pair or without), an inline ` ```npm test``` `
+  line before a fenced task, or a closed `~~~` pair, around an unchecked
+  `- [ ] 1.2` task
+- **THEN** `cospec archive` refuses on the incomplete task and leaves the change
+  in place, as the pinned `openspec archive` without `--yes` does
+
+#### Scenario: A fence that never closes hides no planned row from archive
+
+- **WHEN** `verification.md` holds a stray `~~~` line (that a later `~~~` pair
+  does or does not close), a four-backtick opener closed only by three (with a
+  later four-backtick pair or without), or a closed `~~~` pair, around a
+  `- [ ] 1.2` planned row
+- **THEN** `cospec archive` refuses on `archive/verification-incomplete` and
+  names the row, though the pinned binary, which has no ledger, archives the
+  change
+
+#### Scenario: A fenced example row satisfies no ledger rule
+
+- **WHEN** a `[critical]` group's only row sits in a four-backtick fence closed
+  by a three-backtick line, or a `[critical]` group of `@unit` rows is followed
+  by an `@integration` example row after an unclosed triple-backtick line
+- **THEN** `cospec validate --strict` and `cospec archive` refuse on
+  `verification/structure` or `verification/critical-real-layer` and keep the
+  change, as before this change
+
+#### Scenario: A fenced example heading does not end the Surfaces block
+
+- **WHEN** a `feat` proposal's `## Surfaces` holds a stray `~~~` line or a
+  four-backtick opener, then a fenced example with a `## Example` line, then a
+  checked `interactive` flag
+- **THEN** `cospec apply` soft-blocks on the interactive surface (exit 3) and
+  `cospec validate --strict` fails, as before this change
+
+#### Scenario: Generated documents parse and judge as before
+
+- **WHEN** the unit suite replays generated `tasks.md`, `verification.md` and
+  proposal documents against rows observed on the parsers before this change
+- **THEN** a document with no closing-run heading yields the same facts and rule
+  outcomes, and one with closing-run headings yields no fewer unchecked tasks,
+  planned or malformed rows, critical groups, Surfaces flags or tokens, and no
+  fewer findings except those raised only because a closed heading went
+  unrecognised
+
+### Requirement: Delta section titles are looked up by own name
+
+cospec's delta and living-spec readers SHALL look a `##` title up among the four
+delta section titles by own name only. A title that names an inherited object
+property, such as `constructor`, `toString` or `__proto__`, SHALL be an ordinary
+non-delta section, as it is for the pinned binary.
+
+#### Scenario: A constructor section is no delta section
+
+- **WHEN** a delta's only section is `## constructor`, holding a
+  `### Requirement: Foo` block
+- **THEN** `cospec validate` reports `deltas/header-present` and a
+  `deltas/orphaned-requirement` WARNING naming `Foo`, and `cospec validate` and
+  `cospec archive` refuse the change exactly where the pinned binary's validate
+  and archive refuse it
+
+#### Scenario: Every inherited name is a plain section
+
+- **WHEN** the section is `## toString` or `## __proto__` instead, on a change
+  cospec delegates and on one it never delegates
+- **THEN** each is read as the plain unrecognized section `## constructor` is,
+  under a contract row against the pinned binary
+
+### Requirement: The living scenario baseline is the first Requirements section
+
+The scenario baseline of `archive/scenario-preservation` and of the hard gate
+SHALL be read from the requirement blocks of the first `## Requirements` section
+of a living spec, as the pinned binary's scenario-loss check windows them. A
+same-named requirement under a later section SHALL stay the structure check's
+finding (`archive/target-invalid`) and SHALL NOT replace the baseline.
+
+#### Scenario: A later same-named requirement invents no scenario drop
+
+- **WHEN** a living spec's `## Requirements` holds `Widget rendering` with one
+  scenario, a later `## Notes` holds a second `Widget rendering` with two, and a
+  MODIFIED block keeps the first scenario
+- **THEN** `cospec validate` reports `archive/target-invalid` once and no
+  `archive/scenario-preservation`, as the pinned binary reports no scenario loss
+  for it and its archive refuses the structure

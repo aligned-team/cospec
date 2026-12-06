@@ -44,6 +44,177 @@ describe('parseVerification — groups', () => {
     expect(p.rows).toHaveLength(1)
   })
 
+  // The ledger reads fences with the triple-backtick toggle it has always read, not the spec
+  // documents' CommonMark fence (openspec #2131): a line that starts with ``` flips "inside a
+  // fence", whatever follows and however many backticks, and a ~~~ line is no fence at all. A
+  // different reading moved the ledger gates both ways (spec-parsing-1-17, design decision 12). Every
+  // expectation below is main's parse of the same input; `own-artifact-fences.test.ts` holds the
+  // generated rows.
+  test('a closed ~~~ pair hides no row or group heading', () => {
+    const p = parseVerification(
+      [
+        '## 1. G',
+        '- [ ] 1.1 @unit real -> x',
+        '~~~',
+        '## 2. Shown',
+        '- [ ] 2.1 @unit a real row -> x',
+        '~~~',
+      ].join('\n'),
+    )
+    expect(p.groups.map((g) => g.num)).toEqual([1, 2])
+    expect(p.rows.map((r) => `${r.group}.${r.index}`)).toEqual(['1.1', '2.1'])
+  })
+
+  test('the closing four-backtick line of a fence holding three opens a fence to the end', () => {
+    const p = parseVerification(
+      [
+        '## 1. G',
+        '````md',
+        '```',
+        '- [ ] 1.1 @unit inside -> x',
+        '````',
+        '- [ ] 1.2 @unit after -> x',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => `${r.group}.${r.index}`)).toEqual(['1.1'])
+  })
+
+  test('an inline triple-backtick line with no partner hides every row after it', () => {
+    const p = parseVerification(
+      ['## 1. G', '```npm test``` must pass.', '- [ ] 1.1 @unit after -> x'].join('\n'),
+    )
+    expect(p.rows).toEqual([])
+  })
+
+  // An example row in a fence CommonMark leaves open to the end of the file is code, and so is
+  // it here: it never counts as a group's row or as a [critical] group's non-@unit row
+  // (review round three, C3 and C4).
+  test('a row in a four-backtick fence closed by three is no row, so its group has none', () => {
+    const p = parseVerification(
+      [
+        '## 1. Widgets behave [critical]',
+        '- [x] 1.1 @integration (agent) render a widget -> rendered',
+        '## 2. Widgets survive a restart [critical]',
+        'A row for this group will look like:',
+        '````md',
+        '- [x] 2.1 @integration (agent) restart the server -> widgets still rendered',
+        '```',
+      ].join('\n'),
+    )
+    expect(p.groups.map((g) => [g.num, g.rows.length])).toEqual([
+      [1, 1],
+      [2, 0],
+    ])
+  })
+
+  test('a row after an unclosed ``` is no row', () => {
+    const p = parseVerification(
+      [
+        '## 1. Widgets behave [critical]',
+        '- [x] 1.1 @unit (agent) render a widget -> rendered',
+        'An integration row will look like:',
+        '```',
+        '- [x] 1.2 @integration (agent) render a widget end to end -> rendered',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => r.layer)).toEqual(['unit'])
+  })
+
+  // The hard gate `archive/verification-incomplete` reads these rows and the 1.17.0 binary has
+  // no ledger, so a planned row hidden behind a stray fence line would be a false archive PASS.
+  test('a planned row after a four-backtick opener closed only by three is read', () => {
+    const p = parseVerification(
+      [
+        '## 1. G',
+        '- [x] 1.1 @unit (agent) done -> ok',
+        '````md',
+        'example of a row:',
+        '```',
+        '- [ ] 1.2 @unit (agent) planned -> x',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => [`${r.group}.${r.index}`, r.state])).toEqual([
+      ['1.1', 'verified'],
+      ['1.2', 'planned'],
+    ])
+  })
+
+  test('a planned row after a stray ~~~ line is read', () => {
+    const p = parseVerification(
+      [
+        '## 1. G',
+        '- [x] 1.1 @unit (agent) done -> ok',
+        '~~~',
+        '- [ ] 1.2 @unit (agent) planned -> x',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => r.state)).toEqual(['verified', 'planned'])
+  })
+
+  // Any later fence line closes a stray opener under a CommonMark-only reading and hides every
+  // row between them, so the planned row would leave the ledger and the gate.
+  test('a planned row behind a stray ~~~ that a later ~~~ pair closes is read', () => {
+    const p = parseVerification(
+      [
+        '## 1. Widgets behave [critical]',
+        '- [x] 1.1 @integration (agent) render a widget -> rendered',
+        '~~~',
+        '- [ ] 1.2 @integration (agent) render two widgets -> two widgets rendered',
+        'Re-run the whole ledger with:',
+        '~~~',
+        'cospec verify c1',
+        '~~~',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => r.state)).toEqual(['verified', 'planned'])
+  })
+
+  test('a planned row behind a four-backtick opener closed by three, then a later four-backtick pair, is read', () => {
+    const p = parseVerification(
+      [
+        '## 1. Widgets behave [critical]',
+        '- [x] 1.1 @integration (agent) render a widget -> rendered',
+        '````md',
+        'example of a row:',
+        '```',
+        '- [ ] 1.2 @integration (agent) render two widgets -> two widgets rendered',
+        'Re-run with:',
+        '````',
+        'cospec verify c1',
+        '````',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => r.state)).toEqual(['verified', 'planned'])
+  })
+
+  test('a planned row inside a closed ~~~ pair is read', () => {
+    const p = parseVerification(
+      [
+        '## 1. G',
+        '- [x] 1.1 @unit (agent) done -> ok',
+        '~~~md',
+        '- [ ] 1.2 @unit (agent) planned -> x',
+        '~~~',
+      ].join('\n'),
+    )
+    expect(p.rows.map((r) => r.state)).toEqual(['verified', 'planned'])
+  })
+
+  test('a group heading after an unclosed fence still opens its group', () => {
+    const p = parseVerification(
+      ['~~~', '## 1. G', '- [ ] 1.1 @unit (agent) planned -> x'].join('\n'),
+    )
+    expect(p.groups.map((g) => g.num)).toEqual([1])
+    expect(p.rows).toHaveLength(1)
+  })
+
+  test('a closing run on a group heading keeps its [critical] marker', () => {
+    const p = parseVerification(
+      ['## 1. Widgets behave [critical] ##', '- [x] 1.1 @unit (agent) done -> ok'].join('\n'),
+    )
+    expect(p.groups.map((g) => [g.title, g.critical])).toEqual([['Widgets behave', true]])
+  })
+
   test('ignores rows inside a fenced code block', () => {
     const p = parseVerification(
       ['## 1. G', '```', '- [ ] 1.1 @unit not a real row -> x', '```'].join('\n'),

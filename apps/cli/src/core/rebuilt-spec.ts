@@ -15,12 +15,14 @@ import {
   type DeltaOp,
   findLivingStructureIssues,
   foldRequirementName,
+  isUnrecognizedDeltaSection,
   type LivingStructureIssue,
   normalizeBlockRaw,
   normalizeRequirementName,
   type ParsedDelta,
   type RequirementSplit,
   scenarioNameFromHeader,
+  stripClosingSequence,
 } from './deltas.ts'
 
 /** Where a line of the rebuilt spec came from. */
@@ -39,7 +41,8 @@ export interface RebuiltLine {
 
 /** openspec's `REQUIREMENT_HEADER_REGEX` (`requirement-blocks.ts`). */
 const REQUIREMENT_HEADER_RE = /^###\s*Requirement:\s*(.+)\s*$/i
-const REQUIREMENTS_SECTION_RE = /^##\s+Requirements\s*$/i
+/** openspec's `REQUIREMENTS_SECTION_HEADER_REGEX`: a closing run is allowed (`## Requirements ##`). */
+const REQUIREMENTS_SECTION_RE = /^##\s+Requirements(?:[ \t]+#+)?\s*$/i
 const TOP_LEVEL_RE = /^##\s+/
 
 type Piece = RebuiltLine[]
@@ -206,7 +209,9 @@ function deltaPurpose(content: string): { body: string; line: number } | undefin
   const lines = normalized.split('\n')
   const masked = blankComments(normalized).split('\n')
   const fenced = buildCodeFenceMask(masked)
-  const start = masked.findIndex((l, i) => fenced[i] !== true && /^##\s+Purpose\s*$/i.test(l))
+  const start = masked.findIndex(
+    (l, i) => fenced[i] !== true && /^##\s+Purpose(?:[ \t]+#+)?\s*$/i.test(l),
+  )
   if (start === -1) return undefined
   let end = masked.length
   for (let i = start + 1; i < masked.length; i++)
@@ -312,6 +317,11 @@ export function rebuildSpec(input: RebuildInput): RebuiltSpec | undefined {
 
   // Pre-validation: unpaired renames, duplicates, cross-section conflicts.
   if (delta.unpairedRenames.length > 0) return undefined
+  // A requirement under an unrecognized `## … Requirements` section: the
+  // binary throws here, right after the unpaired-rename check (1.16.1, #2207),
+  // and archives nothing — `deltas/orphaned-requirement` reports it as an ERROR.
+  if (delta.orphanedRequirements.some((o) => isUnrecognizedDeltaSection(o.section)))
+    return undefined
   const unique = (names: readonly string[]): Set<string> | undefined => {
     const seen = new Set<string>()
     for (const name of names) {
@@ -693,7 +703,8 @@ function parseSections(lines: readonly string[]): Section[] {
     const level = header[1]!.length
     const section: Section = {
       level,
-      title: header[2]!.trim(),
+      // `## Purpose ##` is the same heading as `## Purpose` (openspec 1.16.1, #2205).
+      title: stripClosingSequence(header[2]!),
       line: i,
       content: contentUntilNextHeader(i + 1, level),
       children: [],

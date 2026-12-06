@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { parseAdvisoryDelta, parseDeltaSpec } from '../../../src/core/deltas.ts'
+import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   DELTAS_DELEGATED_TWINS,
   deltasRules,
@@ -253,6 +255,106 @@ describe('deltasRules — orphaned requirements', () => {
     expect(
       rules(deltasRules(delta('specs/x/spec.md', 'x', '## Notes\n\n### Requirement: A\n'))),
     ).toEqual(['deltas/header-present'])
+  })
+})
+
+// openspec 1.16.1 (#2207): a requirement under a `## … Requirements` section that
+// is not one of the four delta sections was meant as a delta operation, so the
+// binary reports it as an ERROR and its archive refuses to drop it. A prose
+// section (`## Notes`) and the text above the first section stay WARNINGs.
+describe('deltasRules — an orphan under an unrecognized `## … Requirements` section', () => {
+  const orphanUnder = (section: string): string =>
+    `${GOOD}\n## ${section}\n\n### Requirement: Stray\n\nThe system SHALL stray.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n`
+  const orphanOf = (text: string) =>
+    deltasRules(delta('specs/x/spec.md', 'x', text)).find(
+      (i) => i.rule === 'deltas/orphaned-requirement',
+    )
+
+  // [the section as written, the title the message names]
+  const ERRORS: [string, string][] = [
+    ['DEPRECATED Requirements', 'DEPRECATED Requirements'],
+    ['DEPRECATED Requirement', 'DEPRECATED Requirement'],
+    ['Non-functional Requirements', 'Non-functional Requirements'],
+    ['Add Requirements', 'Add Requirements'],
+    ['Requirements', 'Requirements'],
+    ['requirements', 'requirements'],
+    ['ADDED  Requirements', 'ADDED  Requirements'],
+    ['DEPRECATED Requirements ##', 'DEPRECATED Requirements'],
+    ['Requirements\t###  ', 'Requirements'],
+  ]
+  for (const [written, named] of ERRORS)
+    test(`an orphan under "## ${written.trim()}" is an ERROR naming "## ${named}"`, () => {
+      const orphan = orphanOf(orphanUnder(written))
+      expect(orphan?.level).toBe('ERROR')
+      expect(orphan?.message).toBe(
+        `requirement "Stray" is under "## ${named}", which is not a delta section, so it is ignored`,
+      )
+      expect(orphan?.hint).toContain('## ADDED Requirements')
+    })
+
+  const WARNINGS = [
+    'Notes',
+    'Notes ##',
+    'Behavior',
+    'Requirements Notes',
+    'Requirements and Notes',
+    'Requirements#',
+    'C#',
+    'constructor',
+    '__proto__',
+    'toString',
+  ]
+  for (const written of WARNINGS)
+    test(`an orphan under "## ${written}" stays a WARNING`, () => {
+      expect(orphanOf(orphanUnder(written))?.level).toBe('WARNING')
+    })
+
+  test("every section above is graded as the dist's isUnrecognizedDeltaSection grades it", async () => {
+    const upstream = (await import(
+      join(openspecPackageDir(), 'dist/core/parsers/requirement-blocks.js')
+    )) as {
+      isUnrecognizedDeltaSection: (section: string | null) => boolean
+      stripClosingSequence: (title: string) => string
+    }
+    for (const [written] of ERRORS)
+      expect({
+        written,
+        level: orphanOf(orphanUnder(written))?.level,
+      }).toEqual({
+        written,
+        level: upstream.isUnrecognizedDeltaSection(upstream.stripClosingSequence(written))
+          ? 'ERROR'
+          : 'WARNING',
+      })
+    for (const written of WARNINGS)
+      expect({
+        written,
+        level: orphanOf(orphanUnder(written))?.level,
+      }).toEqual({
+        written,
+        level: upstream.isUnrecognizedDeltaSection(upstream.stripClosingSequence(written))
+          ? 'ERROR'
+          : 'WARNING',
+      })
+  })
+
+  test('an orphan above the first section stays a WARNING', () => {
+    const text = `### Requirement: Stray\n\nThe system SHALL stray.\n\n${GOOD}`
+    expect(orphanOf(text)?.level).toBe('WARNING')
+  })
+
+  test('a delta with an ERROR orphan fails validate even without --strict (the level is ERROR)', () => {
+    const issues = deltasRules(
+      delta('specs/x/spec.md', 'x', orphanUnder('DEPRECATED Requirements')),
+    )
+    expect(issues.filter((i) => i.level === 'ERROR').map((i) => i.rule)).toEqual([
+      'deltas/orphaned-requirement',
+    ])
+  })
+
+  test('a commented-out requirement under the section is no orphan at all', () => {
+    const text = `${GOOD}\n## DEPRECATED Requirements\n\n<!--\n### Requirement: Stray\n-->\n`
+    expect(orphanOf(text)).toBeUndefined()
   })
 })
 

@@ -6,7 +6,7 @@
 
 import type { ProjectLayers } from '../change.ts'
 import { checkedSurfaces } from '../proposal.ts'
-import { isKnownLayer, parseVerification } from '../verification.ts'
+import { isCoreLayer, isKnownLayer, parseVerification } from '../verification.ts'
 import type { Issue } from './issue.ts'
 import type { LoadedChange, SchemaInfo } from './schema-info.ts'
 import { isCospecType } from './type-facts.ts'
@@ -92,10 +92,14 @@ export function verificationRules(
   }
 
   // verification/config-unreadable — the config holding the layer vocabulary
-  // exists but cannot be read or parsed, so no row can be judged against it:
-  // fail the ledger on the real cause instead of `layer-unknown` per row.
+  // exists but cannot be read or parsed, so a row outside the core layers cannot
+  // be judged against it: fail the ledger on the real cause instead of
+  // `layer-unknown` per row. A ledger of core-layer rows needs no config, and the
+  // binary's archive (which has no ledger) carries on under a broken one, so
+  // such a ledger passes: `apply`, `archive` and `sync-specs` must not refuse a
+  // change the binary's archive accepts for a file that decides nothing here.
   const { layers: extraLayers, unreadable } = opts.projectLayers
-  if (unreadable !== undefined) {
+  if (unreadable !== undefined && parsed.rows.some((r) => !isCoreLayer(r.layer))) {
     issues.push({
       level: 'ERROR',
       rule: 'verification/config-unreadable',

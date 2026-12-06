@@ -961,6 +961,26 @@ export function writeV2Change(
   mkdirSync(join(root, 'openspec/changes/archive'), { recursive: true })
 }
 
+/**
+ * A `perf` or `revert` v2 change `c1` with no delta files. `sections` is appended to the shared
+ * proposal after its `## Surfaces` block, so a test chooses what `## Benchmarks` or `## Reverts`
+ * say; the ledger carries the row the type's schema requires.
+ */
+export function writeTypedChange(root: string, type: 'perf' | 'revert', sections: string): string {
+  withCospecSchema(root, type)
+  const change = 'openspec/changes/c1'
+  writeFiles(root, {
+    [`${change}/.openspec.yaml`]: `schema: ${type}\ncreated: 2026-10-05\nx-cospec-schema-version: 2\n`,
+    [`${change}/proposal.md`]: `${V2_PROPOSAL}\n${sections}`,
+    [`${change}/blocking-changes.md`]: BLOCKERS,
+    [`${change}/tasks.md`]: V2_TASKS_DONE,
+    [`${change}/verification.md`]: `# Verification\n\n## 1. Behaviour is unchanged\n\n- [x] 1.1 @${type === 'perf' ? 'equivalence' : 'integration'} (agent) compare before and after -> same\n`,
+  })
+  mkdirSync(join(root, 'openspec/specs'), { recursive: true })
+  mkdirSync(join(root, 'openspec/changes/archive'), { recursive: true })
+  return 'c1'
+}
+
 const RENDERING_BLOCK = `### Requirement: Widget rendering
 
 The system SHALL render a widget when requested.
@@ -1561,3 +1581,97 @@ export const R7_FIXTURES: readonly R7Fixture[] = [
   R7_RETIRED_LINKED,
   R7_MODIFIED_LINKED,
 ]
+
+// --- spec-parsing-1-17: shapes openspec 1.16.0 and 1.16.1 read differently -------------------
+
+/** A requirement a delta can park under a section the delta reader does not know. */
+const SP_PARKED_BLOCK = `### Requirement: Widget legacy mode
+
+The system SHALL keep a legacy mode.
+
+#### Scenario: Legacy mode
+
+- **WHEN** a caller asks for the legacy mode
+- **THEN** the legacy mode is used
+`
+
+/**
+ * A valid MODIFIED section, then a requirement under a `## … Requirements`
+ * section that is not one of the four (#2207): the binary reports an ERROR and
+ * its archive refuses the change, with or without `--no-validate`.
+ */
+export const SP_UNRECOGNIZED_SECTION = r7('unrecognized-section', false, false, (root) => {
+  writeLivingSpec(root, 'widgets', livingSpec('widgets', LIVING_TWO_REQS))
+  writeV2Change(root, 'c1', {
+    'widgets/spec.md': `## MODIFIED Requirements\n\n${RENDERING_MODIFIED_BLOCK}\n## DEPRECATED Requirements\n\n${SP_PARKED_BLOCK}`,
+  })
+  return 'c1'
+})
+
+/** The same section written with a closing `#` run (#2205): still the unrecognized section. */
+export const SP_UNRECOGNIZED_SECTION_CLOSED = r7(
+  'unrecognized-section-closed',
+  false,
+  false,
+  (root) => {
+    writeLivingSpec(root, 'widgets', livingSpec('widgets', LIVING_TWO_REQS))
+    writeV2Change(root, 'c1', {
+      'widgets/spec.md': `## MODIFIED Requirements ##\n\n${RENDERING_MODIFIED_BLOCK}\n## DEPRECATED Requirements ##\n\n${SP_PARKED_BLOCK}`,
+    })
+    return 'c1'
+  },
+)
+
+/** A requirement under a prose section: still the binary's WARNING, and its archive writes the spec. */
+export const SP_PROSE_SECTION = r7('prose-section', true, true, (root) => {
+  writeLivingSpec(root, 'widgets', livingSpec('widgets', LIVING_TWO_REQS))
+  writeV2Change(root, 'c1', {
+    'widgets/spec.md': `## MODIFIED Requirements\n\n${RENDERING_MODIFIED_BLOCK}\n## Notes\n\n${SP_PARKED_BLOCK}`,
+  })
+  return 'c1'
+})
+
+/** How a project config comes to be unreadable or unparseable: a name and the break. */
+export const SP_BROKEN_CONFIGS: readonly [string, (root: string) => void][] = [
+  [
+    'does not parse',
+    (root) => writeFileSync(join(root, 'openspec/config.yaml'), 'schema: "spec-driven\n'),
+  ],
+  [
+    'is a directory',
+    (root) => {
+      rmSync(join(root, 'openspec/config.yaml'), { force: true })
+      mkdirSync(join(root, 'openspec/config.yaml'))
+    },
+  ],
+]
+
+/**
+ * A legacy `spec-driven` change that modifies a requirement of a living spec:
+ * cospec delegates its validation to the binary, and the binary's own archive
+ * accepts it. `breakConfig` runs last, so the project config is the broken one.
+ */
+export function writeLegacyModified(root: string, breakConfig: (root: string) => void): string {
+  writeLivingSpec(root, 'widgets', livingSpec('widgets', LIVING_TWO_REQS))
+  const change = 'openspec/changes/c1'
+  writeFiles(root, {
+    [`${change}/.openspec.yaml`]: 'schema: spec-driven\ncreated: 2026-07-06\n',
+    [`${change}/proposal.md`]: `# change
+
+## Why
+
+The widget rendering path is being restated so the spec matches the code that
+ships today; without the restatement the capability is documented wrongly.
+
+## What Changes
+
+- Restate the widget rendering requirement.
+`,
+    [`${change}/tasks.md`]: '## 1. Implementation\n\n- [x] 1.1 Restate the requirement\n',
+    [`${change}/specs/widgets/spec.md`]: `## MODIFIED Requirements\n\n${RENDERING_MODIFIED_BLOCK}`,
+    'openspec/config.yaml': 'schema: spec-driven\n',
+  })
+  mkdirSync(join(root, 'openspec/changes/archive'), { recursive: true })
+  breakConfig(root)
+  return 'c1'
+}

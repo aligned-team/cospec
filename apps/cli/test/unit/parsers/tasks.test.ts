@@ -45,6 +45,85 @@ describe('parseTasks', () => {
     expect(p.malformed).toHaveLength(0)
   })
 
+  // tasks.md reads fences with the triple-backtick toggle it has always read, not the spec
+  // documents' CommonMark fence (openspec #2131): a line that starts with ``` flips "inside a
+  // fence", whatever follows the backticks and however many there are, and a ~~~ line is no fence
+  // at all. A different reading moved the tasks gate both ways (spec-parsing-1-17, design decision 12).
+  // Every expectation below is main's parse of the same input; `own-artifact-fences.test.ts`
+  // holds the generated rows.
+  test('a ~~~ line is no fence, so a closed ~~~ pair hides no checkbox line', () => {
+    const p = parseTasks(
+      '## 1. Build\n\n- [ ] 1.1 real\n\n~~~\n- [ ] 1.2 unfinished\n-[ ] nor this\n~~~\n',
+    )
+    expect(p.items.map((i) => i.text)).toEqual(['1.1 real', '1.2 unfinished'])
+    expect(p.malformed).toHaveLength(1)
+  })
+
+  test('a stray ~~~ that a later ~~~ pair closes hides no task between them', () => {
+    const p = parseTasks(
+      '## 1. Build\n\n- [x] 1.1 done\n\n~~~\n\n- [ ] 1.2 not done\n\n## 2. Notes\n\n~~~\ncospec archive c1\n~~~\n',
+    )
+    expect(p.items.map((i) => [i.text, i.checked])).toEqual([
+      ['1.1 done', true],
+      ['1.2 not done', false],
+    ])
+  })
+
+  test('a stray ~~~ line hides no task after it', () => {
+    const p = parseTasks('## 1. Build\n\n- [x] 1.1 done\n\n~~~\n\n- [ ] 1.2 not done\n')
+    expect(p.items.map((i) => [i.text, i.checked])).toEqual([
+      ['1.1 done', true],
+      ['1.2 not done', false],
+    ])
+  })
+
+  test('a four-backtick line toggles like a three-backtick one, so the ``` after it closes it', () => {
+    const p = parseTasks('````md\nexample\n```\n\n- [ ] 1.2 Add a covering test\n')
+    expect(p.items.map((i) => i.text)).toEqual(['1.2 Add a covering test'])
+  })
+
+  test('a four-backtick opener closed by three, then a later four-backtick pair, hides no task', () => {
+    const p = parseTasks(
+      '## 1. Build\n\n- [x] 1.1 done\n\n````md\nan example tasks file:\n```\n- [ ] 1.2 Add a covering test\n\n## 2. Notes\n\n````\ncospec archive c1\n````\n',
+    )
+    expect(p.items.map((i) => i.checked)).toEqual([true, false])
+  })
+
+  test('the closing four-backtick line of a fence holding three opens a fence to the end', () => {
+    const p = parseTasks('````md\n```\n- [ ] 1.2 inside the outer fence\n````\n\n- [ ] 1.1 after\n')
+    expect(p.items.map((i) => i.text)).toEqual(['1.2 inside the outer fence'])
+  })
+
+  test('an inline triple-backtick line toggles the fence, so the next pair reads the task it holds', () => {
+    const p = parseTasks(
+      '## 1. Build\n\n```npm test``` must pass after every task.\n\n- [x] 1.1 done\n\n```\n- [ ] 1.2 not done\n```\n',
+    )
+    expect(p.items.map((i) => [i.text, i.checked])).toEqual([['1.2 not done', false]])
+  })
+
+  test('an inline triple-backtick line with no partner hides every line after it', () => {
+    const p = parseTasks('```npm test``` must pass.\n\n## 1. Build\n\n- [ ] 1.1 implement\n')
+    expect(p.groups).toEqual([])
+    expect(p.items).toEqual([])
+  })
+
+  test('a lone unclosed ``` line hides every task after it', () => {
+    const p = parseTasks('## 1. Build\n\n- [x] 1.1 done\n\n```\n\n- [ ] 1.2 not done\n')
+    expect(p.items.map((i) => i.checked)).toEqual([true])
+  })
+
+  test('a clean triple-backtick pair still hides the example it holds', () => {
+    const p = parseTasks(
+      '## 1. Build\n\n- [ ] 1.1 real\n\n```\n- [ ] example\n```\n\n- [ ] 1.2 real\n',
+    )
+    expect(p.items.map((i) => i.text)).toEqual(['1.1 real', '1.2 real'])
+  })
+
+  test('a closing run on a group heading is not part of its title', () => {
+    const p = parseTasks('## 1. Build ##\n\n- [ ] 1.1 x\n')
+    expect(p.groups.map((g) => [g.num, g.title])).toEqual([[1, 'Build']])
+  })
+
   test('groupsOutOfSequence detects a gap', () => {
     expect(
       groupsOutOfSequence([

@@ -197,3 +197,22 @@ describe('parseBlockers — CommonMark list markers', () => {
     expect(p.blocked.malformed).toHaveLength(0)
   })
 })
+
+describe('parseBlockers closing # runs', () => {
+  test('a closed gated heading is the gated section', () => {
+    const p = parseBlockers(
+      '## Blocked by ##\n\n- [ ] `other-change`\n\n## Soft-blocked by ###\n\nNone.\n',
+    )
+    expect(p.blocked.present).toBe(true)
+    expect(p.blocked.entries.map((e) => e.slug)).toEqual(['other-change'])
+    expect(p.soft.present).toBe(true)
+    expect(p.soft.hasNone).toBe(true)
+    expect(p.nearMisses).toEqual([])
+  })
+
+  test('a closed near-miss heading is still a near miss', () => {
+    const p = parseBlockers('## Blocked By ##\n\nNone.\n')
+    expect(p.blocked.present).toBe(false)
+    expect(p.nearMisses.map((n) => n.expected)).toEqual(['## Blocked by'])
+  })
+})

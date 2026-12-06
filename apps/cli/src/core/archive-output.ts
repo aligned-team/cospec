@@ -109,16 +109,38 @@ export const diagnostics = {
   /**
    * The binary's merge refusal for the first drop it would abort on: its merge
    * visits capabilities in path order and a delta's MODIFIED blocks in order.
+   * A count-arm-only drop (every living name kept, a header left bodyless) is
+   * one the binary's merge performs, so it has no sentence of its own to relay:
+   * cospec words the refusal, under the same code and fix.
    */
   scenarioDropped: (drops: readonly ScenarioDrop[]): ArchiveDiagnostic => {
     const first = drops.toSorted((a, b) => (a.capability < b.capability ? -1 : 1))[0]!
+    const fix = 'Fix the change delta specs and rerun. No files were changed.'
+    if (first.missingNames.length === 0)
+      return diagnostic(
+        'archive_spec_update_failed',
+        `${first.capability} MODIFIED failed for header "### Requirement: ${first.name}" - the modified block has ${first.deltaCount} scenario(s) with a body; the current spec has ${first.livingCount}. A scenario header with no body counts as dropped. ${describeScenarioBalance(first)} Give each scenario a body before archiving to avoid dropping scenarios.`,
+        fix,
+      )
     const names = first.missingNames.map((n) => `"${n}"`).join(', ')
     return diagnostic(
       'archive_spec_update_failed',
       `${first.capability} MODIFIED failed for header "### Requirement: ${first.name}" - current spec contains scenario(s) not present in the modified block: ${names}. ${describeScenarioBalance(first)} Refresh the change spec before archiving to avoid dropping scenarios.`,
-      'Fix the change delta specs and rerun. No files were changed.',
+      fix,
     )
   },
+  /**
+   * The binary's `archive_spec_update_failed` for a merge it refuses before it
+   * writes anything (`buildUpdatedSpec` throws, `--json` carries the sentence).
+   * Its human output is that sentence and the closing `Aborted.` line, which is
+   * all a wrapped, human-mode archive can relay.
+   */
+  specUpdateFailed: (message: string): ArchiveDiagnostic =>
+    diagnostic(
+      'archive_spec_update_failed',
+      message,
+      'Fix the change delta specs and rerun. No files were changed.',
+    ),
   pathOutsideRoot: (dir: string): ArchiveDiagnostic =>
     diagnostic(
       'archive_path_outside_root',
@@ -186,6 +208,21 @@ export function failureDocument(doc: FailureDocument): string {
 
 /** The binary's own closing line of an aborted merge (`dist/core/archive.js`). */
 const ABORTED_LINE = 'Aborted. No files were changed.'
+
+/** The line before which the binary lists a rebuilt spec's own validation errors. */
+const REBUILT_INVALID_RE = /Validation errors in rebuilt spec for /
+
+/**
+ * Whether a failed wrapped archive's output is the binary's spec-update
+ * refusal: its closing `Aborted.` line, with no rebuilt-spec validation report
+ * above it (that one is a different code, `archive_spec_validation_failed`,
+ * which `--no-validate` skips and cospec's own validation precedes).
+ */
+export function isSpecUpdateRefusal(output: string): boolean {
+  return (
+    output.split('\n').some((l) => l.trim() === ABORTED_LINE) && !REBUILT_INVALID_RE.test(output)
+  )
+}
 
 /** `failWithError`'s line for an error it was thrown (`✖ Error: <message>`). */
 const ERROR_LINE_RE = /^(?:✖ )?Error: (.+)$/

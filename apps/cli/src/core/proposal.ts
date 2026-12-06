@@ -1,6 +1,8 @@
 // proposal.md parser: H2 section extraction plus the special-section detectors
 // (Benchmarks table, Reverts citation) that DESIGN §4.3 proposal/* rules consume.
 
+import { stripClosingSequence } from './deltas.ts'
+
 const H2_RE = /^##\s+(.+?)\s*$/
 /** A markdown table separator row, e.g. `| --- | :-: |`. */
 const TABLE_SEPARATOR_RE = /^\|[\s|:-]+\|?\s*$/
@@ -16,22 +18,40 @@ export interface ProposalSection {
 }
 
 export interface ParsedProposal {
+  /** One section per title, the last one winning; a closing run is no part of the title. */
   sections: Map<string, ProposalSection>
+  /**
+   * One section per title, the last UNCLOSED one winning: the sections main reads,
+   * because main reads `## Why ##` as a section titled `Why ##`. See `sectionReadings`.
+   */
+  unclosed: Map<string, ProposalSection>
   /** H2 titles in document order. */
   order: string[]
 }
 
-export function parseProposal(text: string): ParsedProposal {
+interface ScannedSection extends ProposalSection {
+  /** The heading carried a closing `#` run (`## Surfaces ##`). */
+  closed: boolean
+}
+
+/**
+ * Every H2 section in document order. The fence rule is the triple-backtick
+ * toggle this parser has always read, not the CommonMark fence the spec
+ * documents are read under: the proposal feeds cospec's own gates, and a
+ * different rule here moves them both ways. A closing `#` run is no part of a
+ * title (`## Why ##` is `Why`), as at every `##` the binary reads.
+ */
+function scanSections(text: string): ScannedSection[] {
   const lines = text.split('\n')
-  const sections = new Map<string, ProposalSection>()
-  const order: string[] = []
+  const out: ScannedSection[] = []
   let inFence = false
-  let current: { title: string; line: number; body: string[] } | undefined
+  let current: { title: string; closed: boolean; line: number; body: string[] } | undefined
 
   const flush = () => {
     if (current !== undefined) {
-      sections.set(current.title.toLowerCase(), {
+      out.push({
         title: current.title,
+        closed: current.closed,
         line: current.line,
         body: current.body.join('\n').trim(),
       })
@@ -49,16 +69,27 @@ export function parseProposal(text: string): ParsedProposal {
       const h2 = raw.match(H2_RE)
       if (h2 !== null) {
         flush()
-        current = { title: h2[1]!, line: i + 1, body: [] }
-        order.push(h2[1]!)
+        const title = stripClosingSequence(h2[1]!)
+        current = { title, closed: title !== h2[1]!, line: i + 1, body: [] }
         continue
       }
     }
     if (current !== undefined) current.body.push(raw)
   }
   flush()
+  return out
+}
 
-  return { sections, order }
+export function parseProposal(text: string): ParsedProposal {
+  const sections = new Map<string, ProposalSection>()
+  const unclosed = new Map<string, ProposalSection>()
+  const order: string[] = []
+  for (const { title, line, body, closed } of scanSections(text)) {
+    sections.set(title.toLowerCase(), { title, line, body })
+    if (!closed) unclosed.set(title.toLowerCase(), { title, line, body })
+    order.push(title)
+  }
+  return { sections, unclosed, order }
 }
 
 export function hasSection(p: ParsedProposal, title: string): boolean {
@@ -67,6 +98,25 @@ export function hasSection(p: ParsedProposal, title: string): boolean {
 
 export function getSection(p: ParsedProposal, title: string): ProposalSection | undefined {
   return p.sections.get(title.toLowerCase())
+}
+
+/**
+ * The readings of a section a rule that judges its CONTENT must all pass. With one section
+ * of a title, or no closed duplicate, that is the section itself. When a closed heading
+ * repeats a title (`## Reverts` ... `## Reverts ##`), `sections` keeps the later one, but main
+ * read the earlier one (`## Reverts ##` was another title to it) and judged its content, so a
+ * rule raised on either reading is raised: main's reading first, then the later one. A closed
+ * heading that is the title's only section has no main reading, and is read alone.
+ *
+ * One mechanism for every title a rule judges by content (`Why`, `Benchmarks`, `Reverts`);
+ * presence checks (`hasSection`) need none, as a section found by either reading is found.
+ */
+export function sectionReadings(p: ParsedProposal, title: string): ProposalSection[] {
+  const key = title.toLowerCase()
+  const now = p.sections.get(key)
+  if (now === undefined) return []
+  const main = p.unclosed.get(key)
+  return main === undefined || main.line === now.line ? [now] : [main, now]
 }
 
 /** Count non-separator, non-header data rows in a Benchmarks table. */
@@ -121,11 +171,21 @@ const SURFACE_ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])\s*\[([ xX])\]\s*(\S+)/
  * not) with the token exactly as written — so a rule can both read the checked
  * set and reject unknown tokens. Returns [] when the proposal has no `## Surfaces`
  * section. Line numbers are relative to the section body (used only for hints).
+ *
+ * The block read is the one `parseProposal` keeps (the last section titled
+ * Surfaces). Once a heading carries a closing run (`## Surfaces ##`), every
+ * section titled Surfaces is read instead: the closed heading is the same title,
+ * so keeping only the last one could drop a block whose flags were read before
+ * closing runs were stripped, and a dropped flag drops its soft nudges.
  */
 export function parseSurfaces(text: string): SurfaceItem[] {
-  const p = parseProposal(text)
-  const section = getSection(p, 'Surfaces')
-  if (section === undefined) return []
+  const all = scanSections(text).filter((s) => s.title.toLowerCase() === 'surfaces')
+  const last = all.at(-1)
+  if (last === undefined) return []
+  return (all.some((s) => s.closed) ? all : [last]).flatMap(surfaceItems)
+}
+
+function surfaceItems(section: ProposalSection): SurfaceItem[] {
   const items: SurfaceItem[] = []
   const bodyLines = section.body.split('\n')
   // Track fence state so a checkbox-like line inside a fenced code example (an

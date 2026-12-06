@@ -102,6 +102,31 @@ describe('grammar and vocabulary rules', () => {
     )
   })
 
+  // A core layer needs no config, and the binary's archive (which has no ledger) carries on under
+  // a broken one, so a ledger of core-layer rows is judged without it.
+  test('an unreadable config fails a ledger only where a row is outside the core layers', () => {
+    const unreadable = 'openspec/config.yaml (EISDIR: illegal operation on a directory, read)'
+    const projectLayers = { layers: [], unreadable }
+    const core = verificationRules(
+      makeChange({
+        verificationText:
+          '## 1. G [critical]\n- [x] 1.1 @integration run -> pass\n- [ ] 1.2 @manual look -> seen',
+      }),
+      feat,
+      { strict: false, projectLayers },
+    )
+    expect(rules(core)).toEqual([])
+    const mixed = verificationRules(
+      makeChange({
+        verificationText:
+          '## 1. G [critical]\n- [x] 1.1 @integration run -> pass\n- [x] 1.2 @uat try -> ok',
+      }),
+      feat,
+      { strict: false, projectLayers },
+    )
+    expect(rules(mixed)).toEqual(['verification/config-unreadable'])
+  })
+
   test('a readable config raises no config-unreadable', () => {
     const issues = verificationRules(
       makeChange({ verificationText: '## 1. G [critical]\n- [ ] 1.1 @unit run -> pass' }),

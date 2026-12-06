@@ -41,6 +41,10 @@ import {
   R7_UNRELATED_UNREADABLE,
   type R7Fixture,
   restoreUnrelatedMode,
+  SP_BROKEN_CONFIGS,
+  SP_UNRECOGNIZED_SECTION,
+  SP_UNRECOGNIZED_SECTION_CLOSED,
+  writeLegacyModified,
   writeLivingSpec,
 } from './fixtures.ts'
 import { makeSandbox, setupStore } from './support/root-sandbox.ts'
@@ -553,6 +557,39 @@ describe('5.2 sync-specs refuses a namespace folder', () => {
     expect(status.message).toStartWith("Cannot sync 'mobile': ")
     expect(openspecOf(root)).toEqual(before)
   })
+})
+
+// --- 13. the 1.16 rows: an unrecognized section is refused, a broken config is not ---------
+
+describe('13. sync-specs under the 1.16 parser facts', () => {
+  for (const fixture of [SP_UNRECOGNIZED_SECTION, SP_UNRECOGNIZED_SECTION_CLOSED])
+    test(`13.1 ${fixture.key}: refused natively, the main specs and the change are untouched`, async () => {
+      const { root, copy, name } = twin(fixture)
+      const before = specsOf(root)
+      const change = changeOf(root, name)
+      const up = await binary(copy, ['archive', name, '-y'])
+      expect(up.exitCode).toBe(1)
+      const res = await own('13.1', root, ['sync-specs', name])
+      expect(res.exitCode).not.toBe(0)
+      expect(specsOf(root)).toEqual(before)
+      expect(changeOf(root, name)).toEqual(change)
+      expect(res.stdout + res.stderr).toContain('deltas/orphaned-requirement')
+    })
+
+  for (const [how, breakIt] of SP_BROKEN_CONFIGS)
+    test(`13.2 the config ${how}: sync-specs carries on and writes the binary's specs`, async () => {
+      const root = mkTempRepo({ git: true })
+      const name = writeLegacyModified(root, breakIt)
+      const copy = mkTempRepo({ git: true })
+      writeLegacyModified(copy, breakIt)
+      const up = await binary(copy, ['archive', name, '-y'])
+      expect(up.exitCode).toBe(0)
+      const res = await own('13.2', root, ['sync-specs', name])
+      expect(res.exitCode).toBe(0)
+      expect(specsOf(root)).toEqual(specsOf(copy))
+      expect(archiveEntries(root)).toEqual([])
+      expect(res.stdout + res.stderr).not.toContain('openspec/validate')
+    })
 })
 
 // --- 8. relayed output is spelled cospec ----------------------------------------------

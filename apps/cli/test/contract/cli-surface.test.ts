@@ -48,7 +48,7 @@ import {
   NAMED_COLLISIONS,
   type OracleSpec,
 } from './support/key-oracle.ts'
-import { makeSandbox } from './support/root-sandbox.ts'
+import { makeSandbox, type Sandbox, storePath } from './support/root-sandbox.ts'
 import { oracle, oracleEnv, type OracleRun } from './support/upstream-oracle.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -1443,6 +1443,174 @@ describe('7. validate item resolution', () => {
       true,
     )
     for (const m of messages) expect(m).not.toMatch(BARE_OPENSPEC)
+  })
+})
+
+// --- 7.12 validate refuses a project config it cannot read or parse ----------------------------
+//
+// openspec 1.16.0 (#2127): `validate` resolves the root, then reads the root's
+// `openspec/config.yaml` (else `config.yml`) before any scope, item or
+// `--archived` handling, and refuses the whole run with `unreadable_config` or
+// `unparseable_config`. Every other command warns and carries on. Each row
+// compares cospec's stdout, stderr and exit code with the binary's own for the
+// same argv in the same sandbox.
+
+describe('7.12 validate refuses an unreadable or unparseable project config', () => {
+  const configPath = (root: string): string => join(root, 'openspec/config.yaml')
+
+  const BREAKS: [string, (root: string) => void, string][] = [
+    [
+      'invalid YAML',
+      (root) => writeFileSync(configPath(root), 'schema: "feat\n'),
+      'unparseable_config',
+    ],
+    [
+      'a directory in its place',
+      (root) => {
+        rmSync(configPath(root))
+        mkdirSync(configPath(root))
+      },
+      'unreadable_config',
+    ],
+    [
+      'a config.yml read in place of an absent config.yaml',
+      (root) => {
+        rmSync(configPath(root))
+        writeFileSync(join(root, 'openspec/config.yml'), 'schema: "feat\n')
+      },
+      'unparseable_config',
+    ],
+  ]
+
+  function brokenRoot(breakIt: (root: string) => void): string {
+    const root = listFixture()
+    writeFiles(root, { 'openspec/specs/gadgets/spec.md': LIVING('gadgets') })
+    breakIt(root)
+    return root
+  }
+
+  /** The argv set a refusal must precede, each resolving or failing differently without the check. */
+  const ARGVS = [
+    ['validate', '--all'],
+    ['validate', '--all', '--strict'],
+    ['validate', '--changes'],
+    ['validate', '--specs'],
+    ['validate', 'gadgets'],
+    ['validate', 'alpha'],
+    ['validate', '--archived'],
+    ['validate', 'nope'],
+  ]
+
+  for (const [how, breakIt, code] of BREAKS) {
+    test(`7.12 ${how}: every scope exits 1 with the binary's two lines, or its one document`, async () => {
+      const root = brokenRoot(breakIt)
+      for (const args of ARGVS) {
+        const upText = await upstream(args, root)
+        const csText = await ours(args, root)
+        expect({ args, exit: upText.exitCode }).toEqual({ args, exit: 1 })
+        expect({
+          args,
+          exit: csText.exitCode,
+          stdout: csText.stdout,
+          stderr: csText.stderr,
+        }).toEqual({
+          args,
+          exit: 1,
+          stdout: upText.stdout,
+          stderr: upText.stderr,
+        })
+        expect(upText.stderr).toStartWith(
+          code === 'unreadable_config' ? 'Error: Could not read ' : 'Error: Could not parse ',
+        )
+        const up = await upstreamJson([...args, '--json'], root)
+        const cs = await oursJson([...args, '--json'], root)
+        expect({ args, exit: cs.exitCode }).toEqual({ args, exit: 1 })
+        expect({ args, stderr: cs.stderr }).toEqual({ args, stderr: up.stderr })
+        expect({ args, json: cs.json }).toEqual({ args, json: up.json })
+        const status = firstStatus(cs.json)
+        expect(status.code).toBe(code)
+        expect(Object.keys(cs.json as Row)).toEqual(['status'])
+        expect(Object.keys(status).toSorted()).toEqual(['code', 'fix', 'message', 'severity'])
+      }
+    })
+  }
+
+  test('7.12 the document carries every key the binary prints, found by the key oracle', async () => {
+    const root = brokenRoot(BREAKS[0]![1])
+    const spec: OracleSpec = {
+      identities: { 'status[]': { upstream: byKey('code'), cospec: byKey('code') } },
+    }
+    for (const args of [
+      ['validate', '--all', '--json'],
+      ['validate', 'gadgets', '--json'],
+    ]) {
+      const up = await upstreamJson(args, root)
+      const cs = await oursJson(args, root)
+      const { failures, emptyArrays } = compareDocuments(up.json, cs.json, spec)
+      expect({ args, failures }).toEqual({ args, failures: [] })
+      expect(emptyArrays).toEqual([])
+    }
+  })
+
+  test('7.12 other commands still warn and carry on, as the binary does', async () => {
+    const root = brokenRoot(BREAKS[0]![1])
+    for (const args of [
+      ['list', '--json'],
+      ['list', '--specs', '--json'],
+    ]) {
+      const up = await upstream(args, root)
+      const cs = await ours(args, root)
+      expect({ args, exit: cs.exitCode }).toEqual({ args, exit: up.exitCode })
+      expect(cs.exitCode).toBe(0)
+    }
+  })
+
+  test('7.12 the refusal comes after the root: with no openspec/ directory the root error stands', async () => {
+    const dir = mkTempRepo()
+    const up = await upstream(['validate', '--all'], dir)
+    const cs = await ours(['validate', '--all'], dir, dir, emptyMachineStateEnv())
+    expect(cs.exitCode).toBe(up.exitCode)
+    expect(cs.stderr).not.toContain('Could not parse')
+    expect(up.stderr).not.toContain('Could not parse')
+  })
+
+  describe('--store: the store root reads its own config', () => {
+    const storeConfig = (sb: { dir: string }): string =>
+      join(storePath(sb as Sandbox, 's1'), 'openspec/config.yaml')
+
+    async function storeRow(argv: string[], where: (sb: Sandbox) => string): Promise<void> {
+      const sb = await makeSandbox(['s1'])
+      writeFileSync(storeConfig(sb), 'schema: "feat\n')
+      const cwd = where(sb)
+      const upText = await upstream(argv, sb.dir, cwd)
+      const csText = await ours(argv, sb.dir, cwd)
+      expect(upText.exitCode).toBe(1)
+      expect({ exit: csText.exitCode, stdout: csText.stdout, stderr: csText.stderr }).toEqual({
+        exit: 1,
+        stdout: upText.stdout,
+        stderr: upText.stderr,
+      })
+      expect(upText.stderr).toContain(storeConfig(sb))
+      const up = await upstreamJson([...argv, '--json'], sb.dir, cwd)
+      const cs = await oursJson([...argv, '--json'], sb.dir, cwd)
+      expect(cs.exitCode).toBe(1)
+      expect(cs.json).toEqual(up.json)
+      expect(firstStatus(cs.json).code).toBe('unparseable_config')
+      expect(firstStatus(cs.json).message).toContain(storeConfig(sb))
+    }
+
+    test('7.12 validate --all --store s1', () =>
+      storeRow(['validate', '--all', '--store', 's1'], (sb) => sb.dir))
+
+    test('7.12 validate --specs --store s1', () =>
+      storeRow(['validate', '--specs', '--store', 's1'], (sb) => sb.dir))
+
+    test('7.12 a `store:` pointer in the repo config selects the store whose config is read', () =>
+      storeRow(['validate', '--all'], (sb) => {
+        const repo = join(sb.dir, 'repo')
+        writeFiles(repo, { 'openspec/config.yaml': 'store: s1\n' })
+        return repo
+      }))
   })
 })
 

@@ -248,6 +248,35 @@ describe('rule views', () => {
     ])
   })
 
+  // openspec 1.16.1 grades the orphan an ERROR under an unrecognized
+  // `## … Requirements` section. The binary matches the header on the
+  // comment-masked line there too, so a commented-out copy is no finding, and
+  // the section line itself is read verbatim: a commented `## Notes` after the
+  // section still ends it.
+  test('deltas/orphaned-requirement applies the binary comment rule on its ERROR shape too', () => {
+    const body = `### Requirement: Old\n\nThe system SHALL linger.\n\n${SCEN}`
+    const section = `${added(`The system SHALL do new.\n\n${SCEN}`)}\n## DEPRECATED Requirements\n\n`
+    const visible = findings('deltas/orphaned-requirement', { delta: `${section}${body}` })
+    expect(levelsAndMessages(visible)).toEqual([
+      [
+        'ERROR',
+        'requirement "Old" is under "## DEPRECATED Requirements", which is not a delta section, so it is ignored',
+      ],
+    ])
+    expect(
+      findings('deltas/orphaned-requirement', { delta: `${section}<!--\n${body}-->\n` }),
+    ).toEqual([])
+    const afterCommentedBoundary = `${section}<!--\n## Notes\n-->\n\n${body}`
+    expect(
+      levelsAndMessages(findings('deltas/orphaned-requirement', { delta: afterCommentedBoundary })),
+    ).toEqual([
+      [
+        'WARNING',
+        'requirement "Old" is under "## Notes", which is not a delta section, so it is ignored',
+      ],
+    ])
+  })
+
   test('no rule is both advisory and on the binary comment rule', () => {
     expect(BINARY_COMMENT_RULES.filter((id) => advisory.has(id))).toEqual([])
     expect(BINARY_COMMENT_RULES.filter((id) => !enumeratedRules().includes(id))).toEqual([])

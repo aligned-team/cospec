@@ -3,7 +3,13 @@
 
 import { describe, expect, test } from 'bun:test'
 
-import { readArchiveSummary, relayedReason } from '../../../src/core/archive-output.ts'
+import {
+  diagnostics,
+  isSpecUpdateRefusal,
+  readArchiveSummary,
+  relayedReason,
+} from '../../../src/core/archive-output.ts'
+import type { ScenarioDrop } from '../../../src/core/deltas.ts'
 
 const APPLIED = `Task status: ✓ Complete
 Specs to update:
@@ -91,5 +97,62 @@ describe('relayedReason', () => {
         "Task status: ✓ Complete\n✖ Error: Spec updates for 'a' and 'b' resolve to the same target x.\n",
       ),
     ).toBe("Spec updates for 'a' and 'b' resolve to the same target x.")
+  })
+})
+
+describe('isSpecUpdateRefusal', () => {
+  test("the binary's merge refusal: a sentence, then its Aborted closer", () => {
+    expect(
+      isSpecUpdateRefusal(
+        'Specs to update:\nwidgets validation failed - requirement "X" (line 3) is under "## DEPRECATED Requirements"\nAborted. No files were changed.\n',
+      ),
+    ).toBe(true)
+  })
+
+  test('not the rebuilt-spec validation report (another code), nor an Error line with no closer', () => {
+    expect(
+      isSpecUpdateRefusal(
+        '\nValidation errors in rebuilt spec for widgets (will not write changes):\n  ✗ boom\nAborted. No files were changed.\n',
+      ),
+    ).toBe(false)
+    expect(isSpecUpdateRefusal('✖ Error: Spec updates for a and b resolve to one target.\n')).toBe(
+      false,
+    )
+  })
+
+  test('relays its code and fix', () => {
+    expect(diagnostics.specUpdateFailed('widgets validation failed - x')).toMatchObject({
+      code: 'archive_spec_update_failed',
+      fix: 'Fix the change delta specs and rerun. No files were changed.',
+    })
+  })
+})
+
+describe('diagnostics.scenarioDropped', () => {
+  const drop = (over: Partial<ScenarioDrop>): ScenarioDrop => ({
+    capability: 'widgets',
+    name: 'Widget rendering',
+    deltaCount: 1,
+    livingCount: 2,
+    missingNames: [],
+    introducedNames: [],
+    deltaNameCount: 2,
+    livingNameCount: 2,
+    noted: false,
+    ...over,
+  })
+
+  test("a dropped name is the binary's own sentence", () => {
+    const d = diagnostics.scenarioDropped([drop({ missingNames: ['Render twice'] })])
+    expect(d.code).toBe('archive_spec_update_failed')
+    expect(d.message).toContain('not present in the modified block: "Render twice"')
+  })
+
+  test('a count-arm-only drop is cospec worded, never the binary sentence over an empty list', () => {
+    const d = diagnostics.scenarioDropped([drop({})])
+    expect(d.code).toBe('archive_spec_update_failed')
+    expect(d.message).not.toContain('not present in the modified block')
+    expect(d.message).toContain('has 1 scenario(s) with a body; the current spec has 2')
+    expect(d.fix).toBe('Fix the change delta specs and rerun. No files were changed.')
   })
 })

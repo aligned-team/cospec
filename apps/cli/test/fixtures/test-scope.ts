@@ -226,6 +226,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/harness/workflow-set.test.ts': {
     reads: ['apps/cli/src/canon/parity/aliases.yaml'],
   },
+  'test/unit/parsers/fence-helper.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/rules/tasks.test.ts': { reads: ['apps/cli/src/core/rules/tasks.ts'] },
   'test/unit/rules/views.test.ts': { reads: ['apps/cli/src/core/rules/*.ts'] },
   'test/unit/schemas/schema-compose.test.ts': { reads: ['apps/cli/test/unit/schemas/golden/**'] },
