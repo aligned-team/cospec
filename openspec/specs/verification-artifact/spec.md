@@ -330,13 +330,13 @@ hint SHALL name any declared layers.
   not parse as YAML, or `openspec/config.yaml` is a directory, and a `fix`
   change whose tasks are done and whose gate is clear has a resolved row naming
   `@uat`
-- **THEN** stderr carries
-  `Warning: could not parse <path> (<detail>); ignoring it.`,
-  `cospec validate <slug> --strict` exits 1 with
-  `verification/config-unreadable` naming the file and no
-  `verification/layer-unknown`, `cospec archive <slug>` refuses and leaves the
-  change in place, `cospec status <slug> --json` reports `archiveReady: false`
-  with the `verification/config-unreadable` reason in
+- **THEN** `cospec validate <slug> --strict` exits 1 with the binary's
+  `unparseable_config` or `unreadable_config` refusal naming the file and no
+  item report, `cospec archive <slug>` warns with
+  `Warning: could not parse <path> (<detail>); ignoring it.`, refuses on
+  `verification/config-unreadable` with no `verification/layer-unknown`, and
+  leaves the change in place, `cospec status <slug> --json` reports
+  `archiveReady: false` with the `verification/config-unreadable` reason in
   `verification.blockedReasons`, `cospec list --json` reports
   `archiveReady: false`, and `cospec doctor` reports the directory as a config
   it could not read (`EISDIR`)
@@ -344,11 +344,15 @@ hint SHALL name any declared layers.
 #### Scenario: An unreadable config fails every ledger it governs
 
 - **WHEN** `openspec/config.yaml` exists but cannot be read or is not YAML
-- **THEN** cospec prints the binary's
+- **THEN** `cospec validate` refuses the whole run with the binary's config
+  failure before any ledger is read, while `apply`, `archive`, `sync-specs`,
+  `status` and `list` print the binary's
   `Warning: could not parse <path> (<detail>); ignoring it.` on stderr once per
-  invocation, and every ledger those gates and that verdict validate fails with
-  a `verification/config-unreadable` ERROR naming the file and cause, in place
-  of any `verification/layer-unknown`
+  invocation and fail every ledger with a row outside the core layers (the rows
+  the config governs) with a `verification/config-unreadable` ERROR naming the
+  file and cause, in place of any `verification/layer-unknown`; a ledger of
+  core-layer rows needs no config and is judged as with none, so a change the
+  binary's archive accepts is not refused for it
 
 #### Scenario: What counts as a malformed declaration
 
