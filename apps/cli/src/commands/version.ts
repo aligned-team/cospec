@@ -18,8 +18,8 @@
 // `--check` makes one GET to the npm registry (`COSPEC_REGISTRY_URL` overrides
 // the whole URL, so tests answer from a local fixture), with a 3 s budget. It
 // never fails the command: an unreachable registry, a timeout or a malformed
-// answer is `offline`, and `COSPEC_NO_UPDATE_CHECK=1` (or a registry override
-// that is neither https nor http to this machine) is `disabled`.
+// answer is `offline`, and `COSPEC_NO_UPDATE_CHECK=1` or `OPENSPEC_NO_UPDATE_CHECK=1` (or a
+// registry override that is neither https nor http to this machine) is `disabled`.
 
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -34,6 +34,7 @@ import {
   resolveOpenspec,
   satisfiesOpenspecRange,
 } from '../core/openspec.ts'
+import { optOut } from '../core/opt-out.ts'
 
 export const PACKAGE_NAME = '@aligned-team/cospec'
 export const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`
@@ -195,12 +196,11 @@ export interface UpdateCheck {
 
 /**
  * The registry URL to ask, or null when the check is disabled: by
- * `COSPEC_NO_UPDATE_CHECK`, or by an override that is not https (or http to
+ * `COSPEC_NO_UPDATE_CHECK` or `OPENSPEC_NO_UPDATE_CHECK`, or by an override that is not https (or http to
  * this machine), whose answer anyone on the path could choose.
  */
 export function registryUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const off = env.COSPEC_NO_UPDATE_CHECK
-  if (off !== undefined && off !== '' && off !== '0') return null
+  if (optOut(env, 'NO_UPDATE_CHECK')) return null
   const override = env.COSPEC_REGISTRY_URL
   if (override === undefined || override === '') return DEFAULT_REGISTRY_URL
   let url: URL

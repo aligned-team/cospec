@@ -336,6 +336,19 @@ jobs:
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
           Invoke-Pester -Path scripts/install/test/install-ps1.Tests.ps1 -CI
+      # `shell: powershell` is Windows PowerShell 5.1, the shell install.ps1 promises to
+      # support and the one whose RuntimeInformation type can come back empty. It has its own
+      # module path, so Pester is installed again; the guard fails the step if the runner's
+      # `powershell` is ever not 5.1, so this row cannot silently run under pwsh.
+      - name: Pester tests for install.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 5.7.1
+          Invoke-Pester -Path scripts/install/test/install-ps1.Tests.ps1 -CI
 
   # Builds the flake's package (fetching the pinned release archive by hash),
   # runs it, and builds a consumer flake that only uses overlays.default.

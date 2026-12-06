@@ -132,11 +132,14 @@ release).
      inside Alpine on arm64), then checks `cospec --version` and that
      `cospec version --json` reports install type `standalone`. `smoke-windows`
      installs the Windows archives with `install.ps1` on `windows-latest` and
-     `windows-11-arm` and checks `cospec.exe --version`. Both lay the downloaded
-     archives out like a release on disk (with a `SHA256SUMS` computed there)
-     and point the installer at it through `COSPEC_RELEASE_BASE`, so the
-     installers and binaries are proven together before anything is public.
-     `publish` needs both.
+     `windows-11-arm` and checks `cospec.exe --version`, twice on each runner:
+     once under `pwsh` and once under Windows PowerShell 5.1
+     (`shell: powershell`), into a separate install directory so the first
+     install cannot satisfy the second. The 5.1 step fails if `powershell` is
+     not 5.1. Both lay the downloaded archives out like a release on disk (with
+     a `SHA256SUMS` computed there) and point the installer at it through
+     `COSPEC_RELEASE_BASE`, so the installers and binaries are proven together
+     before anything is public. `publish` needs both.
 4. **`stage-npm`** — checks out the bump commit, runs `mise run test:pack`, then
    the bun-less standalone gate `mise run test:pack:standalone`: builds the host
    (linux-x64-gnu) platform package, `npm install`s the launcher + platform

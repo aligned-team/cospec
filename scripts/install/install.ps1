@@ -20,14 +20,24 @@
 
 $ErrorActionPreference = 'Stop'
 
+# OSArchitecture reports the OS, not this process: an x64 PowerShell running
+# under emulation on Windows on Arm still gets the native arm64 binary. The
+# type is qualified with its assembly because on Windows PowerShell 5.1 the
+# bare name can bind to a copy whose OSArchitecture is empty (OpenSpec #2222).
+function Get-CospecOsArchitecture {
+  try { [System.Runtime.InteropServices.RuntimeInformation, mscorlib]::OSArchitecture } catch { $null }
+}
+
+# The machine-wide variable names the OS's CPU even for an emulated x64 shell;
+# the process-scoped ones would say AMD64 there.
+function Get-CospecMachineArchitecture {
+  [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+}
+
 function Get-CospecArch {
-  # OSArchitecture reports the OS, not this process: an x64 PowerShell running
-  # under emulation on Windows on Arm still gets the native arm64 binary.
-  try {
-    $os = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-  } catch {
-    $os = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-  }
+  # Stringify before testing: the enum's X86 member is 0, which is falsy.
+  $os = "$(Get-CospecOsArchitecture)"
+  if (-not $os) { $os = "$(Get-CospecMachineArchitecture)" }
   switch -Regex ($os) {
     '^(X64|AMD64)$' { return 'x64' }
     '^(Arm64|ARM64)$' { return 'arm64' }

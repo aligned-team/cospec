@@ -101,6 +101,20 @@ describe('WRAPPED_ENV — the env every wrapped spawn forces', () => {
     // verbatim — cospec must never tell a user to run bare `openspec`.
     expect(WRAPPED_ENV.OPENSPEC_NO_COMPLETIONS).toBe('1')
   })
+
+  // The opt-out switches (core/opt-out.ts) are read by cospec, never forced on the binary: it is
+  // never asked to check for an update, and its rc edit is only reached through `cospec`, which
+  // does its own. The set is exactly what it was before the switches took two prefixes.
+  test('is exactly the four keys it set before, and no opt-out switch beyond NO_COMPLETIONS', () => {
+    expect(WRAPPED_ENV).toEqual({
+      NO_COLOR: '1',
+      BUN_BE_BUN: '1',
+      OPENSPEC_TELEMETRY: '0',
+      OPENSPEC_NO_COMPLETIONS: '1',
+    })
+    for (const key of Object.keys(WRAPPED_ENV))
+      expect(key).not.toMatch(/^(?:COSPEC|OPENSPEC)_NO_(?:UPDATE_CHECK|AUTO_CONFIG)$/)
+  })
 })
 
 describe('buildWrappedSpawnEnv — strips color-forcing env before applying WRAPPED_ENV', () => {

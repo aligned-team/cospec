@@ -79,6 +79,102 @@ Describe 'asset selection' {
   }
 }
 
+# Get-CospecArch asks two sources, in upstream OpenSpec 1.17.0's order (#2222): the
+# mscorlib-qualified RuntimeInformation type (Get-CospecOsArchitecture), then, when that gives
+# nothing, the Machine-scoped PROCESSOR_ARCHITECTURE (Get-CospecMachineArchitecture). Windows
+# PowerShell 5.1 can bind the bare type to a copy whose OSArchitecture is empty, which a host
+# running these tests cannot be made to do, so each source is replaced here instead of read from
+# the host. The stand-ins are closures, because Pester runs a mock body outside the test's scope.
+Describe 'CPU detection' {
+  It 'uses the OS architecture when the runtime reports one: <os> -> <want>' -ForEach @(
+    @{ os = 'X64'; want = 'x64' }
+    @{ os = 'AMD64'; want = 'x64' }
+    @{ os = 'Arm64'; want = 'arm64' }
+    @{ os = 'ARM64'; want = 'arm64' }
+  ) {
+    $osAnswer = $os
+    Mock Get-CospecOsArchitecture -MockWith ({ $osAnswer }.GetNewClosure())
+    Mock Get-CospecMachineArchitecture -MockWith { 'x86' }
+    Get-CospecArch | Should -Be $want
+  }
+
+  It 'does not ask the machine when the runtime answered' {
+    Mock Get-CospecOsArchitecture -MockWith { 'X64' }
+    Mock Get-CospecMachineArchitecture -MockWith { 'ARM64' }
+    Get-CospecArch | Should -Be 'x64'
+    Should -Invoke Get-CospecMachineArchitecture -Times 0 -Exactly
+  }
+
+  # The #2222 symptom: an empty OSArchitecture reached the switch and threw
+  # 'unsupported CPU .'. An empty answer is a missing answer, not an architecture.
+  It 'falls back to the Machine-scoped PROCESSOR_ARCHITECTURE when the runtime gives <label>: <machine> -> <want>' -ForEach @(
+    @{ label = 'null'; os = $null; machine = 'AMD64'; want = 'x64' }
+    @{ label = 'an empty string'; os = ''; machine = 'AMD64'; want = 'x64' }
+    @{ label = 'null'; os = $null; machine = 'ARM64'; want = 'arm64' }
+    @{ label = 'an empty string'; os = ''; machine = 'Arm64'; want = 'arm64' }
+    @{ label = 'null'; os = $null; machine = 'X64'; want = 'x64' }
+  ) {
+    $osAnswer = $os
+    $machineAnswer = $machine
+    Mock Get-CospecOsArchitecture -MockWith ({ $osAnswer }.GetNewClosure())
+    Mock Get-CospecMachineArchitecture -MockWith ({ $machineAnswer }.GetNewClosure())
+    Get-CospecArch | Should -Be $want
+    Should -Invoke Get-CospecMachineArchitecture -Times 1 -Exactly
+  }
+
+  # An emulated x64 shell on Windows on Arm has process-scoped variables that say AMD64; only the
+  # machine-wide one always names the OS's CPU. The process variables must not be consulted.
+  It 'ignores the process-scoped variables: the Machine scope says ARM64, the process says AMD64' {
+    $savedArch = $env:PROCESSOR_ARCHITECTURE
+    $savedWow = $env:PROCESSOR_ARCHITEW6432
+    try {
+      $env:PROCESSOR_ARCHITECTURE = 'AMD64'
+      $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
+      Mock Get-CospecOsArchitecture -MockWith { $null }
+      Mock Get-CospecMachineArchitecture -MockWith { 'ARM64' }
+      Get-CospecArch | Should -Be 'arm64'
+    } finally {
+      $env:PROCESSOR_ARCHITECTURE = $savedArch
+      $env:PROCESSOR_ARCHITEW6432 = $savedWow
+    }
+  }
+
+  It 'refuses a CPU it cannot install for, naming it: <machine>' -ForEach @(
+    @{ machine = 'x86' }
+    @{ machine = 'IA64' }
+  ) {
+    $machineAnswer = $machine
+    Mock Get-CospecOsArchitecture -MockWith { $null }
+    Mock Get-CospecMachineArchitecture -MockWith ({ $machineAnswer }.GetNewClosure())
+    { Get-CospecArch } | Should -Throw "*unsupported Windows architecture '$machine'*"
+  }
+
+  It 'refuses with a message when neither source answers' {
+    Mock Get-CospecOsArchitecture -MockWith { $null }
+    Mock Get-CospecMachineArchitecture -MockWith { $null }
+    { Get-CospecArch } | Should -Throw '*unsupported Windows architecture*'
+  }
+
+  It 'refuses an unsupported runtime answer instead of falling back to a supported machine value' {
+    Mock Get-CospecOsArchitecture -MockWith { 'X86' }
+    Mock Get-CospecMachineArchitecture -MockWith { 'AMD64' }
+    { Get-CospecArch } | Should -Throw "*unsupported Windows architecture 'X86'*"
+  }
+}
+
+# The two sources themselves, unmocked: each must say what upstream's expression says on this host.
+Describe 'CPU sources on the host' {
+  It 'Get-CospecOsArchitecture is the mscorlib-qualified RuntimeInformation type, null when it fails' {
+    $expected = try { [string][System.Runtime.InteropServices.RuntimeInformation, mscorlib]::OSArchitecture } catch { $null }
+    "$(Get-CospecOsArchitecture)" | Should -Be "$expected"
+  }
+
+  It 'Get-CospecMachineArchitecture is the Machine-scoped PROCESSOR_ARCHITECTURE' {
+    $expected = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+    "$(Get-CospecMachineArchitecture)" | Should -Be "$expected"
+  }
+}
+
 Describe 'Install-Cospec against a local release' {
   BeforeEach {
     $script:Root = Join-Path ([IO.Path]::GetTempPath()) ("cospec-ps1-test-" + [Guid]::NewGuid().ToString('N'))

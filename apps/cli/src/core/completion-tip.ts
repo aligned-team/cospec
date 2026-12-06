@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 
 import { type InstallShell, isCompletionInstalled } from './completions/install.ts'
+import { optOut } from './opt-out.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -121,7 +122,7 @@ function recordSeen(configDir: string, configPath: string): boolean {
  * Writes the machine-global config only when the tip is shown or retired.
  */
 export async function offerCompletionTip(input: CompletionTipInput): Promise<CompletionTipOutcome> {
-  if (input.env.OPENSPEC_NO_COMPLETIONS === '1' || ciSuppresses(input.env)) return 'suppressed'
+  if (optOut(input.env, 'NO_COMPLETIONS') || ciSuppresses(input.env)) return 'suppressed'
   const configDir = globalConfigDir(input.env, input.home, input.platform)
   const configPath = join(configDir, 'config.json')
   const config = readRaw(configPath)

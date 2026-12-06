@@ -668,6 +668,34 @@ jobs:
           }
           Write-Host "$env:ASSET`: cospec $actual installed and running"
 
+      # The same install under Windows PowerShell 5.1 (`shell: powershell`), the shell install.ps1
+      # promises to support. It reads the SHA256SUMS the step above wrote, installs into its own
+      # directory so the pwsh install cannot satisfy it, and the guard fails the step if
+      # `powershell` is ever not 5.1. On windows-11-arm this is an emulated x64 shell, which is
+      # where the Machine-scoped CPU fallback matters.
+      - name: Install with install.ps1 and run cospec.exe (Windows PowerShell 5.1)
+        shell: powershell
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+          $env:COSPEC_RELEASE_BASE = (Resolve-Path release).Path
+          $env:COSPEC_VERSION = $env:VERSION
+          $env:COSPEC_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'cospec-bin-ps51'
+          $env:COSPEC_NO_MODIFY_PATH = '1'
+          ./scripts/install/install.ps1 *>&1 | Tee-Object -Variable log
+          if (-not ($log -match "selected asset cospec-$env:VERSION-$env:ASSET\.zip")) {
+            throw "install.ps1 did not select cospec-$env:VERSION-$env:ASSET.zip under Windows PowerShell 5.1"
+          }
+          $actual = & (Join-Path $env:COSPEC_INSTALL_DIR 'cospec.exe') --version
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:VERSION) {
+            throw "$env:ASSET binary reports '$actual' (exit $LASTEXITCODE), expected '$env:VERSION'"
+          }
+          Write-Host "$env:ASSET`: cospec $actual installed and running (Windows PowerShell 5.1)"
+
   # ── Pack + smoke-test the exact npm tarball `publish` will ship ────────────
   stage-npm:
     name: Stage npm tarball

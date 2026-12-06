@@ -23,6 +23,7 @@ import {
   offerCompletionTip,
 } from '../../../src/core/completion-tip.ts'
 import { resolveTarget } from '../../../src/core/completions/install.ts'
+import { optOutCases } from '../../fixtures/opt-out-matrix.ts'
 
 const TIP = "\nTip: Run 'cospec completion install' for shell completions\n"
 const dirs: string[] = []
@@ -124,20 +125,81 @@ describe('suppression is decided before the config is read', () => {
     },
   )
 
-  test('OPENSPEC_NO_COMPLETIONS=1 suppresses', async () => {
-    const s = sandbox({ OPENSPEC_NO_COMPLETIONS: '1' })
-    expect(await offerCompletionTip(s.input)).toBe('suppressed')
-    expect(s.stderr).toEqual([])
-    expect(existsSync(s.configPath)).toBe(false)
-  })
+  test.each(['COSPEC_NO_COMPLETIONS', 'OPENSPEC_NO_COMPLETIONS'])(
+    '%s=1 suppresses',
+    async (key) => {
+      const s = sandbox({ [key]: '1' })
+      expect(await offerCompletionTip(s.input)).toBe('suppressed')
+      expect(s.stderr).toEqual([])
+      expect(existsSync(s.configPath)).toBe(false)
+    },
+  )
 
-  test.each(['0', 'true', 'yes', ' 1'])(
+  // OPENSPEC_NO_COMPLETIONS is what OpenSpec 1.17.0 does (`=== '1'`); COSPEC_NO_COMPLETIONS is
+  // cospec's own rule: set, non-empty and not `0` (core/opt-out.ts).
+  test.each(['0', 'true', 'yes', ' 1', '', '2', 'false'])(
     'OPENSPEC_NO_COMPLETIONS=%p is not the exact 1 and does not suppress',
     async (value) => {
       const s = sandbox({ OPENSPEC_NO_COMPLETIONS: value })
       expect(await offerCompletionTip(s.input)).toBe('shown')
     },
   )
+
+  test.each(['true', 'yes', ' 1', '2', 'false'])(
+    'COSPEC_NO_COMPLETIONS=%p suppresses',
+    async (value) => {
+      const s = sandbox({ COSPEC_NO_COMPLETIONS: value })
+      expect(await offerCompletionTip(s.input)).toBe('suppressed')
+      expect(s.stderr).toEqual([])
+    },
+  )
+
+  test.each(['0', ''])('COSPEC_NO_COMPLETIONS=%p does not suppress', async (value) => {
+    const s = sandbox({ COSPEC_NO_COMPLETIONS: value })
+    expect(await offerCompletionTip(s.input)).toBe('shown')
+  })
+
+  test('a value off under one prefix never overrides an on under the other', async () => {
+    expect(
+      await offerCompletionTip(
+        sandbox({ COSPEC_NO_COMPLETIONS: '0', OPENSPEC_NO_COMPLETIONS: '1' }).input,
+      ),
+    ).toBe('suppressed')
+    expect(
+      await offerCompletionTip(
+        sandbox({ COSPEC_NO_COMPLETIONS: '1', OPENSPEC_NO_COMPLETIONS: '0' }).input,
+      ),
+    ).toBe('suppressed')
+    expect(
+      await offerCompletionTip(
+        sandbox({ COSPEC_NO_COMPLETIONS: '0', OPENSPEC_NO_COMPLETIONS: 'true' }).input,
+      ),
+    ).toBe('shown')
+  })
+
+  test('goes through the opt-out reader: every cell of the matrix agrees with it', async () => {
+    const { optOut } = (await import('../../../src/core/opt-out.ts')) as {
+      optOut: (env: Record<string, string | undefined>, name: string) => boolean
+    }
+    const wrong: string[] = []
+    for (const c of optOutCases('NO_COMPLETIONS')) {
+      const outcome = await offerCompletionTip(sandbox(c.env).input)
+      const suppressed = outcome === 'suppressed'
+      if (suppressed !== c.on || suppressed !== optOut(c.env, 'NO_COMPLETIONS'))
+        wrong.push(`${c.label}: ${outcome}, wanted ${c.on ? 'suppressed' : 'the tip'}`)
+    }
+    expect(wrong).toEqual([])
+  })
+
+  test('the other two switches do not suppress the tip', async () => {
+    const s = sandbox({
+      COSPEC_NO_UPDATE_CHECK: '1',
+      OPENSPEC_NO_UPDATE_CHECK: '1',
+      COSPEC_NO_AUTO_CONFIG: '1',
+      OPENSPEC_NO_AUTO_CONFIG: '1',
+    })
+    expect(await offerCompletionTip(s.input)).toBe('shown')
+  })
 
   test.each(['', 'false', '0', 'no', 'off'])('CI=%p leaves the tip on', async (value) => {
     const s = sandbox({ CI: value })
