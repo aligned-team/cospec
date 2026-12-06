@@ -290,10 +290,12 @@ of those two. See docs/architecture.md.
 
 **Home-scoped writes** — cospec writes under the user's home only through
 `cospec completion install|uninstall` (the script, plus one rc block bracketed
-by `# COSPEC:START` and `# COSPEC:END`) and the one-time `completionTipSeen`
-flag in the global config. The installer is `core/completions/install.ts`; the
-tip is `core/completion-tip.ts`. cospec's completion names and markers are its
-own (`_cospec`, `cospec.fish`, `CospecCompletion.ps1`), never upstream's, so one
+by `# COSPEC:START` and `# COSPEC:END`; zsh's block goes to `$ZDOTDIR/.zshrc`
+when `ZDOTDIR` is an absolute path, which may lie outside home, else `~/.zshrc`,
+and uninstall also cleans `~/.zshrc`) and the one-time `completionTipSeen` flag
+in the global config. The installer is `core/completions/install.ts`; the tip is
+`core/completion-tip.ts`. cospec's completion names and markers are its own
+(`_cospec`, `cospec.fish`, `CospecCompletion.ps1`), never upstream's, so one
 tool's uninstall never touches the other's wiring. A test that spawns an install
 points HOME, XDG\_\*, ZDOTDIR, CODEX_HOME, USERPROFILE and PROFILE into a fresh
 temporary directory (the home sandbox helper, design §13 of completion-install),

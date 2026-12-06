@@ -5,18 +5,23 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 import {
   CompletionInstallError,
@@ -122,13 +127,16 @@ describe('resolveTarget: the five targets', () => {
     expect(target.rcFiles).toEqual([])
   })
 
-  test('home-derived: ZDOTDIR and XDG_CONFIG_HOME never move a target', () => {
+  test('XDG_CONFIG_HOME never moves the fish target, and ZDOTDIR moves no script', () => {
     const home = mkHome()
     const env = { ZDOTDIR: '/elsewhere/z', XDG_CONFIG_HOME: '/elsewhere/x' }
-    expect(resolveTarget('zsh', ctx(home, env)).rcFiles).toEqual([join(home, '.zshrc')])
     expect(resolveTarget('fish', ctx(home, env)).scriptPath).toBe(
       join(home, '.config', 'fish', 'completions', 'cospec.fish'),
     )
+    // zsh's rc file follows an absolute ZDOTDIR (zsh reads it); its script does not.
+    const zsh = resolveTarget('zsh', ctx(home, env))
+    expect(zsh.rcFiles).toEqual([join('/elsewhere/z', '.zshrc')])
+    expect(zsh.scriptPath).toBe(join(home, '.zsh', 'completions', '_cospec'))
   })
 
   test('PowerShell through $PROFILE: the script sits beside it, only it is wired', () => {
@@ -738,5 +746,728 @@ describe('nothing written names openspec', () => {
     const home = mkHome()
     const disabled = installCompletion('zsh', SCRIPT, ctx(home, { OPENSPEC_NO_AUTO_CONFIG: '1' }))
     expect(JSON.stringify(disabled.rc)).not.toMatch(/openspec/i)
+  })
+})
+
+// --- the zsh rc file follows ZDOTDIR (OpenSpec #2172, pinned 1.17.0) ----------------------
+//
+// zsh reads `$ZDOTDIR/.zshrc` and never `~/.zshrc` once ZDOTDIR is set, so the
+// block goes where zsh reads. Only an absolute ZDOTDIR moves it: an empty,
+// relative or `~/...` value (zsh expands none of them) would otherwise land a
+// stray `.zshrc` in the working directory. Uninstall also clears the block an
+// earlier install left in `~/.zshrc`. The cases are the pinned binary's own
+// (`zshrcDir`, `getZshrcCandidates`), compared with it spawn for spawn in
+// test/integration/completion-install.test.ts section 12.
+
+const COSPEC_BLOCK = (dir: string) =>
+  [
+    '# COSPEC:START',
+    '# cospec shell completions configuration',
+    `fpath=('${dir}' $fpath)`,
+    'autoload -Uz compinit',
+    'compinit',
+    '# COSPEC:END',
+  ].join('\n')
+
+const OPENSPEC_BLOCK =
+  "# OPENSPEC:START\n# OpenSpec shell completions configuration\nfpath=('/theirs' $fpath)\n" +
+  'autoload -Uz compinit\ncompinit\n# OPENSPEC:END\n'
+
+const hasCospecBlock = (path: string): boolean =>
+  /^[ \t]*# COSPEC:START[ \t\r]*$/m.test(readFileSync(path, 'utf8'))
+
+/** Run `fn` with the working directory moved to a fresh empty directory, so a stray `.zshrc` is findable. */
+function inFreshCwd<T>(fn: (cwd: string) => T): T {
+  const cwd = mkHome()
+  const before = process.cwd()
+  process.chdir(cwd)
+  try {
+    return fn(cwd)
+  } finally {
+    process.chdir(before)
+  }
+}
+
+describe('zsh rc target: ZDOTDIR', () => {
+  test('an absolute ZDOTDIR is where the block goes: the file zsh reads', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    const target = resolveTarget('zsh', ctx(home, env))
+    expect(target.rcFiles).toEqual([join(zdot, '.zshrc')])
+    // The script does not move: only the rc file is zsh's to relocate.
+    expect(target.scriptPath).toBe(join(home, '.zsh', 'completions', '_cospec'))
+
+    const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'configured' }),
+    ])
+    expect(hasCospecBlock(join(zdot, '.zshrc'))).toBe(true)
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe(
+      COSPEC_BLOCK(join(home, '.zsh', 'completions')),
+    )
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('an existing $ZDOTDIR/.zshrc keeps its lines, the block on top, and ~/.zshrc is untouched', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    writeFileSync(join(zdot, '.zshrc'), 'export Z=1\n')
+    writeFileSync(join(home, '.zshrc'), 'export H=1\n')
+    installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    const rc = readFileSync(join(zdot, '.zshrc'), 'utf8')
+    expect(rc.startsWith('# COSPEC:START\n')).toBe(true)
+    expect(rc.endsWith('# COSPEC:END\n\nexport Z=1\n')).toBe(true)
+    expect(readFileSync(join(home, '.zshrc'), 'utf8')).toBe('export H=1\n')
+  })
+
+  test('an absolute ZDOTDIR whose directory does not exist yet is created, as the binary does', () => {
+    const home = mkHome()
+    const zdot = join(mkHome(), 'not', 'there', 'yet')
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'configured' }),
+    ])
+    expect(hasCospecBlock(join(zdot, '.zshrc'))).toBe(true)
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('unset, empty, relative and tilde ZDOTDIR fall back to ~/.zshrc and write no stray file', () => {
+    const cases: (string | undefined)[] = [undefined, '', 'rel/dir', './dot', '~/z', '~']
+    for (const zdotdir of cases) {
+      const home = mkHome()
+      const env = zdotdir === undefined ? {} : { ZDOTDIR: zdotdir }
+      inFreshCwd((cwd) => {
+        expect(resolveTarget('zsh', ctx(home, env)).rcFiles).toEqual([join(home, '.zshrc')])
+        const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+        expect(result.rc).toEqual([
+          expect.objectContaining({ path: join(home, '.zshrc'), status: 'configured' }),
+        ])
+        expect(hasCospecBlock(join(home, '.zshrc'))).toBe(true)
+        // Nothing landed in the working directory, nor under a directory named `~`.
+        expect(readdirSync(cwd)).toEqual([])
+      })
+    }
+  })
+
+  test('a trailing slash names the same directory: one file, one block', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: `${zdot}/` }
+    expect(resolveTarget('zsh', ctx(home, env)).rcFiles).toEqual([join(zdot, '.zshrc')])
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    const rc = readFileSync(join(zdot, '.zshrc'), 'utf8')
+    expect(rc.match(/# COSPEC:START/g)).toHaveLength(1)
+    expect(readdirSync(zdot)).toEqual(['.zshrc'])
+  })
+
+  test('ZDOTDIR equal to home is the one ~/.zshrc, with and without a trailing slash', () => {
+    for (const suffix of ['', '/']) {
+      const home = mkHome()
+      const env = { ZDOTDIR: `${home}${suffix}` }
+      expect(resolveTarget('zsh', ctx(home, env)).rcFiles).toEqual([join(home, '.zshrc')])
+      const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+      expect(result.rc).toHaveLength(1)
+      expect(readFileSync(join(home, '.zshrc'), 'utf8').match(/# COSPEC:START/g)).toHaveLength(1)
+      const removal = uninstallCompletion('zsh', ctx(home, env))
+      expect(removal.rc).toEqual([
+        expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+      ])
+    }
+  })
+
+  test('Oh My Zsh edits no rc file, whatever ZDOTDIR holds', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZSH: join(home, 'omz'), ZDOTDIR: zdot }
+    expect(resolveTarget('zsh', ctx(home, env)).rcFiles).toEqual([])
+    const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(result.rc).toEqual([])
+    expect(existsSync(join(zdot, '.zshrc'))).toBe(false)
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('OPENSPEC_NO_AUTO_CONFIG=1 names the ZDOTDIR file in the lines to add and writes nothing', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot, OPENSPEC_NO_AUTO_CONFIG: '1' }
+    const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'disabled' }),
+    ])
+    expect(existsSync(join(zdot, '.zshrc'))).toBe(false)
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('re-running install on a current script wires the file zsh reads, leaving the old block', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    // An install made under the old rule: current script, block only in ~/.zshrc.
+    installCompletion('zsh', SCRIPT, ctx(home))
+    const homeRc = readFileSync(join(home, '.zshrc'), 'utf8')
+    expect(hasCospecBlock(join(home, '.zshrc'))).toBe(true)
+
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(result.status).toBe('unchanged')
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'configured' }),
+    ])
+    expect(hasCospecBlock(join(zdot, '.zshrc'))).toBe(true)
+    expect(readFileSync(join(home, '.zshrc'), 'utf8')).toBe(homeRc)
+  })
+
+  test('a block already in $ZDOTDIR/.zshrc is unchanged on the next install', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    const before = readFileSync(join(zdot, '.zshrc'), 'utf8')
+    const again = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(again.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'unchanged' }),
+    ])
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe(before)
+  })
+
+  test('an rc file that cannot be edited under ZDOTDIR is reported with that path, the script stays', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    mkdirSync(join(zdot, '.zshrc'))
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(existsSync(join(home, '.zsh', 'completions', '_cospec'))).toBe(true)
+    expect(result.rc).toHaveLength(1)
+    expect(result.rc[0]!.status).toBe('failed')
+    expect(result.rc[0]!.reason).toContain(join(zdot, '.zshrc'))
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+})
+
+describe('uninstallCompletion: zsh with ZDOTDIR', () => {
+  test('removes the block from $ZDOTDIR/.zshrc and restores the file byte for byte', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    writeFileSync(join(zdot, '.zshrc'), 'export Z=1\n')
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    const result = uninstallCompletion('zsh', ctx(home, env))
+    expect(result.scriptRemoved).toBe(true)
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'removed' }),
+    )
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe('export Z=1\n')
+  })
+
+  test('also clears the block an older install left in ~/.zshrc, naming each file it changed', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    // Old install: ~/.zshrc. New install: $ZDOTDIR/.zshrc.
+    writeFileSync(join(home, '.zshrc'), 'export H=1\n')
+    installCompletion('zsh', SCRIPT, ctx(home))
+    installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+
+    const result = uninstallCompletion('zsh', ctx(home, { ZDOTDIR: zdot }))
+    expect(result.rc).toHaveLength(2)
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'removed' }),
+    )
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+    )
+    expect(readFileSync(join(home, '.zshrc'), 'utf8')).toBe('export H=1\n')
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe('')
+  })
+
+  test('cleans a stray ~/.zshrc block although $ZDOTDIR/.zshrc does not exist', () => {
+    const home = mkHome()
+    const zdot = join(mkHome(), 'absent')
+    installCompletion('zsh', SCRIPT, ctx(home))
+    const result = uninstallCompletion('zsh', ctx(home, { ZDOTDIR: zdot }))
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+    )
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'absent' }),
+    )
+    expect(existsSync(zdot)).toBe(false)
+    expect(hasCospecBlock(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('an OpenSpec block in either file is never read, replaced or removed', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const homeRc = `${OPENSPEC_BLOCK}\nexport H=1\n`
+    writeFileSync(join(home, '.zshrc'), homeRc)
+    writeFileSync(join(zdot, '.zshrc'), `${OPENSPEC_BLOCK}\nexport Z=1\n`)
+    installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toContain('# OPENSPEC:START')
+    expect(hasCospecBlock(join(zdot, '.zshrc'))).toBe(true)
+
+    uninstallCompletion('zsh', ctx(home, { ZDOTDIR: zdot }))
+    expect(readFileSync(join(home, '.zshrc'), 'utf8')).toBe(homeRc)
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe(`${OPENSPEC_BLOCK}\nexport Z=1\n`)
+  })
+
+  test('a broken marker in one file is reported with its path, and the other is still cleaned', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    installCompletion('zsh', SCRIPT, ctx(home))
+    const broken = '# COSPEC:END\n# COSPEC:START\nexport Z=1\n'
+    writeFileSync(join(zdot, '.zshrc'), broken)
+    const result = uninstallCompletion('zsh', ctx(home, { ZDOTDIR: zdot }))
+    const failed = result.rc.find((entry) => entry.status === 'failed')
+    expect(failed).toBeDefined()
+    expect(failed!.path).toBe(join(zdot, '.zshrc'))
+    expect(failed!.reason).toContain(join(zdot, '.zshrc'))
+    expect(readFileSync(join(zdot, '.zshrc'), 'utf8')).toBe(broken)
+    expect(result.rc).toContainEqual(
+      expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+    )
+    expect(hasCospecBlock(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('unset, empty, relative and tilde ZDOTDIR look at ~/.zshrc alone', () => {
+    for (const zdotdir of [undefined, '', 'rel/dir', '~/z']) {
+      const home = mkHome()
+      const env = zdotdir === undefined ? {} : { ZDOTDIR: zdotdir }
+      installCompletion('zsh', SCRIPT, ctx(home, env))
+      inFreshCwd((cwd) => {
+        const result = uninstallCompletion('zsh', ctx(home, env))
+        expect(result.rc).toEqual([
+          expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+        ])
+        expect(readdirSync(cwd)).toEqual([])
+      })
+    }
+  })
+
+  // The binary's `hasZshrcConfig` swallows every read error, so a candidate it
+  // cannot read holds no block and the run still succeeds.
+  const UNREADABLE: readonly {
+    readonly name: string
+    readonly make: (zdot: string) => string
+  }[] = [
+    {
+      name: 'ZDOTDIR a regular file (ENOTDIR)',
+      make: (zdot) => {
+        const file = join(zdot, 'a-file')
+        writeFileSync(file, 'not a directory')
+        return file
+      },
+    },
+    {
+      name: 'a .zshrc that is a link loop (ELOOP)',
+      make: (zdot) => {
+        symlinkSync('.zshrc', join(zdot, '.zshrc'))
+        return zdot
+      },
+    },
+    {
+      name: 'a .zshrc that is a link to a directory (EISDIR)',
+      make: (zdot) => {
+        symlinkSync(mkHome(), join(zdot, '.zshrc'))
+        return zdot
+      },
+    },
+    {
+      name: 'a .zshrc that is a directory (EISDIR)',
+      make: (zdot) => {
+        mkdirSync(join(zdot, '.zshrc'))
+        return zdot
+      },
+    },
+  ]
+
+  for (const row of UNREADABLE) {
+    test(`an unreadable $ZDOTDIR/.zshrc is no failure: ${row.name}, a stray ~/.zshrc block is still cleaned`, () => {
+      const home = mkHome()
+      installCompletion('zsh', SCRIPT, ctx(home))
+      const zdotdir = row.make(mkHome())
+      const result = uninstallCompletion('zsh', ctx(home, { ZDOTDIR: zdotdir }))
+      expect(result.rc.filter((entry) => entry.status === 'failed')).toEqual([])
+      expect(result.rc).toContainEqual(
+        expect.objectContaining({ path: join(home, '.zshrc'), status: 'removed' }),
+      )
+      expect(result.rc).toContainEqual(
+        expect.objectContaining({ path: join(zdotdir, '.zshrc'), status: 'absent' }),
+      )
+      expect(hasCospecBlock(join(home, '.zshrc'))).toBe(false)
+    })
+  }
+
+  test('an unreadable ~/.zshrc alone is absent too, the script is still removed', () => {
+    const home = mkHome()
+    installCompletion('zsh', SCRIPT, ctx(home))
+    rmSync(join(home, '.zshrc'))
+    mkdirSync(join(home, '.zshrc'))
+    const result = uninstallCompletion('zsh', ctx(home))
+    expect(result.scriptRemoved).toBe(true)
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(home, '.zshrc'), status: 'absent' }),
+    ])
+  })
+
+  test.skipIf(process.getuid?.() === 0)(
+    'the primary $ZDOTDIR/.zshrc the user cannot read is a failure naming it (EACCES), as on main',
+    () => {
+      const home = mkHome()
+      const zdot = mkHome()
+      const env = { ZDOTDIR: zdot }
+      installCompletion('zsh', SCRIPT, ctx(home, env))
+      chmodSync(join(zdot, '.zshrc'), 0o000)
+      try {
+        const result = uninstallCompletion('zsh', ctx(home, env))
+        expect(result.rc).toContainEqual(
+          expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'failed' }),
+        )
+        const failed = result.rc.find((entry) => entry.status === 'failed')
+        expect(failed?.reason).toContain(join(zdot, '.zshrc'))
+        expect(failed?.reason).toContain('EACCES')
+      } finally {
+        chmodSync(join(zdot, '.zshrc'), 0o644)
+      }
+    },
+  )
+
+  test.skipIf(process.getuid?.() === 0)(
+    'the primary ~/.zshrc the user cannot read is a failure naming it (EACCES), no ZDOTDIR',
+    () => {
+      const home = mkHome()
+      installCompletion('zsh', SCRIPT, ctx(home))
+      chmodSync(join(home, '.zshrc'), 0o000)
+      try {
+        const result = uninstallCompletion('zsh', ctx(home))
+        expect(result.scriptRemoved).toBe(true)
+        expect(result.rc).toEqual([
+          expect.objectContaining({ path: join(home, '.zshrc'), status: 'failed' }),
+        ])
+        expect(result.rc[0]?.reason).toContain('EACCES')
+      } finally {
+        chmodSync(join(home, '.zshrc'), 0o644)
+      }
+    },
+  )
+
+  test('an additional ~/.zshrc that is not a file is skipped while the primary is cleaned', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    mkdirSync(join(home, '.zshrc'))
+    const result = uninstallCompletion('zsh', ctx(home, env))
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'removed' }),
+      expect.objectContaining({ path: join(home, '.zshrc'), status: 'absent' }),
+    ])
+  })
+
+  test.skipIf(process.getuid?.() === 0)(
+    'an additional ~/.zshrc the user cannot read is reported (EACCES), the primary is still cleaned',
+    () => {
+      const home = mkHome()
+      const zdot = mkHome()
+      const env = { ZDOTDIR: zdot }
+      installCompletion('zsh', SCRIPT, ctx(home, env))
+      writeFileSync(join(home, '.zshrc'), '# COSPEC:START\nx\n# COSPEC:END\n')
+      chmodSync(join(home, '.zshrc'), 0o000)
+      try {
+        const result = uninstallCompletion('zsh', ctx(home, env))
+        expect(result.rc).toContainEqual(
+          expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'removed' }),
+        )
+        expect(result.rc).toContainEqual(
+          expect.objectContaining({ path: join(home, '.zshrc'), status: 'failed' }),
+        )
+      } finally {
+        chmodSync(join(home, '.zshrc'), 0o644)
+      }
+    },
+  )
+
+  test('Oh My Zsh uninstall edits no rc file, as the binary does', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    installCompletion('zsh', SCRIPT, ctx(home))
+    const strayRc = readFileSync(join(home, '.zshrc'), 'utf8')
+    const env = { ZSH: join(home, 'omz'), ZDOTDIR: zdot }
+    const result = uninstallCompletion('zsh', ctx(home, env))
+    expect(result.rc).toEqual([])
+    expect(readFileSync(join(home, '.zshrc'), 'utf8')).toBe(strayRc)
+  })
+})
+
+describe('zsh rc file that is a symbolic link', () => {
+  /** `<zdot>/.zshrc` -> a file in a directory elsewhere, as a dotfile manager lays it out. */
+  function linkedRc(zdot: string, body: string): { link: string; target: string } {
+    const managed = mkHome()
+    const target = join(managed, 'dotfiles-zshrc')
+    writeFileSync(target, body)
+    const link = join(zdot, '.zshrc')
+    symlinkSync(target, link)
+    return { link, target }
+  }
+
+  test('install writes the block into the link target and the link stays a link', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const { link, target } = linkedRc(zdot, 'export MANAGED=1\n')
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(result.rc).toEqual([expect.objectContaining({ path: link, status: 'configured' })])
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readlinkSync(link)).toBe(target)
+    expect(hasCospecBlock(target)).toBe(true)
+    expect(readFileSync(target, 'utf8').endsWith('\nexport MANAGED=1\n')).toBe(true)
+  })
+
+  test('uninstall removes the block from the link target and the link stays a link', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    const { link, target } = linkedRc(zdot, 'export MANAGED=1\n')
+    installCompletion('zsh', SCRIPT, ctx(home, env))
+    const result = uninstallCompletion('zsh', ctx(home, env))
+    expect(result.rc).toContainEqual(expect.objectContaining({ path: link, status: 'removed' }))
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readFileSync(target, 'utf8')).toBe('export MANAGED=1\n')
+  })
+
+  test('install and uninstall report the resolved target on the outcome', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const env = { ZDOTDIR: zdot }
+    const { link, target } = linkedRc(zdot, 'export MANAGED=1\n')
+    const resolved = realpathSync(target)
+    const installed = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(installed.rc).toEqual([
+      expect.objectContaining({ path: link, resolvedPath: resolved, status: 'configured' }),
+    ])
+    const removed = uninstallCompletion('zsh', ctx(home, env))
+    expect(removed.rc).toContainEqual(
+      expect.objectContaining({ path: link, resolvedPath: resolved, status: 'removed' }),
+    )
+  })
+
+  test('a chain of dangling links is named by the file the write creates, and uninstall names the same', () => {
+    const home = mkHome()
+    const root = mkHome()
+    const zdot = join(root, 'z')
+    const dots = join(root, 'dots')
+    mkdirSync(zdot)
+    mkdirSync(dots)
+    // .zshrc -> ../dots/mid -> final (missing): two hops, the last one relative.
+    symlinkSync(join('..', 'dots', 'mid'), join(zdot, '.zshrc'))
+    symlinkSync('final', join(dots, 'mid'))
+    const final = join(realpathSync(dots), 'final')
+    const env = { ZDOTDIR: zdot }
+
+    const installed = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(installed.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), resolvedPath: final }),
+    ])
+    expect(hasCospecBlock(final)).toBe(true)
+    expect(lstatSync(join(zdot, '.zshrc')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(dots, 'mid')).isSymbolicLink()).toBe(true)
+
+    const removed = uninstallCompletion('zsh', ctx(home, env))
+    expect(removed.rc).toContainEqual(
+      expect.objectContaining({ path: join(zdot, '.zshrc'), resolvedPath: final }),
+    )
+  })
+
+  test('a dangling link in a symlinked ZDOTDIR resolves `..` against the directory it physically sits in', () => {
+    const home = mkHome()
+    const root = mkHome()
+    // zlink -> real/zdir; real/zdir/.zshrc -> ../dots/final. The kernel resolves the
+    // `..` from real/zdir, so the file lands in real/dots, not in <root>/dots.
+    mkdirSync(join(root, 'real', 'zdir'), { recursive: true })
+    mkdirSync(join(root, 'real', 'dots'))
+    symlinkSync(join('real', 'zdir'), join(root, 'zlink'))
+    symlinkSync(join('..', 'dots', 'final'), join(root, 'real', 'zdir', '.zshrc'))
+    const env = { ZDOTDIR: join(root, 'zlink') }
+    const final = join(realpathSync(root), 'real', 'dots', 'final')
+
+    const installed = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(installed.rc).toEqual([
+      expect.objectContaining({ path: join(root, 'zlink', '.zshrc'), resolvedPath: final }),
+    ])
+    expect(hasCospecBlock(final)).toBe(true)
+
+    const removed = uninstallCompletion('zsh', ctx(home, env))
+    expect(removed.rc).toContainEqual(
+      expect.objectContaining({ path: join(root, 'zlink', '.zshrc'), resolvedPath: final }),
+    )
+  })
+
+  test('an intermediate hop inside a symlinked directory resolves `..` against its physical directory', () => {
+    const root = mkHome()
+    // home/.zshrc -> ../dl/mid, with dl -> real/deep and real/deep/mid -> ../final (missing).
+    mkdirSync(join(root, 'home'))
+    mkdirSync(join(root, 'real', 'deep'), { recursive: true })
+    symlinkSync(join('real', 'deep'), join(root, 'dl'))
+    symlinkSync(join('..', 'dl', 'mid'), join(root, 'home', '.zshrc'))
+    symlinkSync(join('..', 'final'), join(root, 'real', 'deep', 'mid'))
+    const rootHome = join(root, 'home')
+    const final = join(realpathSync(root), 'real', 'final')
+
+    const installed = installCompletion('zsh', SCRIPT, ctx(rootHome))
+    expect(installed.rc).toEqual([
+      expect.objectContaining({ path: join(rootHome, '.zshrc'), resolvedPath: final }),
+    ])
+    expect(hasCospecBlock(final)).toBe(true)
+
+    const removed = uninstallCompletion('zsh', ctx(rootHome))
+    expect(removed.rc).toContainEqual(
+      expect.objectContaining({ path: join(rootHome, '.zshrc'), resolvedPath: final }),
+    )
+  })
+
+  test('a hop with `..` after a symlinked directory in its own target is read by the kernel', () => {
+    const root = mkHome()
+    // .zshrc -> sub/../x where sub -> real/inner: `..` leaves real/inner, so x is in real.
+    mkdirSync(join(root, 'home'))
+    mkdirSync(join(root, 'real', 'inner'), { recursive: true })
+    symlinkSync(join('..', 'real', 'inner'), join(root, 'home', 'sub'))
+    // A literal string: `path.join` would fold the `..` away.
+    symlinkSync('sub/../x', join(root, 'home', '.zshrc'))
+    const rootHome = join(root, 'home')
+    const final = join(realpathSync(root), 'real', 'x')
+    const installed = installCompletion('zsh', SCRIPT, ctx(rootHome))
+    expect(installed.rc[0]).toMatchObject({ resolvedPath: final })
+    expect(hasCospecBlock(final)).toBe(true)
+  })
+
+  test('a link to an existing file through a symlinked directory is named by its real path', () => {
+    const root = mkHome()
+    mkdirSync(join(root, 'home'))
+    mkdirSync(join(root, 'real'))
+    writeFileSync(join(root, 'real', 'rc'), '# user\n')
+    symlinkSync('real', join(root, 'alias'))
+    symlinkSync(join('..', 'alias', 'rc'), join(root, 'home', '.zshrc'))
+    const installed = installCompletion('zsh', SCRIPT, ctx(join(root, 'home')))
+    expect(installed.rc[0]).toMatchObject({ resolvedPath: join(realpathSync(root), 'real', 'rc') })
+  })
+
+  test('a single dangling link is named by its target, resolved through a symlinked directory', () => {
+    const home = mkHome()
+    const root = mkHome()
+    const zdot = join(root, 'z')
+    mkdirSync(zdot)
+    mkdirSync(join(root, 'real'))
+    symlinkSync('real', join(root, 'alias'))
+    symlinkSync(join(root, 'alias', 'zshrc'), join(zdot, '.zshrc'))
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    expect(result.rc[0]).toMatchObject({
+      resolvedPath: join(realpathSync(join(root, 'real')), 'zshrc'),
+    })
+  })
+
+  test('a dangling link whose directory is missing fails, and the failure names the link and the missing target', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const missing = join(mkHome(), 'no-such-dir', 'zshrc')
+    symlinkSync(missing, join(zdot, '.zshrc'))
+    const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+    const [rc] = result.rc
+    expect(rc).toMatchObject({
+      path: join(zdot, '.zshrc'),
+      status: 'failed',
+      resolvedPath: missing,
+    })
+    expect(rc!.reason).toContain(join(zdot, '.zshrc'))
+    expect(rc!.reason).toContain(`symbolic link to ${missing}`)
+  })
+
+  test('NO_AUTO_CONFIG names the target of a link too, and writes nothing', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const { link, target } = linkedRc(zdot, 'export MANAGED=1\n')
+    const result = installCompletion(
+      'zsh',
+      SCRIPT,
+      ctx(home, { ZDOTDIR: zdot, OPENSPEC_NO_AUTO_CONFIG: '1' }),
+    )
+    expect(result.rc).toEqual([
+      expect.objectContaining({
+        path: link,
+        resolvedPath: realpathSync(target),
+        status: 'disabled',
+      }),
+    ])
+    expect(readFileSync(target, 'utf8')).toBe('export MANAGED=1\n')
+  })
+
+  test('NO_AUTO_CONFIG with a link that cannot be resolved is still disabled, never failed', () => {
+    const home = mkHome()
+    const zdot = mkHome()
+    const file = join(mkHome(), 'plain-file')
+    writeFileSync(file, 'x')
+    symlinkSync(join(file, 'x'), join(zdot, '.zshrc'))
+    const result = installCompletion(
+      'zsh',
+      SCRIPT,
+      ctx(home, { ZDOTDIR: zdot, OPENSPEC_NO_AUTO_CONFIG: '1' }),
+    )
+    expect(result.rc).toEqual([
+      expect.objectContaining({ path: join(zdot, '.zshrc'), status: 'disabled' }),
+    ])
+    expect(result.rc[0]?.resolvedPath).toBeUndefined()
+    expect(result.warnings).toEqual([])
+  })
+
+  test.skipIf(process.getuid?.() === 0)(
+    'a read-only link target fails, and the failure names the link and the target (EACCES)',
+    () => {
+      const home = mkHome()
+      const zdot = mkHome()
+      const { link, target } = linkedRc(zdot, 'export MANAGED=1\n')
+      chmodSync(target, 0o444)
+      const result = installCompletion('zsh', SCRIPT, ctx(home, { ZDOTDIR: zdot }))
+      const [rc] = result.rc
+      expect(rc).toMatchObject({ path: link, status: 'failed', resolvedPath: realpathSync(target) })
+      expect(rc!.reason).toContain(`symbolic link to ${realpathSync(target)}`)
+      expect(readFileSync(target, 'utf8')).toBe('export MANAGED=1\n')
+    },
+  )
+
+  test('bash and PowerShell name a symlinked rc file by its target as zsh does', () => {
+    const home = mkHome()
+    const bashTarget = join(mkHome(), 'bashrc')
+    writeFileSync(bashTarget, '# user\n')
+    symlinkSync(bashTarget, join(home, '.bashrc'))
+    const bash = installCompletion('bash', SCRIPT, ctx(home))
+    expect(bash.rc).toEqual([
+      expect.objectContaining({
+        path: join(home, '.bashrc'),
+        resolvedPath: realpathSync(bashTarget),
+        status: 'configured',
+      }),
+    ])
+    expect(hasCospecBlock(bashTarget)).toBe(true)
+    expect(uninstallCompletion('bash', ctx(home)).rc).toEqual([
+      expect.objectContaining({ resolvedPath: realpathSync(bashTarget), status: 'removed' }),
+    ])
+
+    const profile = join(home, 'profile.ps1')
+    const psTarget = join(mkHome(), 'profile.ps1')
+    writeFileSync(psTarget, '# user\n')
+    symlinkSync(psTarget, profile)
+    const ps = installCompletion('powershell', SCRIPT, ctx(home, { PROFILE: profile }))
+    expect(ps.rc[0]).toMatchObject({ path: profile, resolvedPath: realpathSync(psTarget) })
+  })
+
+  test('uninstall bash with ~/.bashrc a directory skips it as holding no block, as the binary does', () => {
+    const home = mkHome()
+    mkdirSync(join(home, '.bashrc'))
+    const result = uninstallCompletion('bash', ctx(home))
+    expect(result.rc).toEqual([{ path: join(home, '.bashrc'), status: 'absent' }])
+  })
+
+  test('a link inside home to a file elsewhere is written through the same way without ZDOTDIR', () => {
+    const home = mkHome()
+    const { link, target } = linkedRc(home, '# managed\n')
+    installCompletion('zsh', SCRIPT, ctx(home))
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(hasCospecBlock(target)).toBe(true)
+    expect(target.startsWith(home + sep)).toBe(false)
   })
 })

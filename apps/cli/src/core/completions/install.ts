@@ -8,12 +8,24 @@
 // module never reads, replaces or removes what the wrapped binary's
 // `completion install` wrote (`_openspec`, `# OPENSPEC:START`), and nothing it
 // writes contains the token `openspec`. Paths derive from the home directory
-// the caller passes, never from `ZDOTDIR` or `XDG_CONFIG_HOME`, as upstream's
-// do. Everything takes its environment, home, platform and clock as
-// parameters, so a test never touches process state.
+// the caller passes, never from `XDG_CONFIG_HOME`, as upstream's do; the one
+// environment read besides `ZSH`/`ZSH_CUSTOM`/`PROFILE` is an absolute
+// `ZDOTDIR`, which moves only zsh's rc file (the file zsh reads); uninstall
+// also cleans a block in `~/.zshrc`. Everything takes its environment, home,
+// platform and clock as parameters, so a test never touches process state.
 
-import { copyFileSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 
 import { optOut } from '../opt-out.ts'
 
@@ -49,6 +61,8 @@ export interface CompletionTarget {
   readonly scriptPath: string
   /** The rc files wired to load the script; empty for fish and Oh My Zsh. */
   readonly rcFiles: readonly string[]
+  /** Where uninstall looks for a block: `rcFiles` plus the files an older install used. */
+  readonly uninstallRcFiles: readonly string[]
   readonly ohMyZsh: boolean
 }
 
@@ -56,6 +70,8 @@ export type RcStatus = 'configured' | 'unchanged' | 'disabled' | 'failed'
 
 export interface RcOutcome {
   readonly path: string
+  /** Set when `path` is a symbolic link: where the write actually lands. */
+  readonly resolvedPath?: string
   readonly status: RcStatus
   /** Why `failed`: names the path. */
   readonly reason?: string
@@ -82,6 +98,7 @@ export interface UninstallResult {
   readonly ohMyZsh: boolean
   readonly rc: readonly {
     readonly path: string
+    readonly resolvedPath?: string
     readonly status: RcRemovalStatus
     readonly reason?: string
   }[]
@@ -127,6 +144,8 @@ interface TargetSpec {
   readonly reloadCommand: string
   scriptPath(ctx: ResolvedContext): string
   rcFiles(ctx: ResolvedContext, scriptPath: string): readonly string[]
+  /** Default `rcFiles`: uninstall also cleans where an older install wrote. */
+  uninstallRcFiles?(ctx: ResolvedContext, scriptPath: string): readonly string[]
   rcBlock(scriptPath: string): readonly string[]
 }
 
@@ -145,6 +164,17 @@ function isOhMyZsh(ctx: ResolvedContext): boolean {
   const root = ctx.env.ZSH
   if (root !== undefined && root !== '') return true
   return isDirectory(join(ctx.home, '.oh-my-zsh'))
+}
+
+/**
+ * zsh reads `$ZDOTDIR/.zshrc` and never `~/.zshrc` once ZDOTDIR is set. Only an
+ * absolute value moves it: zsh expands neither an empty, a relative nor a `~`
+ * one, and each would land a stray file in the working directory.
+ */
+function zshrcPath(ctx: ResolvedContext): string {
+  const zdotdir = ctx.env.ZDOTDIR
+  if (zdotdir !== undefined && zdotdir !== '' && isAbsolute(zdotdir)) return join(zdotdir, '.zshrc')
+  return join(ctx.home, '.zshrc')
 }
 
 function powershellProfile(ctx: ResolvedContext): string {
@@ -167,7 +197,12 @@ const TARGETS: Readonly<Record<InstallShell, TargetSpec>> = {
       return join(customDir, 'completions', '_cospec')
     },
     // Oh My Zsh loads custom/completions and runs compinit itself.
-    rcFiles: (ctx) => (isOhMyZsh(ctx) ? [] : [join(ctx.home, '.zshrc')]),
+    rcFiles: (ctx) => (isOhMyZsh(ctx) ? [] : [zshrcPath(ctx)]),
+    uninstallRcFiles: (ctx) => {
+      if (isOhMyZsh(ctx)) return []
+      const files = [zshrcPath(ctx), join(ctx.home, '.zshrc')]
+      return files.filter((file, i) => files.indexOf(file) === i)
+    },
     rcBlock: (scriptPath) => [
       BLOCK_COMMENT,
       `fpath=(${shellSingleQuote(dirname(scriptPath))} $fpath)`,
@@ -241,10 +276,12 @@ export function resolveTarget(
   const resolved = resolveContext(ctx)
   const spec = TARGETS[shell]
   const scriptPath = spec.scriptPath(resolved)
+  const rcFiles = spec.rcFiles(resolved, scriptPath)
   return {
     shell,
     scriptPath,
-    rcFiles: spec.rcFiles(resolved, scriptPath),
+    rcFiles,
+    uninstallRcFiles: spec.uninstallRcFiles?.(resolved, scriptPath) ?? rcFiles,
     ohMyZsh: shell === 'zsh' && isOhMyZsh(resolved),
   }
 }
@@ -398,6 +435,31 @@ function readRc(path: string, powershell: boolean): RcFile {
   return { text: raw.subarray(bom.length).toString('latin1'), encoding: 'binary', bom }
 }
 
+/**
+ * Codes that mean an rc candidate is not a readable file here: missing, a
+ * directory, a loop, a non-directory in the way. A denied path (EACCES, EPERM)
+ * is not among them: the file exists and may hold a block, so it is reported.
+ */
+const NOT_A_FILE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR'])
+
+/**
+ * `readRc` for uninstall, where a candidate that is not a readable file holds
+ * no block to remove, as the wrapped binary's `hasZshrcConfig` treats it. A
+ * permission failure is never skipped, on the primary rc file or on the extra
+ * `~/.zshrc` candidate: the file exists, and the failure is reported as it is on
+ * `main`. Install keeps reporting every unreadable file: it has to write it.
+ */
+function readUninstallRc(path: string, powershell: boolean): RcFile {
+  try {
+    return readRc(path, powershell)
+  } catch (error) {
+    const code = errnoCode(error)
+    if (code !== undefined && NOT_A_FILE_CODES.has(code))
+      return { text: undefined, encoding: 'binary', bom: Buffer.alloc(0) }
+    throw error
+  }
+}
+
 function writeRc(path: string, file: RcFile, text: string): void {
   const body = Buffer.from(text, file.encoding === 'utf16le' ? 'utf16le' : 'latin1')
   mkdirSync(dirname(path), { recursive: true })
@@ -411,9 +473,74 @@ function innerFor(file: RcFile, lines: readonly string[]): string[] {
     : lines.map((line) => Buffer.from(line, 'utf8').toString('latin1'))
 }
 
-function describeFailure(path: string, error: unknown): string | undefined {
-  if (error instanceof CompletionInstallError) return `${path}: ${error.message}`
-  if (errnoCode(error) !== undefined) return `${path}: ${(error as Error).message}`
+/** The most links one path may chain through before it counts as a loop (Linux's `MAXSYMLINKS`). */
+const MAX_LINK_HOPS = 40
+
+/** A path, with where a symbolic link leads when it is one. */
+export function namedRc(rc: { readonly path: string; readonly resolvedPath?: string }): string {
+  return rc.resolvedPath === undefined
+    ? rc.path
+    : `${rc.path} (symbolic link to ${rc.resolvedPath})`
+}
+
+/**
+ * Where a symbolic link at `path` leads, undefined for anything else. Reported,
+ * never followed by a rewrite.
+ */
+function linkTarget(path: string): string | undefined {
+  try {
+    if (!lstatSync(path).isSymbolicLink()) return undefined
+  } catch (error) {
+    if (errnoCode(error) !== undefined && ABSENT_CODES.has(errnoCode(error) as string))
+      return undefined
+    throw error
+  }
+  try {
+    return realpathSync.native(path)
+  } catch (error) {
+    if (errnoCode(error) === 'ELOOP') return undefined
+    if (errnoCode(error) !== 'ENOENT') throw error
+  }
+  // A dangling link: the write creates the file the chain ends at, so name that
+  // one. The kernel reads a relative hop against the physical directory holding
+  // the link (a symlinked directory in the way changes where `..` leads), and
+  // reads any `..` inside the hop itself, so each hop is joined unnormalised to
+  // that directory and only the final path is canonicalised. Every resolution
+  // here is `realpathSync.native`: Node's JS `realpathSync` folds a `..` away
+  // lexically, the kernel does not.
+  let current = path
+  for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+    try {
+      if (!lstatSync(current).isSymbolicLink()) return realpathSync.native(current)
+    } catch (error) {
+      if (errnoCode(error) !== 'ENOENT') throw error
+      return resolveParent(current)
+    }
+    const hopTarget = readlinkSync(current)
+    current = isAbsolute(hopTarget)
+      ? hopTarget
+      : `${realpathSync.native(dirname(current))}${sep}${hopTarget}`
+  }
+  return undefined
+}
+
+/** `path` with its directory resolved, as the write will reach it; unchanged when that is missing. */
+function resolveParent(path: string): string {
+  try {
+    return join(realpathSync.native(dirname(path)), basename(path))
+  } catch (error) {
+    const code = errnoCode(error)
+    if (code !== undefined && ABSENT_CODES.has(code)) return path
+    throw error
+  }
+}
+
+function describeFailure(
+  rc: { readonly path: string; readonly resolvedPath?: string },
+  error: unknown,
+): string | undefined {
+  if (error instanceof CompletionInstallError) return `${namedRc(rc)}: ${error.message}`
+  if (errnoCode(error) !== undefined) return `${namedRc(rc)}: ${(error as Error).message}`
   return undefined
 }
 
@@ -496,13 +623,28 @@ export function installCompletion(
   // PowerShell installer makes no `NO_AUTO_CONFIG` check: cospec protects more, never less.
   const noAutoConfig = optOut(ctx.env, 'NO_AUTO_CONFIG')
   const rc: RcOutcome[] = target.rcFiles.map((path): RcOutcome => {
-    if (noAutoConfig) return { path, status: 'disabled', block }
+    // Named on every outcome, the failed and the disabled ones too: the user is
+    // told where the block belongs, and for a link that is its target.
+    let link: { resolvedPath?: string } = {}
+    if (noAutoConfig) {
+      // Naming a target never turns a disabled outcome into a failure: a link
+      // that cannot be resolved is simply not named.
+      try {
+        const resolvedPath = linkTarget(path)
+        if (resolvedPath !== undefined) link = { resolvedPath }
+      } catch (error) {
+        if (errnoCode(error) === undefined) throw error
+      }
+      return { path, ...link, status: 'disabled', block }
+    }
     try {
-      return { path, ...wireRc(path, shell, block), block }
+      const resolvedPath = linkTarget(path)
+      if (resolvedPath !== undefined) link = { resolvedPath }
+      return { path, ...link, ...wireRc(path, shell, block), block }
     } catch (error) {
-      const reason = describeFailure(path, error)
+      const reason = describeFailure({ path, ...link }, error)
       if (reason === undefined) throw error
-      return { path, status: 'failed', reason, block }
+      return { path, ...link, status: 'failed', reason, block }
     }
   })
 
@@ -543,18 +685,21 @@ export function uninstallCompletion(shell: InstallShell, ctx: InstallContext): U
       )
   }
 
-  const rc = target.rcFiles.map((path) => {
+  const rc = target.uninstallRcFiles.map((path) => {
+    let link: { resolvedPath?: string } = {}
     try {
-      const file = readRc(path, shell === 'powershell')
+      const file = readUninstallRc(path, shell === 'powershell')
       if (file.text === undefined) return { path, status: 'absent' as const }
+      const resolvedPath = linkTarget(path)
+      if (resolvedPath !== undefined) link = { resolvedPath }
       const result = removeBlock(file.text)
       if (!result.removed) return { path, status: 'absent' as const }
       writeRc(path, file, result.content)
-      return { path, status: 'removed' as const }
+      return { path, ...link, status: 'removed' as const }
     } catch (error) {
-      const reason = describeFailure(path, error)
+      const reason = describeFailure({ path, ...link }, error)
       if (reason === undefined) throw error
-      return { path, status: 'failed' as const, reason }
+      return { path, ...link, status: 'failed' as const, reason }
     }
   })
 
