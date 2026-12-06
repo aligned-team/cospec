@@ -5,10 +5,11 @@
 // `git config` writes, so no row depends on the host's git version.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { cleanupAll, cospec, mkTempRepo } from '../fixtures/support.ts'
+import { GIT_REPO_LOCATION_ENV_VARS } from '../../src/core/git-origin.ts'
+import { cleanupAll, cospec, entryArgv, mkTempRepo } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/doctor.ts'
@@ -55,16 +56,25 @@ function executableHook(hooksDir: string): void {
   chmodSync(file, 0o755)
 }
 
+/** POSIX shell single-quoting. */
+function quote(arg: string): string {
+  return `'${arg.replaceAll("'", `'\\''`)}'`
+}
+
 function worktreeOf(dir: string): string {
   const wt = join(realpathSync(mkTempRepo()), 'wt')
   sh(dir, ['worktree', 'add', '-q', '-b', 'side', wt])
   return wt
 }
 
-async function gateHooks(cwd: string): Promise<Finding | undefined> {
-  const res = await cospec(['doctor', '--json'], { cwd })
-  const parsed = JSON.parse(res.stdout) as { findings: Finding[] }
+function gateHooksOf(stdout: string): Finding | undefined {
+  const parsed = JSON.parse(stdout) as { findings: Finding[] }
   return parsed.findings.find((f) => f.check === 'gate-hooks')
+}
+
+async function gateHooks(cwd: string, env?: Record<string, string>): Promise<Finding | undefined> {
+  const res = await cospec(['doctor', '--json'], { cwd, env })
+  return gateHooksOf(res.stdout)
 }
 
 describe('cospec doctor — gate-hooks detection', () => {
@@ -106,4 +116,170 @@ describe('cospec doctor — gate-hooks detection', () => {
     },
     30_000,
   )
+})
+
+// The variables a git hook exports for ITS repository. Doctor runs under another
+// repository's hook in practice (hk runs `cospec`), and must read the project it examines
+// (change `doctor-hook-env`). Each is set to a path inside the hook's repository.
+const WARNING_MESSAGE = 'hk.pkl is present but git hooks are not installed'
+
+function locationEnv(repo: string): Record<string, string> {
+  return {
+    GIT_DIR: join(repo, '.git'),
+    GIT_WORK_TREE: repo,
+    GIT_INDEX_FILE: join(repo, '.git', 'index'),
+    GIT_OBJECT_DIRECTORY: join(repo, '.git', 'objects'),
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: join(repo, '.git', 'objects'),
+    GIT_COMMON_DIR: join(repo, '.git'),
+  }
+}
+
+type Wire = 'config' | 'hooksPath' | 'file'
+const WIRES: readonly Wire[] = posix ? ['config', 'hooksPath', 'file'] : ['config']
+
+function wire(dir: string, how: Wire): void {
+  if (how === 'config') configHook(dir)
+  if (how === 'file') executableHook(join(dir, '.git', 'hooks'))
+  if (how === 'hooksPath') {
+    executableHook(join(dir, 'custom-hooks'))
+    sh(dir, ['config', 'core.hooksPath', join(dir, 'custom-hooks')])
+  }
+}
+
+describe('cospec doctor — gate-hooks under another repository’s hook environment', () => {
+  test('@regression project A has hk.pkl and no hook, B has one: A still warns (GIT_DIR=B)', async () => {
+    const a = mkGateRepo()
+    const b = mkGateRepo()
+    configHook(b)
+    const alone = await gateHooks(a)
+    const hooked = await gateHooks(a, { GIT_DIR: join(b, '.git') })
+    expect(alone?.message).toBe(WARNING_MESSAGE)
+    expect(hooked).toEqual(alone)
+  }, 30_000)
+
+  test('@regression the mirror: A has a hook, B none: no finding (GIT_DIR=B)', async () => {
+    const a = mkGateRepo()
+    const b = mkGateRepo()
+    configHook(a)
+    expect(await gateHooks(a, { GIT_DIR: join(b, '.git') })).toBeUndefined()
+  }, 30_000)
+
+  test('@regression the human report carries the same warning', async () => {
+    const a = mkGateRepo()
+    const b = mkGateRepo()
+    configHook(b)
+    const plain = await cospec(['doctor'], { cwd: a })
+    const hooked = await cospec(['doctor'], { cwd: a, env: locationEnv(b) })
+    expect(plain.stdout).toContain(WARNING_MESSAGE)
+    expect(hooked.stdout).toContain(WARNING_MESSAGE)
+    expect(hooked.exitCode).toBe(plain.exitCode)
+    const mirrorA = mkGateRepo()
+    configHook(mirrorA)
+    const mirror = await cospec(['doctor'], { cwd: mirrorA, env: locationEnv(mkGateRepo()) })
+    expect(mirror.stdout).not.toContain(WARNING_MESSAGE)
+  }, 60_000)
+
+  for (const key of GIT_REPO_LOCATION_ENV_VARS)
+    for (const how of WIRES)
+      test(`${key} at a repository wired by ${how}: the project alone decides`, async () => {
+        const bare = mkGateRepo()
+        const hookedElsewhere = mkGateRepo()
+        wire(hookedElsewhere, how)
+        const env = { [key]: locationEnv(hookedElsewhere)[key]! }
+        expect((await gateHooks(bare, env))?.message).toBe(WARNING_MESSAGE)
+        const wired = mkGateRepo()
+        wire(wired, how)
+        expect(await gateHooks(wired, { [key]: locationEnv(mkGateRepo())[key]! })).toBeUndefined()
+      }, 60_000)
+
+  test.skipIf(!posix)(
+    'a linked worktree is read through its own common directory, main checkout exported',
+    async () => {
+      const main = mkGateRepo()
+      executableHook(join(main, '.git', 'hooks'))
+      const wt = worktreeOf(main)
+      expect(
+        await gateHooks(wt, { GIT_DIR: join(main, '.git'), GIT_COMMON_DIR: join(main, '.git') }),
+      ).toBeUndefined()
+      // Another repository's common directory does not hide a missing hook either.
+      const bareMain = mkGateRepo()
+      const bareWt = worktreeOf(bareMain)
+      const elsewhere = mkGateRepo()
+      executableHook(join(elsewhere, '.git', 'hooks'))
+      expect((await gateHooks(bareWt, { GIT_COMMON_DIR: join(elsewhere, '.git') }))?.message).toBe(
+        WARNING_MESSAGE,
+      )
+    },
+    60_000,
+  )
+})
+
+// The shape a real hook has: the process runs in the hook repository's work tree, with that
+// repository's location exported, and names the project it examines with `--cwd`.
+describe('cospec doctor --cwd <project> from another repository’s hook', () => {
+  test('@regression cwd in the hook repository, its location exported, --cwd names the project', async () => {
+    const hook = mkGateRepo()
+    configHook(hook)
+    const bare = mkGateRepo()
+    const alone = await gateHooks(bare)
+    expect(alone?.message).toBe(WARNING_MESSAGE)
+    const run = async (project: string, json: boolean) =>
+      cospec(['doctor', ...(json ? ['--json'] : []), '--cwd', project], {
+        cwd: hook,
+        env: locationEnv(hook),
+      })
+    const warned = await run(bare, true)
+    expect(gateHooksOf(warned.stdout)).toEqual(alone)
+    expect((await run(bare, false)).stdout).toContain(WARNING_MESSAGE)
+    // The mirror: the project has a hook, the hook repository has none.
+    const wired = mkGateRepo()
+    configHook(wired)
+    const bareHook = mkGateRepo()
+    const quiet = await cospec(['doctor', '--json', '--cwd', wired], {
+      cwd: bareHook,
+      env: locationEnv(bareHook),
+    })
+    expect(gateHooksOf(quiet.stdout)).toBeUndefined()
+    expect((await run(wired, false)).stdout).not.toContain(WARNING_MESSAGE)
+  }, 90_000)
+
+  // `git -c k=v commit` exports GIT_CONFIG_PARAMETERS to the hook it runs; doctor inside it
+  // must not read those settings as the project's.
+  for (const how of ['hooksPath', 'config'] as const)
+    test.skipIf(!posix)(
+      `@regression a real \`git -c\` commit hook (${how}) examines the project, not the invoking command's settings`,
+      async () => {
+        const hookRepo = mkGateRepo()
+        const bare = mkGateRepo()
+        const out = join(realpathSync(mkTempRepo()), 'doctor.json')
+        const doctor = entryArgv(['doctor', '--json', '--cwd', bare]).map(quote).join(' ')
+        const hooks = join(hookRepo, 'hk-hooks')
+        mkdirSync(hooks, { recursive: true })
+        const script = join(hooks, 'pre-commit')
+        writeFileSync(
+          script,
+          `#!/bin/sh\nenv | grep '^GIT_CONFIG_PARAMETERS=' >/dev/null || exit 9\n${doctor} > ${quote(out)}\nexit 0\n`,
+        )
+        chmodSync(script, 0o755)
+        writeFileSync(join(hookRepo, 'change.txt'), 'x\n')
+        sh(hookRepo, ['add', 'change.txt'])
+        const settings =
+          how === 'hooksPath'
+            ? ['-c', `core.hooksPath=${hooks}`]
+            : ['-c', 'hook.fmt.event=pre-commit', '-c', `hook.fmt.command=${quote(script)}`]
+        sh(hookRepo, [
+          ...settings,
+          '-c',
+          'user.email=t@t',
+          '-c',
+          'user.name=t',
+          'commit',
+          '-q',
+          '-m',
+          'x',
+        ])
+        expect(gateHooksOf(readFileSync(out, 'utf8'))?.message).toBe(WARNING_MESSAGE)
+      },
+      60_000,
+    )
 })

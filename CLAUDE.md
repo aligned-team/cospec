@@ -343,48 +343,62 @@ launcher under Bun (`bun path/to/cospec.js`) is a residual no cospec code can
 close. Never scrub `process.env` after startup instead. See
 docs/architecture.md.
 
-**A git probe of another directory strips the hook's repository variables** —
-cospec runs inside hk hooks, which export `GIT_DIR`, `GIT_WORK_TREE`,
-`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and
-`GIT_COMMON_DIR`. A new git spawn that reads a directory other than the
-repository cospec runs in (today only the no-root store suggestion,
-`core/git-origin.ts`) takes its environment through `envWithoutGitRepoLocation`
-and a new git spawn goes through that module, which finds `git` by its own
-`execvp`-style PATH search on POSIX (the binary's, under Node; never Bun's,
-which differs) with every relative, empty or `.` entry read against the probed
-directory, where the binary runs, and every spawn failure meaning "no
-suggestion" (the binary is the oracle, so that is not a swallowed error). The
-child itself starts in that directory, so a wrapper or `#!/usr/bin/env` shebang
-it runs searches PATH from there too. Its `PWD` is what a shell's `cd` would
-give the binary: the inherited one, untouched, with no `--cwd`, and the `--cwd`
-path as given, made absolute lexically (`cdTarget`, never resolved through a
-link), so a git `includeIf "gitdir:<link>/"` rule matches as for
-`cd <link> && openspec`. Its environment is the invoking shell's alone: the
-runtime loads no `.env` from the invocation directory. The degraded-probe
-`OpenSpecGitProbeWarning` is printed only where the binary's reaches stderr
-(`--json` everywhere; text mode on `context` and `doctor` only), not on every
-failing command (design D3). The unit row in `test/unit/core/git-origin.test.ts`
-that records both children's argv, cwd, environment and stdin fails on any
-difference from the binary's. The probe runs where the binary's twin spawns
-`git`, and nowhere else: `resolveRoot`'s one `probe` option (`false`, or a
-function asked just before the probe) is how a command opts out, `__complete`
-passes `false` (and `core/git-origin.ts` is loaded only at the line that probes,
-which `complete-lazy.test.ts` holds), and `new` passes whether its slug is
-valid. A new command, or a new pre-root refusal, gets a row in
-`test/contract/support/probe-matrix.ts` (every command-table path, valid and
-invalid argv, compared with the binary's `get-url` call count by
-`store-suggestion-probe.test.ts`; the table is design D12 of
+**A git spawn that reads a named project strips the hook's repository
+variables** — cospec runs inside hk hooks, which export `GIT_DIR`,
+`GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_COMMON_DIR` (the six the pinned dist
+strips: a subset of `git rev-parse --local-env-vars`). A git spawn that reads a
+named project or directory, never the hook's own repository (the no-root store
+suggestion in `core/git-origin.ts`, doctor's `gate-hooks` probe in
+`core/git-hooks.ts`, the `ls-files` of `scripts/mise-tasks/lock`), takes its
+environment through `envWithoutGitRepoLocation` (the script runs `env -u` for
+the same six names), whichever environment its caller passes: the caller chooses
+`PATH` and the like, never which repository is read. Doctor's probe also strips
+`GIT_CONFIG_PARAMETERS` (the settings of the `git -c` command that ran the hook)
+and the legacy `GIT_CONFIG` itself, in `core/git-hooks.ts` only, so the shared
+helper keeps the dist's list; a person's `GIT_CONFIG_COUNT`, `_KEY_<n>` and
+`_VALUE_<n>` pass. A spawn that must read the hook's own repository and index
+(`check-commit`'s `git diff --cached`, and the `check-commit-msg` entry script
+that runs it) keeps them, pinned by
+`test/integration/check-commit-hook-env.test.ts`. Every `git` spawn in
+`apps/cli/src` and `scripts/` is a row of
+`test/unit/git-spawn-inventory.test.ts` (what it reads, which repository it must
+read, whether it strips; a spawn is a quoted `git` program name, an exec-style
+or `Bun.$` command line, or a script's command word); a new spawn fails that
+test until its row is added, so the question is answered where the spawn is
+written. The store suggestion's probe goes through `core/git-origin.ts`, which
+finds `git` by its own `execvp`-style PATH search on POSIX (the binary's, under
+Node; never Bun's, which differs) with every relative, empty or `.` entry read
+against the probed directory, where the binary runs, and every spawn failure
+meaning "no suggestion" (the binary is the oracle, so that is not a swallowed
+error). The child itself starts in that directory, so a wrapper or
+`#!/usr/bin/env` shebang it runs searches PATH from there too. Its `PWD` is what
+a shell's `cd` would give the binary: the inherited one, untouched, with no
+`--cwd`, and the `--cwd` path as given, made absolute lexically (`cdTarget`,
+never resolved through a link), so a git `includeIf "gitdir:<link>/"` rule
+matches as for `cd <link> && openspec`. Its environment is the invoking shell's
+alone: the runtime loads no `.env` from the invocation directory. The
+degraded-probe `OpenSpecGitProbeWarning` is printed only where the binary's
+reaches stderr (`--json` everywhere; text mode on `context` and `doctor` only),
+not on every failing command (design D3). The unit row in
+`test/unit/core/git-origin.test.ts` that records both children's argv, cwd,
+environment and stdin fails on any difference from the binary's. The probe runs
+where the binary's twin spawns `git`, and nowhere else: `resolveRoot`'s one
+`probe` option (`false`, or a function asked just before the probe) is how a
+command opts out, `__complete` passes `false` (and `core/git-origin.ts` is
+loaded only at the line that probes, which `complete-lazy.test.ts` holds), and
+`new` passes whether its slug is valid. A new command, or a new pre-root
+refusal, gets a row in `test/contract/support/probe-matrix.ts` (every
+command-table path, valid and invalid argv, compared with the binary's `get-url`
+call count by `store-suggestion-probe.test.ts`; the table is design D12 of
 `store-suggestion`). A forward row's argv parse refusal is decided before the
 probe (the `probe` function asks the binary), and the scratch run that asks the
 binary for it has an empty store registry (a private `XDG_DATA_HOME`), so
 `origin` is probed once or, for a refused argv, not at all. `cospec doctor` does
 not rerun the wrapped `openspec doctor` for the no-root-with-stores failure: it
-carries cospec's own diagnostic, so `origin` is probed once. `check-commit`
-keeps the variables because it reads the hook's own index, and doctor's hook
-probe (`core/git-hooks.ts`) currently inherits the environment, which is a known
-gap, not a decision. `test/unit/core/git-origin.test.ts` compares the port with
-the pinned dist's `core/store/git.js` and `core/id.js` and must stay green on a
-pin bump.
+carries cospec's own diagnostic, so `origin` is probed once.
+`test/unit/core/git-origin.test.ts` compares the port with the pinned dist's
+`core/store/git.js` and `core/id.js` and must stay green on a pin bump.
 
 **Home-scoped writes** — cospec writes under the user's home only through
 `cospec completion install|uninstall` (the script, plus one rc block bracketed

@@ -92,13 +92,18 @@ if [[ "${CHECK}" == 0 ]]; then
 fi
 
 # Check on a scratch copy of every tracked mise.toml plus mise.lock, so the
-# working tree is never rewritten while other tasks read it.
+# working tree is never rewritten while other tasks read it. The listing reads this
+# repository (`ROOT`), never the one a git hook exported, so it runs without the
+# repository-location variables (`GIT_REPO_LOCATION_ENV_VARS` in core/git-origin.ts: a
+# test compares this list with it).
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 while IFS= read -r file; do
   mkdir -p "${scratch}/$(dirname "${file}")"
   cp "${ROOT}/${file}" "${scratch}/${file}"
-done < <(git -C "${ROOT}" ls-files -- 'mise.toml' '*/mise.toml' 'mise.lock')
+done < <(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+  -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR \
+  git -C "${ROOT}" ls-files -- 'mise.toml' '*/mise.toml' 'mise.lock')
 export MISE_TRUSTED_CONFIG_PATHS="${scratch}"
 lock_in "${scratch}" "${scratch}/lock.log"
 if ! cmp -s "${ROOT}/mise.lock" "${scratch}/mise.lock"; then
