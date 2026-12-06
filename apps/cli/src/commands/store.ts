@@ -20,16 +20,17 @@ import type { CommandContext } from '../cli.ts'
 import { commandRow, parseCommandArgs, takesNextToken } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
 import {
-  isParseRejection,
   relayGroupRefusal,
   relayStorePathRefusal,
+  relayTextFailure,
   subcommandOf,
 } from '../core/forward-relay.ts'
 import {
-  OpenspecCallError,
+  isTextFailure,
   type OpenspecResult,
   type OpenspecStatusEntry,
   openspecStoreList,
+  OpenspecTextFailure,
   passthroughOpenspec,
   type PostCondition,
   type WrappedCall,
@@ -376,23 +377,10 @@ function printFailure(ctx: CommandContext, payload: { status: OpenspecStatusEntr
   return EXIT.failure
 }
 
-/**
- * Relay the binary's own parse rejection (the `forward`-row contract, design
- * decision 1). Every subcommand here threads `--json` unconditionally (module
- * header), so a rejection — which the binary answers on stderr in plain text,
- * before it reaches its JSON renderer — surfaces as unparseable stdout; it is
- * the user's answer, never a cospec bug. A rejection of `--store-path` is
- * answered with cospec's redirect.
- */
-function relayParseRejection(ctx: CommandContext, result: OpenspecResult): number {
-  const refused = relayStorePathRefusal(result, ctx.flags.json)
-  if (refused !== undefined) return refused
-  if (result.stderr.length > 0) process.stderr.write(result.stderr)
-  return EXIT.failure
-}
-
 /** A wrapped-call violation (deny-list, disallowed exit code, bad post-condition) — a cospec bug, not a user error. */
 function printCallError(ctx: CommandContext, err: unknown): number {
+  // A read the binary answered in text (the registry a post-condition lists) is its answer.
+  if (err instanceof OpenspecTextFailure) return relayTextFailure(err.result)
   const message = err instanceof Error ? err.message : String(err)
   if (ctx.flags.json) {
     process.stdout.write(
@@ -419,12 +407,11 @@ async function runSetupOrRegister(
       expect: { postCondition: mutationPostCondition() },
     })
   } catch (err) {
-    if (err instanceof OpenspecCallError && isParseRejection(err.result))
-      return relayParseRejection(ctx, err.result)
     return printCallError(ctx, err)
   }
   const refused = relayStorePathRefusal(result, ctx.flags.json)
   if (refused !== undefined) return refused
+  if (isTextFailure(result)) return relayTextFailure(result)
   const payload = spellPayload(JSON.parse(result.stdout) as MutationPayload, result.exitCode !== 0)
   if (result.exitCode !== 0) return printFailure(ctx, payload)
 
@@ -445,12 +432,11 @@ async function runCleanup(
       expect: { postCondition: cleanupPostCondition(ctx.cwd, sub === 'remove') },
     })
   } catch (err) {
-    if (err instanceof OpenspecCallError && isParseRejection(err.result))
-      return relayParseRejection(ctx, err.result)
     return printCallError(ctx, err)
   }
   const refused = relayStorePathRefusal(result, ctx.flags.json)
   if (refused !== undefined) return refused
+  if (isTextFailure(result)) return relayTextFailure(result)
   const payload = spellPayload(JSON.parse(result.stdout) as CleanupPayload, result.exitCode !== 0)
   if (result.exitCode !== 0) return printFailure(ctx, payload)
   printCleanup(ctx, sub === 'remove' ? 'Removed store' : 'Unregistered store', payload)
@@ -465,12 +451,11 @@ async function runList(ctx: CommandContext, rawArgs: string[]): Promise<number> 
       expect: { postCondition: listPostCondition },
     })
   } catch (err) {
-    if (err instanceof OpenspecCallError && isParseRejection(err.result))
-      return relayParseRejection(ctx, err.result)
     return printCallError(ctx, err)
   }
   const refused = relayStorePathRefusal(result, ctx.flags.json)
   if (refused !== undefined) return refused
+  if (isTextFailure(result)) return relayTextFailure(result)
   const payload = spellPayload(JSON.parse(result.stdout) as ListPayload, result.exitCode !== 0)
   if (ctx.flags.json) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
@@ -496,12 +481,11 @@ async function runDoctor(ctx: CommandContext, rawArgs: string[]): Promise<number
       expect: { postCondition: doctorPostCondition },
     })
   } catch (err) {
-    if (err instanceof OpenspecCallError && isParseRejection(err.result))
-      return relayParseRejection(ctx, err.result)
     return printCallError(ctx, err)
   }
   const refused = relayStorePathRefusal(result, ctx.flags.json)
   if (refused !== undefined) return refused
+  if (isTextFailure(result)) return relayTextFailure(result)
   const payload = spellPayload(JSON.parse(result.stdout) as DoctorPayload, result.exitCode !== 0)
   if (ctx.flags.json) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)

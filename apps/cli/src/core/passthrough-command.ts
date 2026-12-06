@@ -48,8 +48,6 @@ export interface PassthroughCommandOptions {
    * never runs root selection for them.
    */
   spawnInRoot?: boolean
-  /** Upstream renders this command's failures as text under `--json`; see `PassthroughOptions.textFailure`. */
-  textFailure?: boolean
   /**
    * Thread `--json` onto the wrapped call whatever the invocation's own mode,
    * for a command that builds its human answer from the binary's document
@@ -116,7 +114,7 @@ export async function callPassthrough(
           threaded: [...(withJson ? ['--json'] : []), ...color, ...store],
           args: opts.args,
         },
-        { cwd, expect: opts.expect, textFailure: opts.textFailure === true },
+        { cwd, expect: opts.expect },
       ),
     )
   const result = await spawn(json)

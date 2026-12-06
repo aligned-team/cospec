@@ -57,6 +57,7 @@ import {
   type OpenspecStatusEntry,
   passthroughOpenspec,
   type PostCondition,
+  rejectTextFailure,
   resolveOpenspec,
   type Root,
   satisfiesOpenspecRange,
@@ -517,6 +518,7 @@ async function resolvableArtifactIds(root: Root): Promise<Set<string>> {
     { command: ['schemas'], threaded: ['--json', ...root.storeArgs] },
     { cwd: root.cwd, expect: { exitCodes: [0, 1] } },
   )
+  rejectTextFailure(result)
   if (result.exitCode !== 0) throw new Error(`exited ${result.exitCode}`)
   const listing: unknown = JSON.parse(result.stdout)
   if (!Array.isArray(listing)) throw new Error('did not list schemas as an array')
@@ -891,6 +893,8 @@ export async function checkOpenspecRelationship(
         expect: { exitCodes: [0, 1], postCondition: doctorReportPostCondition },
       },
     )
+    // A failure the binary answered in text has no report: its reason is the finding.
+    rejectTextFailure(result)
     foldWrappedStderr(result.stderr, findings)
     const parsed = JSON.parse(result.stdout) as RelationshipReport
     delegated = spellReport(
@@ -942,6 +946,8 @@ export async function checkOpenspecRelationship(
       { command: ['store', 'doctor'], threaded: ['--json'], args: [root.store!] },
       { cwd: root.cwd, expect: { exitCodes: [0, 1] } },
     )
+    // A failure the binary answered in text has no document to read; its reason is the finding.
+    rejectTextFailure(result)
     const parsed = JSON.parse(result.stdout) as { stores?: OpenspecStoreDoctorEntry[] }
     const entry = parsed.stores?.find((s) => s.id === root.store)
     if (entry !== undefined) {

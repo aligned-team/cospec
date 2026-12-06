@@ -435,17 +435,47 @@ that a trailing copy is rejected everywhere but `show` does not hold, and
 the shared runner. It reuses the version-asserted spawn, enforces a
 `RunExpectation` (an exit-code allow-list defaulting to `[0, 1]`, a stdout
 deny-list, and an optional post-condition), and — this is the invariant that
-makes passthroughs safe for `--json` callers — **guarantees exactly one JSON
-document on stdout**, mirroring OpenSpec's own
-`status:[{severity,code,message,fix?}]` failure shape. It never throws past a
-`--json` boundary; a violation becomes exit 1 with that envelope, not a stack
-trace that corrupts a machine reader. A deny-list trip or a disallowed exit code
-raises `OpenspecCallError` (a cospec bug, not a user error). One declared
-exception: a call marked `textFailure` (`templates`, whose upstream action
-renders every failure with `failWithError(error)` and no JSON option) that fails
-with nothing on stdout is the binary's own answer, relayed as it is — stderr
-text, exit 1, no document; its success still owes one document, and a failure
-that printed anything on stdout must still parse as one.
+makes passthroughs safe for `--json` callers — **never lets a call that printed
+anything but one JSON document pass as an answer**, mirroring OpenSpec's own
+`status:[{severity,code,message,fix?}]` failure shape. A violation never reaches
+a machine reader as a stack trace or a half document: a deny-list trip or a
+disallowed exit code raises `OpenspecCallError` (a cospec bug, not a user
+error). One general rule, with no per-command opt-in, covers **every caller that
+asks the binary for `--json`** — the passthroughs, and the native commands that
+delegate one call (`list`, `status`, `view`, `validate`, `archive`, `sync-specs`
+and `apply` through their revalidation, `new`, `instructions`, `doctor`,
+`store`, root selection's registry read): a call that exits non-zero with
+nothing on stdout and a diagnostic on stderr (`isTextFailure`) is the binary's
+own plain error (`schema which --json` with no name, commander's parse
+rejection, `templates`' `failWithError`), and is relayed as it printed — its
+stderr text with any remedy spelled `cospec` through the allowlist, the same
+stream, exit 1, no document (`relayTextFailure` in `core/forward-relay.ts`, the
+one helper that prints it).
+
+Two front doors carry the rule. `passthroughOpenspec` returns the failure as a
+result, whatever post-condition the caller declared for its document, and the
+caller relays it (`relayRespelled`) or, when it goes on to parse the document,
+throws it with `rejectTextFailure`. `runOpenspecJson` is `runOpenspec` for a
+call cospec makes with `--json` and parses; it throws `OpenspecTextFailure`
+before any exit-code or post-condition check. An `OpenspecTextFailure` that no
+command handled itself is relayed by `cli.ts`, and its message is the binary's
+reason, so a caller that folds an error into a finding (`doctor`) reports the
+reason too. A raw `runOpenspec` or `spawnOpenspec` is never handed a `--json`
+argv (`test/unit/core/json-callers.test.ts`). Two callers keep their own shape
+on purpose: `__complete` is silent on every failure by contract, and `doctor`
+reports the binary's reason as a finding inside its own report (it never exits
+on it). `new` relays the wrapped call's text failure like every other caller;
+its own refusals, and a refusal the binary answers with a document, keep
+cospec's refusal shape.
+
+What the three signals (non-zero exit, empty stdout, text on stderr) cannot do
+is tell a refusal from a crash: an uncaught exception has exactly that shape,
+and is relayed as the binary printed it — its stack trace on stderr, exit 1 — as
+bare `openspec` shows it. What they do rule out stay violations: an exit-0
+answer without the expected document (OpenSpec aborts with exit 0, so an exit
+code alone proves nothing), a success that is not one document, a failure that
+printed stdout which is not one document, and a failure that said nothing on
+either stream.
 
 `core/passthrough-command.ts` layers the command-level wiring on top: it
 resolves the operating `Root`, threads the three global flags every wrapped call

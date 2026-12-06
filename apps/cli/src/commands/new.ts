@@ -26,8 +26,14 @@ import {
 } from '../core/change.ts'
 import { flagValue, hasFlag, type ParsedArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
+import { relayTextFailure } from '../core/forward-relay.ts'
 import type { OpenspecResult } from '../core/openspec.ts'
-import { OpenspecCallError, runOpenspec, threadedArgv } from '../core/openspec.ts'
+import {
+  OpenspecCallError,
+  OpenspecTextFailure,
+  runOpenspecJson,
+  threadedArgv,
+} from '../core/openspec.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { resolveRoot } from '../core/root.ts'
 import { COSPEC_TYPES, getTypeInfo } from '../core/schema-compose.ts'
@@ -368,7 +374,7 @@ export async function run(ctx: CommandContext, user: UserSchemaHome = {}): Promi
   if (goal !== undefined) args.push('--goal', goal)
   let wrapped: WrappedChange
   try {
-    const result = await runOpenspec(threadedArgv(['new', 'change'], root.storeArgs, args), {
+    const result = await runOpenspecJson(threadedArgv(['new', 'change'], root.storeArgs, args), {
       cwd: root.cwd,
       expect: {
         exitCodes: [0],
@@ -389,6 +395,10 @@ export async function run(ctx: CommandContext, user: UserSchemaHome = {}): Promi
     wrapped = wrappedDocument(result.stdout)!
     type = readOpenspecYaml(`${changesDir(base)}/${slug}`)!.schema
   } catch (err) {
+    // A failure the binary answered in text (nothing on stdout) is its answer, relayed as it
+    // printed it. cospec's own refusals, and a refusal the binary answers with a document, stay
+    // below.
+    if (err instanceof OpenspecTextFailure) return relayTextFailure(err.result)
     if (!(err instanceof OpenspecCallError)) return refuse((err as Error).message, flags.json)
     // A post-condition failure (exit 0) keeps cospec's own account of it.
     // The binary's config warnings precede a refusal it answers with a

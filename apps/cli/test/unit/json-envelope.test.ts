@@ -370,6 +370,22 @@ describe('workset open: the read-only pre-flight on a terminal', () => {
     expect(spawned.stderr).toBe(refusal.stderr)
   })
 
+  test('a pre-flight list the binary answers in text is answered through the piped call', async () => {
+    const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
+    const listFailure = { stderr: 'Error: the worksets file went away\n', exitCode: 1 }
+    const { value, spawned } = await stubbed(
+      (argv) => (argv[1] === 'list' ? listFailure : refusal),
+      () => open(ctxFor('/repo'), ['nope'], { interactive: true }),
+    )
+    expect(spawned.handovers).toEqual([])
+    expect(spawned.piped).toEqual([
+      ['workset', 'list', '--json'],
+      ['workset', 'open', 'nope'],
+    ])
+    expect(value).toBe(1)
+    expect(spawned.stderr).toBe(refusal.stderr)
+  })
+
   test('a workset with no member folder on this machine is answered piped', async () => {
     const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
     const list = { worksets: [{ name: 'w1', members: [{ name: 'm', path: '/no/such/dir' }] }] }

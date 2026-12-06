@@ -555,6 +555,13 @@ describe('status --all (OpenSpec 1.11 parity)', () => {
     expect(JSON.parse(r.out)).toEqual({
       changes: [],
       root: null,
+      status: [
+        {
+          severity: 'error',
+          code: 'change_error',
+          message: 'The --all and --change options are mutually exclusive.',
+        },
+      ],
       error: 'The --all and --change options are mutually exclusive.',
     })
   })

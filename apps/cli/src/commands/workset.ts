@@ -26,7 +26,12 @@ import {
 import { preloadedArgv } from '../core/handover-preload.ts'
 import { isInteractive } from '../core/interactive.ts'
 import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
-import { passthroughOpenspec, resolveOpenspec, spawnOpenspec } from '../core/openspec.ts'
+import {
+  isTextFailure,
+  passthroughOpenspec,
+  resolveOpenspec,
+  spawnOpenspec,
+} from '../core/openspec.ts'
 import { respellLines } from '../core/remedies.ts'
 import { assertInvocationDirectory } from '../core/root.ts'
 
@@ -142,6 +147,8 @@ async function openIsRefused(ctx: CommandContext, name: string): Promise<boolean
       },
     },
   )
+  // A list the binary answered in text has no document: the piped `workset open` relays its words.
+  if (isTextFailure(result)) return true
   const list = JSON.parse(result.stdout) as WorksetList
   if (result.exitCode !== 0 || statusOf(list).some((d) => d.severity === 'error')) return true
   const workset = list.worksets.find((w) => w.name === name)

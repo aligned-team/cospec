@@ -29,8 +29,8 @@ const COMMANDER_REFUSAL = new RegExp(
  * `COMMANDER_REFUSAL` shape — unknown option, missing value, missing required
  * argument, too many arguments, …) or the `--store-path` redirect, printed on
  * stderr with nothing on stdout. Both come before the binary's JSON renderer,
- * even with `--json` present, so a `--json` call sees them as unparseable
- * stdout.
+ * even with `--json` present, so a `--json` call sees them as a failure with
+ * no document (`isTextFailure`), which the passthrough relays.
  */
 export function isParseRejection(result: {
   readonly stdout: string

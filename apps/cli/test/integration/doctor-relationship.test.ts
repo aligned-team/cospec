@@ -60,6 +60,91 @@ describe('cospec doctor — delegated openspec relationship health (WI-8)', () =
     expect(gitFinding?.message).toContain(STORE_ID)
   }, 30_000)
 
+  // A `store doctor --json` the binary answers in text (stderr only, exit 1) has no
+  // document to read: the finding carries the binary's reason, not a parse error.
+  test("a store doctor the binary fails in text reports the binary's reason", async () => {
+    const workspace = mkTempRepo()
+    const storeDir = join(workspace, 'store')
+    const xdg = join(workspace, 'xdg')
+    const env = { XDG_DATA_HOME: xdg, XDG_CONFIG_HOME: join(workspace, 'xdg-config') }
+    mkdirSync(join(storeDir, '.openspec-store'), { recursive: true })
+    writeFileSync(join(storeDir, '.openspec-store', 'store.yaml'), `version: 1\nid: ${STORE_ID}\n`)
+    mkdirSync(join(storeDir, 'openspec', 'changes', 'archive'), { recursive: true })
+    mkdirSync(join(storeDir, 'openspec', 'specs'), { recursive: true })
+    writeFileSync(join(storeDir, 'openspec', 'config.yaml'), 'schema: feat\n')
+    mkdirSync(join(xdg, 'openspec', 'stores'), { recursive: true })
+    writeFileSync(
+      join(xdg, 'openspec', 'stores', 'registry.yaml'),
+      `version: 1\nstores:\n  ${STORE_ID}:\n    backend:\n      type: git\n      local_path: ${storeDir}\n`,
+    )
+
+    const reason = 'Error: the store registry went away'
+    const out = await countingDoctor(
+      ['doctor', '--store', STORE_ID, '--json', '--cwd', workspace],
+      env,
+      {
+        textFailureFor: ['store', 'doctor'],
+        reason,
+      },
+    )
+    const parsed = JSON.parse(out.stdout) as DoctorJson
+    const finding = parsed.findings.find((f) => f.check === 'store-doctor')
+    expect(finding?.level).toBe('WARNING')
+    expect(finding?.message).toContain(reason)
+    expect(finding?.message).not.toContain('JSON Parse')
+    expect(finding?.message).not.toContain('did not emit a single parseable JSON document')
+  }, 30_000)
+
+  // The same rule for the other two delegated `--json` calls doctor makes: the relationship
+  // report (`doctor --json`) and the schema listing that `rules:` keys are checked against.
+  test("a relationship report the binary fails in text reports the binary's reason", async () => {
+    const dir = mkTempRepo()
+    mkdirSync(join(dir, 'openspec', 'changes', 'archive'), { recursive: true })
+    mkdirSync(join(dir, 'openspec', 'specs'), { recursive: true })
+    writeFileSync(join(dir, 'openspec', 'config.yaml'), 'schema: feat\n')
+    const reason = 'Error: the relationship report went away'
+    const out = await countingDoctor(
+      ['doctor', '--json', '--cwd', dir],
+      {},
+      {
+        textFailureFor: ['doctor'],
+        reason,
+      },
+    )
+    const finding = (JSON.parse(out.stdout) as DoctorJson).findings.find(
+      (f) => f.check === 'openspec-doctor',
+    )
+    expect(finding?.level).toBe('WARNING')
+    expect(finding?.message).toContain(reason)
+    expect(finding?.message).not.toContain('did not emit parseable JSON')
+    expect(finding?.message).not.toContain('did not emit a single parseable JSON document')
+  }, 30_000)
+
+  test("a schema listing the binary fails in text reports the binary's reason", async () => {
+    const dir = mkTempRepo()
+    mkdirSync(join(dir, 'openspec', 'changes', 'archive'), { recursive: true })
+    mkdirSync(join(dir, 'openspec', 'specs'), { recursive: true })
+    writeFileSync(
+      join(dir, 'openspec', 'config.yaml'),
+      'schema: feat\nrules:\n  proposal:\n    - x\n',
+    )
+    const reason = 'Error: the schema listing went away'
+    const out = await countingDoctor(
+      ['doctor', '--json', '--cwd', dir],
+      {},
+      {
+        textFailureFor: ['schemas'],
+        reason,
+      },
+    )
+    const finding = (JSON.parse(out.stdout) as DoctorJson).findings.find(
+      (f) => f.check === 'config' && f.message.includes('cannot check'),
+    )
+    expect(finding?.level).toBe('WARNING')
+    expect(finding?.message).toContain(reason)
+    expect(finding?.message).not.toContain('exited 1')
+  }, 30_000)
+
   test("a broken `references:` pointer surfaces openspec's reference diagnostic", async () => {
     const dir = mkTempRepo()
     mkdirSync(join(dir, 'openspec', 'changes', 'archive'), { recursive: true })
@@ -107,11 +192,13 @@ describe('cospec doctor — delegated openspec relationship health (WI-8)', () =
 
 /**
  * `cospec <argv>` in-process with `env` over the process environment,
- * counting the wrapped `doctor --json` calls it makes (each still runs).
+ * counting the wrapped `doctor --json` calls it makes (each still runs). A
+ * `fault` makes the wrapped call whose argv starts with its tokens fail in text.
  */
 async function countingDoctor(
   argv: string[],
   env: Record<string, string>,
+  fault?: { textFailureFor: string[]; reason: string },
 ): Promise<{ stdout: string; doctorCalls: number }> {
   let doctorCalls = 0
   let stdout = ''
@@ -123,6 +210,13 @@ async function countingDoctor(
   Bun.spawn = (cmd: string[], opts: unknown) => {
     const args = fromBinPath(cmd).slice(2)
     if (args[0] === 'doctor' && args.includes('--json')) doctorCalls++
+    // The wrapped call `fault` names answers in text: nothing on stdout, a reason on stderr, exit 1.
+    if (fault !== undefined && fault.textFailureFor.every((token, i) => args[i] === token))
+      return {
+        stdout: new Response('').body,
+        stderr: new Response(`${fault.reason}\n`).body,
+        exited: Promise.resolve(1),
+      } as never
     return originalSpawn(cmd, opts as never)
   }
   process.stdout.write = ((chunk: unknown) => {

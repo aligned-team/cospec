@@ -6,6 +6,7 @@ import type { ReferenceEntry } from './instructions-render.ts'
 import { type DrawTarget, noRedrawEnv } from './interactive.ts'
 import { extractEmbeddedOpenspec } from './openspec-embedded.ts'
 import { readdirPreload } from './readdir-preload.ts'
+import { respellRemedies } from './remedies.ts'
 
 /**
  * The exact `@fission-ai/openspec` version this repo pins for dev/CI (the
@@ -114,6 +115,21 @@ export class OpenspecCallError extends Error {
     super(message)
     this.name = 'OpenspecCallError'
     this.result = result
+  }
+}
+
+/**
+ * A wrapped `--json` call the binary answered in text: exit 1, nothing on
+ * stdout, its reason on stderr (`isTextFailure`). The message is that reason,
+ * its remedies spelled through cospec, so anywhere that prints a thrown
+ * error's message prints the binary's reason and not a wrapper error; the
+ * command-level answer is `relayTextFailure`, which `cli.ts` applies to one
+ * that no command handled itself.
+ */
+export class OpenspecTextFailure extends OpenspecCallError {
+  constructor(result: OpenspecResult) {
+    super(respellRemedies(result.stderr.trim()), result)
+    this.name = 'OpenspecTextFailure'
   }
 }
 
@@ -444,25 +460,52 @@ export function wrappedCallLabel(args: readonly string[]): string {
 }
 
 /**
+ * Enforce `expect` over a finished call: the exit-code allow-list and stdout
+ * deny-list, then the (possibly async) post-condition. Throws `OpenspecCallError`.
+ */
+async function enforceRun(
+  args: readonly string[],
+  result: OpenspecResult,
+  expect: RunExpectation,
+): Promise<void> {
+  const label = wrappedCallLabel(args)
+  enforceExpectation(label, result, expect)
+  if (expect.postCondition) {
+    const outcome = await expect.postCondition(result)
+    if (outcome === false || typeof outcome === 'string')
+      throw new OpenspecCallError(
+        typeof outcome === 'string' ? outcome : `${label} post-condition failed`,
+        result,
+      )
+  }
+}
+
+/**
  * The wrapped-call front door (DESIGN §1). Asserts the version, spawns the
  * bundled binary, and enforces the declared expectations. Throws
- * `OpenspecCallError` on any violation.
+ * `OpenspecCallError` on any violation. A call that asks the binary for
+ * `--json` goes through `runOpenspecJson` (or `passthroughOpenspec`) instead,
+ * never through here.
  */
 export async function runOpenspec(args: string[], opts: RunOptions): Promise<OpenspecResult> {
   const result = await spawnOpenspec(args, opts.cwd, { preload: opts.preload, input: opts.input })
-  const expect = opts.expect
-  if (expect) {
-    const label = wrappedCallLabel(args)
-    enforceExpectation(label, result, expect)
-    if (expect.postCondition) {
-      const outcome = await expect.postCondition(result)
-      if (outcome === false || typeof outcome === 'string')
-        throw new OpenspecCallError(
-          typeof outcome === 'string' ? outcome : `${label} post-condition failed`,
-          result,
-        )
-    }
-  }
+  if (opts.expect) await enforceRun(args, result, opts.expect)
+  return result
+}
+
+/**
+ * `runOpenspec` for a call cospec makes with `--json` and parses (a typed
+ * read, a delegated validation). A failure the binary answers in text
+ * (`isTextFailure` at exit 1, the one code its plain errors carry) has no
+ * document to parse and is no wrapped-call violation: it throws
+ * `OpenspecTextFailure` before any exit-code or post-condition check, which
+ * the command relays (`relayTextFailure`) as the binary's own answer. Every
+ * other outcome is `runOpenspec`'s.
+ */
+export async function runOpenspecJson(args: string[], opts: RunOptions): Promise<OpenspecResult> {
+  const result = await spawnOpenspec(args, opts.cwd, { preload: opts.preload, input: opts.input })
+  if (result.exitCode === 1 && isTextFailure(result)) throw new OpenspecTextFailure(result)
+  if (opts.expect) await enforceRun(args, result, opts.expect)
   return result
 }
 
@@ -586,7 +629,10 @@ export class StoreRegistryError extends OpenspecCallError {
  */
 export async function openspecStoreList(cwd: string): Promise<StoreListJson> {
   const label = wrappedCallLabel(['store', 'ls', '--json'])
-  const res = await runOpenspec(['store', 'ls', '--json'], { cwd, expect: { exitCodes: [0, 1] } })
+  const res = await runOpenspecJson(['store', 'ls', '--json'], {
+    cwd,
+    expect: { exitCodes: [0, 1] },
+  })
   let parsed: Partial<StoreListJson>
   try {
     parsed = JSON.parse(res.stdout) as Partial<StoreListJson>
@@ -737,7 +783,7 @@ export interface ArtifactInstructionsJson {
 
 async function runJson<T>(root: Root, command: string[], args: string[]): Promise<T> {
   const argv = threadedArgv(command, ['--json', ...root.storeArgs], args)
-  const res = await runOpenspec(argv, { cwd: root.cwd, expect: { exitCodes: [0] } })
+  const res = await runOpenspecJson(argv, { cwd: root.cwd, expect: { exitCodes: [0] } })
   try {
     return JSON.parse(res.stdout) as T
   } catch {
@@ -795,7 +841,7 @@ export async function openspecApplyInstructions(
   )
   const label = wrappedCallLabel(argv)
   let answer: ApplyInstructionsPayload | undefined
-  const result = await runOpenspec(argv, {
+  const result = await runOpenspecJson(argv, {
     cwd: root.cwd,
     expect: {
       exitCodes: [0, 1],
@@ -867,6 +913,35 @@ export function isOpenspecErrorStatus(body: unknown): boolean {
 }
 
 /**
+ * True when a call failed the way the binary reports a plain error: a non-zero
+ * exit, nothing on stdout and a diagnostic on stderr (`schema which` with no
+ * name, commander's parse rejection, `templates`' `failWithError`). Whitespace-only
+ * streams count as empty. These three signals cannot tell a refusal from a
+ * crash: an uncaught exception is the same shape (exit 1, a stack trace on
+ * stderr, nothing on stdout), and it is relayed exactly as the binary printed
+ * it, as bare `openspec` shows it. What they do rule out is the other two ways
+ * a call can go wrong, which stay wrapped-call violations: an exit-0 answer
+ * without the expected document (OpenSpec aborts with exit 0, so an exit code
+ * alone proves nothing) and a failure that said nothing on either stream.
+ */
+export function isTextFailure(
+  result: Pick<OpenspecResult, 'exitCode' | 'stdout' | 'stderr'>,
+): boolean {
+  return result.exitCode !== 0 && result.stdout.trim() === '' && result.stderr.trim() !== ''
+}
+
+/**
+ * `result` itself, unless the binary answered it in text (`isTextFailure`), in
+ * which case it throws `OpenspecTextFailure` for the command to relay. For a
+ * caller that goes on to parse the document and so has no use for a result
+ * that carries none.
+ */
+export function rejectTextFailure(result: OpenspecResult): OpenspecResult {
+  if (isTextFailure(result)) throw new OpenspecTextFailure(result)
+  return result
+}
+
+/**
  * Enforce the one-JSON-doc invariant for a `--json` passthrough call (pure,
  * extracted for testing). Throws `OpenspecCallError` when stdout does not
  * parse as a single JSON document — a passthrough call must never hand the
@@ -874,18 +949,14 @@ export function isOpenspecErrorStatus(body: unknown): boolean {
  * failure envelope while the raw exit code was 0, the returned result's
  * `exitCode` is normalized to 1 so cospec's own exit-code contract holds;
  * this never throws past a well-formed openspec-reported failure — the
- * failure body IS the one JSON document, which is the point. With
- * `textFailure`, a failed call (non-zero exit) that printed nothing on stdout
- * is relayed as it is: that is the binary's own answer, not a violation.
+ * failure body IS the one JSON document, which is the point. A failure the
+ * binary answered in text (`isTextFailure`) is its own answer, not a
+ * violation, and is returned as it is for the caller to relay; a success that
+ * is not one document, a failure that printed stdout which is not one
+ * document, and a failure that said nothing on either stream still throw.
  */
-export function enforcePassthroughJson(
-  label: string,
-  result: OpenspecResult,
-  textFailure = false,
-): OpenspecResult {
-  // A command whose upstream action renders every failure as text (see
-  // `PassthroughOptions.textFailure`) answers a failure with stderr only.
-  if (textFailure && result.exitCode !== 0 && result.stdout === '') return result
+export function enforcePassthroughJson(label: string, result: OpenspecResult): OpenspecResult {
+  if (isTextFailure(result)) return result
   let body: unknown
   try {
     body = JSON.parse(result.stdout)
@@ -910,14 +981,6 @@ export interface PassthroughOptions extends SpawnShape {
    * to relay verbatim. `denyStdout`/`postCondition` still apply.
    */
   expect?: RunExpectation
-  /**
-   * The wrapped command's upstream action renders its failures as text even
-   * under `--json` (`templates`: `failWithError(error)` with no JSON option),
-   * so a failed call with nothing on stdout is its answer, relayed as it is.
-   * A success still owes one JSON document, and a failure that printed
-   * anything on stdout must still parse as one.
-   */
-  textFailure?: boolean
 }
 
 /**
@@ -999,7 +1062,13 @@ export async function passthroughOpenspec(
   opts: PassthroughOptions,
 ): Promise<OpenspecResult> {
   const argv = threadedArgv(call.command, call.threaded ?? [], call.args)
+  const asksJson = call.threaded?.includes('--json') === true
   const expect: RunExpectation = { exitCodes: [0, 1], ...opts.expect }
+  // A caller's post-condition describes a document; a failure the binary answered
+  // in text has none, and is no violation of it (`isTextFailure`).
+  const documentCondition = expect.postCondition
+  if (asksJson && documentCondition !== undefined)
+    expect.postCondition = (res) => isTextFailure(res) || documentCondition(res)
   const raw = await runOpenspec(argv, {
     cwd: opts.cwd,
     expect,
@@ -1007,6 +1076,6 @@ export async function passthroughOpenspec(
     input: opts.input,
   })
   const result = { ...raw, stderr: stripSuppressedStderr(raw.stderr) }
-  if (call.threaded?.includes('--json') !== true) return result
-  return enforcePassthroughJson(wrappedCallLabel(argv), result, opts.textFailure === true)
+  if (!asksJson) return result
+  return enforcePassthroughJson(wrappedCallLabel(argv), result)
 }
