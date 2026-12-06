@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path'
 
 import { isBrokenPipe } from './broken-pipe.ts'
+import { bunIsolationFlags } from './bun-isolation.ts'
 import type { ReferenceEntry } from './instructions-render.ts'
 import { type DrawTarget, noRedrawEnv } from './interactive.ts'
 import { extractEmbeddedOpenspec } from './openspec-embedded.ts'
@@ -257,6 +258,24 @@ export function buildWrappedSpawnEnv(
 }
 
 /**
+ * The argv of a piped wrapped call: the current executable as Bun, the readdir
+ * preload first, an optional second preload, `bunIsolationFlags`, then the
+ * binary with `--no-color` and `args`.
+ */
+export function wrappedBunArgv(args: string[], preload?: string): string[] {
+  return [
+    process.execPath,
+    '--preload',
+    readdirPreload(),
+    ...(preload === undefined ? [] : ['--preload', preload]),
+    ...bunIsolationFlags(),
+    openspecBin(),
+    '--no-color',
+    ...args,
+  ]
+}
+
+/**
  * Raw spawn — no version assertion, no expectation enforcement.
  *
  * The interpreter is the CURRENT executable, not a `bun` looked up on $PATH:
@@ -267,18 +286,17 @@ export function buildWrappedSpawnEnv(
  *
  * The readdir preload runs first on every call, so the binary lists directories
  * in Node's order (`readdir-preload.ts`).
+ *
+ * Bun also reads `.env` files and `bunfig.toml` from the call's working
+ * directory — the project's — which Node never does; `bunIsolationFlags` turns
+ * both off, after the preloads (`bun-isolation.ts`).
  */
 async function spawnRaw(
   args: string[],
   cwd: string,
   shape: SpawnShape = {},
 ): Promise<OpenspecResult> {
-  const preload = [
-    '--preload',
-    readdirPreload(),
-    ...(shape.preload === undefined ? [] : ['--preload', shape.preload]),
-  ]
-  const proc = Bun.spawn([process.execPath, ...preload, openspecBin(), '--no-color', ...args], {
+  const proc = Bun.spawn(wrappedBunArgv(args, shape.preload), {
     cwd,
     stdin: shape.input === undefined ? 'ignore' : 'pipe',
     stdout: 'pipe',

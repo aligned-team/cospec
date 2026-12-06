@@ -116,8 +116,14 @@ replacement, with compatibility upheld. Three rules keep the boundary solid:
 - **Resolved by path, never `$PATH`.** cospec looks for a project-local install
   first, falls back to an embedded copy bundled into the compiled binary, and
   always spawns by resolved path with a fixed working directory — never whatever
-  happens to be on your shell's `$PATH`. You get the same OpenSpec behavior
-  regardless of what else is installed on the machine.
+  happens to be on your shell's `$PATH`. The project-local install is looked for
+  in the directory containing the cospec executable and in the directory you run
+  cospec from (and its parents), so a project that installed
+  `@fission-ai/openspec` itself gets that copy, by design; it is the one thing
+  in the invocation directory that chooses what cospec runs (see
+  [The process environment](/reference/configuration#the-process-environment)
+  for everything else, which chooses nothing). Without one, you get the same
+  OpenSpec behavior regardless of what else is installed on the machine.
 - **Version-asserted before every session.** See the pin above — cospec refuses
   to drive a binary outside the accepted range rather than silently behaving
   unpredictably against it.

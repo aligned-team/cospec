@@ -15,6 +15,10 @@
 # tip's documented suppression) is set so the run never looks at a host shell file.
 set -euo pipefail
 
+# The repository root, whatever the caller's directory: the empty bunfig lives there. The three Bun
+# flags (`--no-env-file`, `--config`, `--no-install`) keep this run's directory from configuring it
+# (a `.env`, `bunfig.toml` or `.npmrc` there).
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 empty_home="$(mktemp -d "${TMPDIR:-/tmp}/cospec-generate-home.XXXXXX")"
 trap 'rm -rf "$empty_home"' EXIT
 
@@ -27,4 +31,4 @@ env -u ZSH -u ZSH_CUSTOM \
   XDG_STATE_HOME="$empty_home" \
   XDG_CACHE_HOME="$empty_home" \
   OPENSPEC_NO_COMPLETIONS=1 \
-  bun run apps/cli/src/index.ts -- "$@"
+  bun --no-env-file --config="${repo_root}/bunfig.empty.toml" --no-install run apps/cli/src/index.ts -- "$@"

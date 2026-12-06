@@ -488,7 +488,16 @@ jobs:
         run: |
           OUT=cospec
           if [[ "${TARGET}" == bun-windows-* ]]; then OUT=cospec.exe; fi
-          bun build --compile --target="${TARGET}" src/index.ts --outfile "$OUT"
+          # The --no-compile-autoload-* flags keep the shipped binary from reading `.env` and
+          # `bunfig.toml` from the directory it runs in (a project's): cospec's environment and
+          # configuration are exactly what the invoking shell passed. Every target carries all four
+          # (test/unit/compile-autoload-flags.test.ts scans for it).
+          bun build --compile --target="${TARGET}" \
+            --no-compile-autoload-dotenv \
+            --no-compile-autoload-bunfig \
+            --no-compile-autoload-tsconfig \
+            --no-compile-autoload-package-json \
+            src/index.ts --outfile "$OUT"
 
       # Only the linux-x64 (gnu) leg actually executes the compiled binary:
       # ubuntu-latest is glibc, and the musl build does NOT run there (it is

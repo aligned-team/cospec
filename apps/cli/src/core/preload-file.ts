@@ -1,10 +1,11 @@
 // The files Bun preloads ahead of the wrapped binary (`--preload <file>`): the
 // readdir preload on every wrapped call (`readdir-preload.ts`) and the handover
-// preload wherever the binary may prompt (`handover-preload.ts`). Each is plain
-// JavaScript cospec writes content-addressed to its cache, or — when that
-// directory cannot be written — to a directory of this process's own under the
-// temp dir, removed when the process exits, so a read-only cache never stops a
-// wrapped call.
+// preload wherever the binary may prompt (`handover-preload.ts`) — and the empty
+// bunfig the wrapped Bun reads instead of the project's (`bun-isolation.ts`).
+// Each is a small file cospec writes content-addressed to its cache, or — when
+// that directory cannot be written — to a directory of this process's own under
+// the temp dir, removed when the process exits, so a read-only cache never stops
+// a wrapped call.
 
 import { createHash } from 'node:crypto'
 import {
@@ -21,12 +22,12 @@ import { join } from 'node:path'
 
 import { cacheRoot } from './openspec-embedded.ts'
 
-/** One preload: what it is called, how Bun loads it, and its source. */
+/** One file Bun is handed: what it is called, how Bun loads it, and its source. */
 export interface PreloadFile {
   /** The file name's stem, e.g. `handover-preload`; the content digest follows it. */
   stem: string
-  /** `mjs` for an ES module, `cjs` for CommonJS. */
-  extension: 'mjs' | 'cjs'
+  /** `mjs` for an ES module, `cjs` for CommonJS, `toml` for a bunfig. */
+  extension: 'mjs' | 'cjs' | 'toml'
   source: string
 }
 

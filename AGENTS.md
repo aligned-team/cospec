@@ -316,7 +316,26 @@ filesystem/JSON post-conditions, never exit codes alone (OpenSpec aborts with
 exit 0). Every spawn of it — piped (`spawnRaw`) or a handover (`preloadedArgv`)
 — runs behind the readdir preload (`core/readdir-preload.ts`), first on the
 argv, so it lists directories in Node's order; a new spawn path goes through one
-of those two. See docs/architecture.md.
+of those two. Those two also append `bunIsolationFlags()`
+(`core/bun-isolation.ts`: `--no-env-file`,
+`--config=<an empty cospec-written bunfig>` and `--no-install`) after the
+preloads, because Bun otherwise loads the project's `.env` files and
+`bunfig.toml` (a `preload` is code execution) from the working directory, and
+installs an unresolved import from the registry the project's `.npmrc` names and
+runs it — none of which the binary under Node does. cospec's environment is
+exactly what the shell passed: every `bun build --compile` passes all four
+`--no-compile-autoload-{dotenv,bunfig,tsconfig,package-json}` flags, and every
+source run of the entry (`mise run cospec`, `scripts/generate-self`, the eval
+and bench spawns, and every test through `entryArgv` in
+`test/fixtures/support.ts`) passes the three runtime flags with
+`bunfig.empty.toml`; `test/unit/compile-autoload-flags.test.ts` fails on any
+that omits them, a test spawn included. The one thing in the invocation
+directory that chooses what cospec runs is a project's own
+`node_modules/@fission-ai/openspec` (any parent too), resolved before the
+embedded copy by design (docs/architecture.md owns the order). Starting the npm
+launcher under Bun (`bun path/to/cospec.js`) is a residual no cospec code can
+close. Never scrub `process.env` after startup instead. See
+docs/architecture.md.
 
 **Home-scoped writes** — cospec writes under the user's home only through
 `cospec completion install|uninstall` (the script, plus one rc block bracketed

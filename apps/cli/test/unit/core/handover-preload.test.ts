@@ -11,11 +11,14 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
 import {
   HANDOVER_PRELOAD_SOURCE,
   handoverPreload,
+  preloadedArgv,
   writeHandoverPreloadInto,
 } from '../../../src/core/handover-preload.ts'
+import { readdirPreload } from '../../../src/core/readdir-preload.ts'
 
 describe('writeHandoverPreloadInto', () => {
   test('writes the source at a content-addressed path, and nothing else', () => {
@@ -162,4 +165,22 @@ describe('the preload ignores a console write whose reader has gone, as Node doe
       ])
       expect({ stdout, stderr }).toEqual({ stdout: 'still alive\nrc=7\n', stderr: '' })
     }, 10_000)
+})
+
+describe('preloadedArgv', () => {
+  // The config handovers and `workset open` run the binary under the executable's Bun in the
+  // working directory, which Bun reads `.env` files and `bunfig.toml` from unless told not to.
+  test('carries the runtime flags after both preloads, the readdir preload first', () => {
+    expect(preloadedArgv('/bin/openspec.js', ['config', 'edit'])).toEqual([
+      process.execPath,
+      '--preload',
+      readdirPreload(),
+      '--preload',
+      handoverPreload(),
+      ...bunIsolationFlags(),
+      '/bin/openspec.js',
+      'config',
+      'edit',
+    ])
+  })
 })

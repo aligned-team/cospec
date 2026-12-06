@@ -50,7 +50,13 @@ import {
 } from '../../../apps/cli/src/core/rules/type-facts.ts'
 import type { Scenario } from '../scenarios/types.ts'
 import type { Arm } from './matrix.ts'
-import { openspecBin, readSandboxFile, sandboxExists, spawnIn } from './sandbox.ts'
+import {
+  cospecSourceArgv,
+  openspecBin,
+  readSandboxFile,
+  sandboxExists,
+  spawnIn,
+} from './sandbox.ts'
 
 export interface ResolvedChange {
   slug: string
@@ -345,16 +351,7 @@ async function schemaConformanceCounts(
   slug: string,
 ): Promise<ConformanceCounts | null> {
   const res = await spawnIn(
-    [
-      'bun',
-      'run',
-      join(repoRoot, 'apps/cli/src/index.ts'),
-      '--',
-      'validate',
-      slug,
-      '--strict',
-      '--json',
-    ],
+    cospecSourceArgv(repoRoot, ['validate', slug, '--strict', '--json']),
     sandbox,
   )
   return parseSchemaConformanceJson(res.stdout)
@@ -384,26 +381,14 @@ export async function schemaConformanceArchivedCounts(
 ): Promise<ConformanceCounts | null> {
   const scratch = await mkdtemp(join(tmpdir(), 'cospec-bench-archived-validate-'))
   try {
-    const init = await spawnIn(
-      ['bun', 'run', join(repoRoot, 'apps/cli/src/index.ts'), '--', 'init', '.', '--yes'],
-      scratch,
-    )
+    const init = await spawnIn(cospecSourceArgv(repoRoot, ['init', '.', '--yes']), scratch)
     if (init.exitCode !== 0) return null
 
     const dest = join(scratch, 'openspec/changes', change.slug)
     await cp(join(sandbox, change.dir), dest, { recursive: true })
 
     const res = await spawnIn(
-      [
-        'bun',
-        'run',
-        join(repoRoot, 'apps/cli/src/index.ts'),
-        '--',
-        'validate',
-        change.slug,
-        '--strict',
-        '--json',
-      ],
+      cospecSourceArgv(repoRoot, ['validate', change.slug, '--strict', '--json']),
       scratch,
     )
     return parseSchemaConformanceJson(res.stdout)
@@ -421,7 +406,7 @@ async function armNativeValidate(
 ): Promise<boolean> {
   const argv =
     arm === 'cospec'
-      ? ['bun', 'run', join(repoRoot, 'apps/cli/src/index.ts'), '--', 'validate', slug, '--strict']
+      ? cospecSourceArgv(repoRoot, ['validate', slug, '--strict'])
       : ['bun', 'run', openspecBin(repoRoot), '--', 'validate', slug, '--strict']
   const res = await spawnIn(argv, sandbox)
   return res.exitCode === 0

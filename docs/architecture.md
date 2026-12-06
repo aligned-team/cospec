@@ -33,22 +33,67 @@ cospec spawns OpenSpec; it never imports it.
   caught by re-hashing rather than only re-measuring. OpenSpec's built-in
   `schemas/` are not embedded: a cospec-managed project always has project-local
   `openspec/schemas/`, which wins OpenSpec's own resolution order. Either way
-  cospec spawns `<execPath> --preload <readdir-preload> <bin> <args>` (the
-  readdir preload below; a handover adds its own preload after it) under the
-  forced spawn environment, `WRAPPED_ENV` (`core/openspec.ts`) — a named,
-  exported contract of four keys, which supersedes any config-file opt-out
-  OpenSpec itself offers for the same settings: `--no-color`; `BUN_BE_BUN=1`
-  (the compiled binary is its own bun runtime); `OPENSPEC_TELEMETRY=0`, which
-  does double duty — it silences the first-run telemetry notice that would
-  otherwise print to stdout and corrupt every `--json` read, **and** it disables
-  OpenSpec's own per-command update check (`isCheckEnabled()` is wired into
-  every command, not just `init`/ `update`, and returns false when this is
-  `'0'`), keeping every wrapped spawn offline — removing this key does not just
-  re-enable a notice, it re-enables an outbound npm request on every single
-  wrapped call; `OPENSPEC_NO_COMPLETIONS=1`, which silences 1.10.0's stderr
-  shell-completion tip so a cospec user is never told to run a bare `openspec`
-  command. `cwd` is set to the target repo — never whatever happens to be on the
-  developer's `$PATH`.
+  cospec spawns
+  `<execPath> --preload <readdir-preload> --no-env-file --config=<empty-bunfig> --no-install <bin> <args>`
+  (the readdir preload below; a handover adds its own preload after it; the
+  three flags are the next bullet's) under the forced spawn environment,
+  `WRAPPED_ENV` (`core/openspec.ts`) — a named, exported contract of four keys,
+  which supersedes any config-file opt-out OpenSpec itself offers for the same
+  settings: `--no-color`; `BUN_BE_BUN=1` (the compiled binary is its own bun
+  runtime); `OPENSPEC_TELEMETRY=0`, which does double duty — it silences the
+  first-run telemetry notice that would otherwise print to stdout and corrupt
+  every `--json` read, **and** it disables OpenSpec's own per-command update
+  check (`isCheckEnabled()` is wired into every command, not just `init`/
+  `update`, and returns false when this is `'0'`), keeping every wrapped spawn
+  offline — removing this key does not just re-enable a notice, it re-enables an
+  outbound npm request on every single wrapped call;
+  `OPENSPEC_NO_COMPLETIONS=1`, which silences 1.10.0's stderr shell-completion
+  tip so a cospec user is never told to run a bare `openspec` command. `cwd` is
+  set to the target repo — never whatever happens to be on the developer's
+  `$PATH`.
+- **The working directory configures nothing.** A wrapped call runs in the
+  project's directory, and Bun reads `.env`, `.env.local` and `.env.<NODE_ENV>`
+  into `process.env` there, and `bunfig.toml` (its `preload` runs a project
+  script, its `define` rewrites `process.env.*` reads) — before the entry's
+  first line — and an import it cannot resolve (the bundle's optional
+  `picomatch`, in a directory with no `node_modules`) is installed from the
+  registry the directory's `.npmrc` names, and run. The OpenSpec binary under
+  Node reads none of it and installs nothing, so a project's files would change
+  what the binary prints, reach every child it starts and choose code it runs.
+  `core/bun-isolation.ts` returns the three documented switches that stop it:
+  `--no-env-file` (the `.env` files; it leaves `bunfig.toml`, and a bunfig key
+  such as `env = false` is read from the very file being distrusted) and
+  `--config=<file>`, which replaces the directory's `bunfig.toml` with an empty
+  one cospec writes (content-addressed, by the same `core/preload-file.ts` as
+  the preloads — `/dev/null` does not exist on Windows and a missing `--config`
+  path is an error; it does not stop `.npmrc`, which Bun reads from the working
+  directory whatever `--config` names) and `--no-install` (auto-install, the
+  only thing that reads `.npmrc` on a run: an import that does not resolve fails
+  as under Node, where the bundle's `picomatch` import sits in a `try`). They
+  follow the `--preload` pairs, so the readdir preload stays first:
+  `wrappedBunArgv` (`spawnRaw`) and `preloadedArgv` (every handover,
+  `workset open` and `config edit|profile|reset` included) are the only builders
+  of a Bun argv. A compiled binary's own startup is covered at compile time
+  instead: every `bun build --compile` passes all four
+  `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json` flags
+  (`.github/workflows/release.yml`, `apps/cli/mise.toml`, the pack smoke) — but
+  `BUN_BE_BUN=1`, the wrapped call's runtime, makes the executable a plain `bun`
+  that ignores them, which is why the runtime flags exist too. A source run of
+  the entry (`mise run cospec`, `scripts/generate-self`, the tests' spawner, the
+  eval and bench harnesses) passes the same three flags with the committed
+  `bunfig.empty.toml`. Nothing is scrubbed from `process.env` after startup. The
+  one thing in the invocation directory that chooses what cospec runs is the
+  project's own `node_modules/@fission-ai/openspec` copy of item (1) above,
+  resolved before the embedded bundle by design, not by Bun.
+  `test/unit/compile-autoload-flags.test.ts` scans every compile invocation,
+  every source run and every test that spawns the entry for the flags;
+  `test/contract/no-cwd-autoload.test.ts` (the piped calls and a pty handover,
+  against the binary under Node, and a logging `git` for the children) and the
+  standalone pack smoke (a `.env`, a preloading `bunfig.toml` and an `.npmrc`
+  naming a registry that serves a marker package, beside a clean directory) run
+  a hostile project, each with a negative control. Residual: any start of the
+  launcher under Bun (`bun cospec.js`, `bun run --bun`, `bunx` without Node)
+  loads `.env` and `bunfig.toml` before the launcher's first line.
 - **Directory listings in Node's order.** OpenSpec builds several lists straight
   from `fs.readdir` — `Available changes` in an `instructions` refusal, spec and
   schema discovery — and its output is defined by Node, whose libuv `scandir`
@@ -731,6 +776,9 @@ apps/cli/src/
 │   ├── global-profile.ts   the one reader of the global profile, workflows and delivery keys
 │   ├── broken-pipe.ts      isBrokenPipe + ignoreBrokenPipe (boot-time stdout/stderr EPIPE guard)
 │   ├── openspec.ts         spawn wrapper, version assert, passthroughOpenspec runner
+│   ├── bun-isolation.ts    --no-env-file, --config=<empty bunfig> and
+│   │                       --no-install for every Bun argv (the working
+│   │                       directory configures nothing)
 │   ├── readdir-preload.ts  the preload every wrapped call runs behind (Node's
 │   │                       readdir order); preload-file.ts writes it to the cache
 │   ├── passthrough-command.ts  global-flag threading for passthrough commands

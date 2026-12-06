@@ -1,10 +1,17 @@
 [tasks.build]
 description = "Compile cospec to a single executable at dist/cospec (local convenience)"
-run = "bun build --compile src/index.ts --outfile dist/cospec"
+# The four --no-compile-autoload-* flags keep the compiled binary from reading `.env`
+# and `bunfig.toml` (and, where Bun's defaults change, `tsconfig.json` and
+# `package.json`) from the directory it runs in.
+run = "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json src/index.ts --outfile dist/cospec"
 
 [tasks.dev]
 description = "Run cospec from source"
-run = "bun run src/index.ts --"
+# The three flags keep the directory cospec runs in from configuring Bun (a project's
+# `.env`, `bunfig.toml` and `.npmrc`); the empty bunfig is the repository root's, and its
+# path is relative to the config root mise runs the task in, so nothing is interpolated and a
+# checkout path holding a space or an apostrophe cannot break the command.
+run = "bun --no-env-file --config=../../bunfig.empty.toml --no-install run src/index.ts --"
 
 # ───────────────────────────────────────────────
 # Test

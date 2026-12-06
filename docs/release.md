@@ -110,21 +110,23 @@ release).
    "Signed commits without a bypass actor" below for why this replaces the old
    SSH deploy-key push.
 3. **`build`** — a matrix on `ubuntu-latest` that cross-compiles
-   `bun build --compile --target=<t>` for `bun-linux-x64`, `bun-linux-x64-musl`,
-   `bun-linux-arm64`, `bun-linux-arm64-musl`, `bun-darwin-x64`,
-   `bun-darwin-arm64`, `bun-windows-x64`, and `bun-windows-arm64`. Each leg
-   emits **two** artifacts from the one binary: a GitHub release archive
-   `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or `.zip` for Windows) with the
-   binary at the archive root plus `README.md`/`LICENSE`, and an
-   `@aligned-team/cospec-<platform>` npm tarball (`npm pack` of the template
-   package with the binary dropped into `bin/`). The `bun-linux-x64` (gnu) leg
-   additionally runs the compiled binary and asserts `--version` matches the
-   version computed in `version`. The embedded OpenSpec bundle
-   (`apps/cli/src/vendor/openspec.bundle.js.tpl`) is **not** produced per leg:
-   it is platform-independent JS, generated once by `mise run vendor:openspec`,
-   committed, drift-gated in CI by `vendor:openspec:check`, and embedded into
-   every target by the ordinary `--compile` static import — the build matrix is
-   unchanged.
+   `bun build --compile --target=<t>` (with all four
+   `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json` flags, so the
+   binary reads nothing from the directory it runs in) for `bun-linux-x64`,
+   `bun-linux-x64-musl`, `bun-linux-arm64`, `bun-linux-arm64-musl`,
+   `bun-darwin-x64`, `bun-darwin-arm64`, `bun-windows-x64`, and
+   `bun-windows-arm64`. Each leg emits **two** artifacts from the one binary: a
+   GitHub release archive `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or
+   `.zip` for Windows) with the binary at the archive root plus
+   `README.md`/`LICENSE`, and an `@aligned-team/cospec-<platform>` npm tarball
+   (`npm pack` of the template package with the binary dropped into `bin/`). The
+   `bun-linux-x64` (gnu) leg additionally runs the compiled binary and asserts
+   `--version` matches the version computed in `version`. The embedded OpenSpec
+   bundle (`apps/cli/src/vendor/openspec.bundle.js.tpl`) is **not** produced per
+   leg: it is platform-independent JS, generated once by
+   `mise run vendor:openspec`, committed, drift-gated in CI by
+   `vendor:openspec:check`, and embedded into every target by the ordinary
+   `--compile` static import — the build matrix is unchanged.
    - **`smoke-musl`** and **`smoke-windows`** run the binaries the ubuntu build
      host cannot. `smoke-musl` installs each musl archive with `install.sh`
      inside an Alpine container (`docker run`, on `ubuntu-latest` for x64 and

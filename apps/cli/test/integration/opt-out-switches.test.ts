@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { COSPEC_ON } from '../fixtures/opt-out-matrix.ts'
 import {
   cleanup,
-  CLI_ENTRY,
+  entryArgv,
   homeCospec,
   homeOpenspec,
   type HomeSandbox,
@@ -194,9 +194,7 @@ describe('NO_UPDATE_CHECK against the binary', () => {
 async function tipShownBy(who: 'binary' | 'cospec', env: Record<string, string>): Promise<boolean> {
   const sb = sandbox()
   const cmd =
-    who === 'binary'
-      ? [process.execPath, openspecBinPath(), 'schemas']
-      : [process.execPath, CLI_ENTRY, 'schemas']
+    who === 'binary' ? [process.execPath, openspecBinPath(), 'schemas'] : entryArgv(['schemas'])
   const result = await ptyRun(sb, cmd, {
     cwd: sb.root,
     env: { SHELL: '/bin/zsh', OPENSPEC_TELEMETRY: '0', ...env },

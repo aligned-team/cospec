@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { CTRL_D, ptyRun, terminalText } from '../contract/support/pty.ts'
-import { cleanupAll, CLI_ENTRY, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
+import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/init.ts'
@@ -352,7 +352,7 @@ describe('the interactive confirm on a terminal', () => {
   }
 
   const run = (r: Repo, args: string[], key?: { send: string }, extra?: Record<string, string>) =>
-    ptyRun([process.execPath, CLI_ENTRY, 'init', ...args], {
+    ptyRun(entryArgv(['init', ...args]), {
       cwd: r.dir,
       env: terminalEnv(r, extra),
       ...(key === undefined ? {} : { key: { after: PROMPT_END, send: key.send } }),

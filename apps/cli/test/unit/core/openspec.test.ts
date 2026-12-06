@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
 import {
   buildWrappedSpawnEnv,
   checkVersion,
@@ -22,8 +23,10 @@ import {
   satisfiesOpenspecRange,
   threadedArgv,
   WRAPPED_ENV,
+  wrappedBunArgv,
   wrappedCallLabel,
 } from '../../../src/core/openspec.ts'
+import { readdirPreload } from '../../../src/core/readdir-preload.ts'
 
 function result(partial: Partial<OpenspecResult>): OpenspecResult {
   return { stdout: '', stderr: '', exitCode: 0, ...partial }
@@ -290,5 +293,35 @@ describe('threading flags onto a wrapped call', () => {
     const label = wrappedCallLabel(['store', 'register', '--json', '.', '--id'])
     expect(label).toContain('store register --json . --id')
     expect(label).not.toMatch(/\bopenspec\b/)
+  })
+})
+
+describe('wrappedBunArgv — the argv of every piped wrapped call', () => {
+  // The wrapped call runs in the project's directory under the executable's Bun, which reads
+  // `.env` files and `bunfig.toml` there unless `--no-env-file` and `--config` say otherwise; the
+  // readdir preload stays the first `--preload`, whatever else the argv carries.
+  test('carries the runtime flags after the preload, ahead of the binary', () => {
+    expect(wrappedBunArgv(['list', '--json'])).toEqual([
+      process.execPath,
+      '--preload',
+      readdirPreload(),
+      ...bunIsolationFlags(),
+      join(openspecPackageDir(), 'bin', 'openspec.js'),
+      '--no-color',
+      'list',
+      '--json',
+    ])
+  })
+
+  test('keeps the readdir preload first and a handover preload second, the flags after both', () => {
+    const argv = wrappedBunArgv(['config', 'reset'], '/p/handover.mjs')
+    expect(argv.slice(0, 5)).toEqual([
+      process.execPath,
+      '--preload',
+      readdirPreload(),
+      '--preload',
+      '/p/handover.mjs',
+    ])
+    expect(argv.slice(5, 5 + bunIsolationFlags().length)).toEqual(bunIsolationFlags())
   })
 })

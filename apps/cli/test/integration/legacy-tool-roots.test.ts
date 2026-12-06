@@ -21,7 +21,7 @@ import {
   CAPTURE_GLOBAL_CONFIG,
 } from '../contract/support/upstream-init-capture.ts'
 import { oracleSpawn } from '../contract/support/upstream-oracle.ts'
-import { cleanupAll, CLI_ENTRY, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
+import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/init.ts'
@@ -293,7 +293,7 @@ describe("update's consent question on a terminal", () => {
 
   test('"n" leaves .windsurf in place and says so', async () => {
     const repo = await windsurfRepo()
-    const run = await ptyRun([process.execPath, CLI_ENTRY, 'update'], {
+    const run = await ptyRun(entryArgv(['update']), {
       cwd: repo.dir,
       env: repo.env,
       key: { after: QUESTION, send: 'n\r' },
@@ -310,7 +310,7 @@ describe("update's consent question on a terminal", () => {
 
   test('"y" moves the files', async () => {
     const repo = await windsurfRepo()
-    const run = await ptyRun([process.execPath, CLI_ENTRY, 'update'], {
+    const run = await ptyRun(entryArgv(['update']), {
       cwd: repo.dir,
       env: repo.env,
       key: { after: QUESTION, send: 'y\r' },
@@ -324,7 +324,7 @@ describe("update's consent question on a terminal", () => {
 
   test('--force moves without asking', async () => {
     const repo = await windsurfRepo()
-    const run = await ptyRun([process.execPath, CLI_ENTRY, 'update', '--force'], {
+    const run = await ptyRun(entryArgv(['update', '--force']), {
       cwd: repo.dir,
       env: repo.env,
     })

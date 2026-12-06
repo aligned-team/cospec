@@ -89,7 +89,15 @@ async function main(): Promise<void> {
   const bin = process.env.COSPEC_BIN
   const command = bin
     ? [bin, '__complete', 'changes']
-    : [process.execPath, join(repoRoot, 'apps/cli/src/index.ts'), '__complete', 'changes']
+    : [
+        process.execPath,
+        '--no-env-file',
+        `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+        '--no-install',
+        join(repoRoot, 'apps/cli/src/index.ts'),
+        '__complete',
+        'changes',
+      ]
   const target = bin ? bin : 'source entry'
   const budgetEnv = Number(process.env.COSPEC_COMPLETE_BUDGET_MS)
   const budgetMs = Number.isFinite(budgetEnv) && budgetEnv > 0 ? budgetEnv : COMPLETE_BUDGET_MS

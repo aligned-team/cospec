@@ -228,7 +228,18 @@ export function makeRunCommandTool(sandbox: string, repoRoot: string): AgentTool
       }
       let spawnArgv: string[]
       if (cmd === 'cospec') {
-        spawnArgv = ['bun', 'run', join(repoRoot, 'apps/cli/src/index.ts'), '--', ...rest]
+        // Bun's own flags keep the sandbox's `.env`, `bunfig.toml` and `.npmrc` from configuring
+        // the run.
+        spawnArgv = [
+          'bun',
+          '--no-env-file',
+          `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+          '--no-install',
+          'run',
+          join(repoRoot, 'apps/cli/src/index.ts'),
+          '--',
+          ...rest,
+        ]
       } else if (READ_ALLOWLIST.has(cmd)) {
         const bad = rest.find((a) => !a.startsWith('-') && pathEscapesSandbox(a))
         if (bad !== undefined) {
