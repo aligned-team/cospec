@@ -171,6 +171,8 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
     reads: ['apps/cli/test/integration/__golden__/harness-wiring/**'],
   },
   'test/integration/install.test.ts': { reads: ['scripts/install/install.sh'] },
+  // A copy of the script runs in a temporary repository: what the test reads is the script.
+  'test/integration/lock-hook-env.test.ts': { reads: ['scripts/mise-tasks/lock'] },
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
@@ -235,6 +237,11 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/harness/adapters.test.ts': { none: 'a resolution base for the pinned package' },
   'test/unit/harness/full-set-golden.test.ts': {
     reads: ['apps/cli/test/unit/__golden__/harness-render/**', ...MANAGED],
+  },
+  // Walks apps/cli/src (vendored bundle excluded) and scripts/ for git spawns, and reads the files
+  // it classifies.
+  'test/unit/git-spawn-inventory.test.ts': {
+    reads: ['apps/cli/src/**/*.ts', 'scripts/**/*'],
   },
   'test/unit/harness/mise-merge.test.ts': { reads: ['apps/cli/src/canon/gate/mise.toml.tpl'] },
   'test/unit/harness/no-tool-branches.test.ts': {
