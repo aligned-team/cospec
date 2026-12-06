@@ -5,6 +5,7 @@
 // fail-closed: a checkbox-like line that does not match the row shape is reported
 // as `verification/row-grammar` (the rule layer emits; this module only parses).
 
+import { stripClosingSequence } from './deltas.ts'
 import { splitLines } from './lines.ts'
 // The ledger's row detector is the tasks detector: one house checkbox grammar,
 // one marker set. See `CHECKBOX_LIKE` in ./tasks.ts for the openspec 1.13.1
@@ -185,7 +186,9 @@ export function parseVerification(text: string): ParsedVerification {
 
     const group = raw.match(GROUP_RE)
     if (group !== null) {
-      const rawTitle = group[2]!
+      // `## 1. G [critical] ##` is the heading `1. G [critical]`: strip the closing run
+      // before the marker is read, or the group silently stops being critical.
+      const rawTitle = stripClosingSequence(group[2]!)
       const critical = CRITICAL_RE.test(rawTitle)
       current = {
         raw,
@@ -227,9 +230,14 @@ export function parseVerification(text: string): ParsedVerification {
   return { groups, rows, malformed }
 }
 
+/** True when a layer token is in the core set, which needs no project config. */
+export function isCoreLayer(layer: string): boolean {
+  return (CORE_LAYERS as readonly string[]).includes(layer)
+}
+
 /** True when a layer token is in the core set or the project extension. */
 export function isKnownLayer(layer: string, extraLayers: readonly string[]): boolean {
-  return (CORE_LAYERS as readonly string[]).includes(layer) || extraLayers.includes(layer)
+  return isCoreLayer(layer) || extraLayers.includes(layer)
 }
 
 /**

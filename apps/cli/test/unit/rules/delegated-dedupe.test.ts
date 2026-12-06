@@ -460,6 +460,85 @@ describe('mergeDelegated', () => {
   })
 })
 
+// openspec 1.16.1 (#2207) raised the orphan finding from WARNING to ERROR for a
+// requirement under an unrecognized `## … Requirements` section. A twin is a
+// duplicate only when the native finding says at least as much as the delegated
+// one: a binary ERROR never disappears behind a cospec WARNING.
+describe('mergeDelegated: a twin suppresses a delegated finding only at its own level or above', () => {
+  const NAME = 'Old'
+  const SECTION = '## DEPRECATED Requirements'
+  const delegatedOrphan = (level: Issue['level']): Issue => ({
+    level,
+    rule: 'openspec/validate',
+    path: 'specs/widgets/spec.md',
+    line: 14,
+    message: `Requirement "${NAME}" is under "${SECTION}", which is not a delta section, so it is ignored. Move it under "## ADDED Requirements", "## MODIFIED Requirements", "## REMOVED Requirements", or "## RENAMED Requirements".`,
+  })
+  const nativeOrphan = (level: Issue['level']): Issue => ({
+    level,
+    rule: 'deltas/orphaned-requirement',
+    path: 'specs/widgets/spec.md',
+    line: 14,
+    message: `requirement "${NAME}" is under "${SECTION}", which is not a delta section, so it is ignored`,
+  })
+
+  test('a delegated ERROR is kept beside a native WARNING twin on the same requirement', () => {
+    const merged = mergeDelegated([nativeOrphan('WARNING')], [delegatedOrphan('ERROR')])
+    expect(merged.map((i) => [i.level, i.rule])).toEqual([
+      ['WARNING', 'deltas/orphaned-requirement'],
+      ['ERROR', 'openspec/validate'],
+    ])
+  })
+
+  test('a delegated ERROR is kept beside a native INFO twin', () => {
+    expect(mergeDelegated([nativeOrphan('INFO')], [delegatedOrphan('ERROR')])).toHaveLength(2)
+  })
+
+  test('a delegated WARNING is kept beside a native INFO twin', () => {
+    expect(mergeDelegated([nativeOrphan('INFO')], [delegatedOrphan('WARNING')])).toHaveLength(2)
+  })
+
+  test('a native ERROR twin suppresses the delegated ERROR: one finding, not two', () => {
+    expect(
+      mergeDelegated([nativeOrphan('ERROR')], [delegatedOrphan('ERROR')]).map((i) => i.rule),
+    ).toEqual(['deltas/orphaned-requirement'])
+  })
+
+  test('a native WARNING twin suppresses the delegated WARNING', () => {
+    expect(
+      mergeDelegated([nativeOrphan('WARNING')], [delegatedOrphan('WARNING')]).map((i) => i.rule),
+    ).toEqual(['deltas/orphaned-requirement'])
+  })
+
+  test('a native ERROR twin suppresses a delegated WARNING it already says more than', () => {
+    expect(
+      mergeDelegated([nativeOrphan('ERROR')], [delegatedOrphan('WARNING')]).map((i) => i.rule),
+    ).toEqual(['deltas/orphaned-requirement'])
+  })
+
+  test('the level rule is general: it holds for a twin of any class', () => {
+    const merged = mergeDelegated(
+      [
+        {
+          ...native(
+            'deltas/header-present',
+            'no recognized delta header (## ADDED|MODIFIED|REMOVED|RENAMED Requirements) found',
+            'specs/widgets/spec.md',
+          ),
+          level: 'INFO',
+        },
+      ],
+      [
+        delegated(
+          'No delta sections found. Add headers such as "## ADDED Requirements" or move non-delta notes outside',
+          'specs/widgets/spec.md',
+        ),
+      ],
+    )
+    expect(merged.map((i) => i.rule)).toEqual(['deltas/header-present', 'openspec/validate'])
+  })
+})
+
 describe('archivedSlugsFor', () => {
   test('strips the archive date prefix', () => {
     expect(archivedSlugsFor('2026-07-04-add-widgets')).toEqual([

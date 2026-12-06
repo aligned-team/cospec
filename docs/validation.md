@@ -35,6 +35,23 @@ For each change, cospec resolves the schema from `.openspec.yaml`, then:
 5. `openspec validate` is **never** invoked for a change whose schema has no
    specs artifact — its hardcoded `CHANGE_NO_DELTAS` rule would false-error.
 
+Before any of that, `cospec validate` reads the root's `openspec/config.yaml`
+(else `config.yml`; the store's, under `--store` or a `store:` pointer) and
+refuses the whole run when it cannot be read or does not parse, exactly as
+`openspec validate` does since 1.16.0 (#2127): stderr gets
+`Error: Could not parse|read <file> (<cause>).` and a `Fix:` line, `--json` gets
+the one `{status: [{severity, code, message, fix}]}` document with code
+`unparseable_config` or `unreadable_config`, exit 1, before `--archived` or any
+item is resolved (`projectConfigRefusal` in `commands/validate.ts`). Only
+`validate` refuses: the binary's `archive` and every other command warn and
+carry on, so `apply`, `sync-specs` and `archive` print the `could not parse`
+warning and `delegatedIssues` drops the binary's config-refusal document rather
+than turn it into an `openspec/validate` finding on each item. cospec's own
+`verification/config-unreadable` fails a ledger in those gates only where a row
+is on a layer outside the core set (`isCoreLayer`): such a row cannot be judged
+without the config, while a ledger of core-layer rows decides nothing from it,
+so a change the binary's archive accepts is not refused for it.
+
 Living specs (`--specs`) always delegate to `openspec validate --specs` (sound
 and schema-independent), with cospec's `specs/purpose-tbd` on top.
 
@@ -151,8 +168,55 @@ archive gates — parsing it as delta content previously risked a false
 cospec's delta and living-spec parsers tolerate a leading UTF-8 BOM and CRLF/CR
 line endings (both normalized before parsing; reported line numbers are
 unaffected), and mask code fences using the same rule OpenSpec's own shared
-fence-masking uses: `~~~` fences are recognized alongside ` ``` `, and a fence
-only closes on a matching marker at least as long as the one that opened it.
+fence-masking uses (`buildCodeFenceMask`, a port of 1.16.0's `getFenceMarker`):
+`~~~` fences are recognized alongside ` ``` `, a fence only closes on a matching
+marker at least as long as the one that opened it, and a backtick opener whose
+info string contains a backtick opens nothing (` ```npm test``` ` is inline
+code). The opener is not anchored at the end of the line, so a CRLF line still
+opens one, and a fence that never closes masks to the end of the file, as the
+binary's does. Every delta and living-spec reader (`core/deltas.ts`,
+`core/rebuilt-spec.ts`) takes its mask from this helper and none keeps a toggle
+of its own.
+
+cospec's own artifacts do not use it. `parseTasks`, `parseVerification`,
+`parseProposal` (its headings, and through it `design.md`) and `parseSurfaces`
+keep the triple-backtick toggle they always read: a line starting, after
+optional whitespace, with three backticks flips the fence state, a fence still
+open at the end hides the rest, and no other line is a fence (`parseBlockers`
+masks none). These files feed only cospec's own gates, and every other reading
+tried in the `spec-parsing-1-17` change moved a gate in both directions: a
+CommonMark mask hid a task behind a stray opener that a later fence closed, and
+unmasking such fences let an example row satisfy `verification/structure` or a
+fenced example heading end `## Surfaces` early. `fence-helper.test.ts` pins
+which files hold which rule, and `own-artifact-fences.test.ts` replays generated
+documents against rows observed on the parsers before that change. The public
+statement of this rule is on
+[the validation rules page](../apps/docs/reference/validation-rules.md#tasks).
+
+A `##` heading ignores a closing `#` run (`stripClosingSequence` in
+`core/deltas.ts`, upstream's `[ \t]+#+[ \t]*$`; a run counts only after a space
+or tab, so `## C#` keeps its `#`) at every native site that reads one: the delta
+reader, the living-spec reader, the structure check, the rebuilt spec's sections
+and a new capability's `## Purpose`, the unapplied-content finder, the `specs/*`
+rules, and cospec's own artifact grammars (`parseProposal`'s `##` sections,
+which `design/*` reads too, the `tasks.md` and `verification.md` group headings,
+so `## 1. G [critical] ##` stays critical, and the gated `## Blocked by` /
+`## Soft-blocked by` headings of `blocking-changes.md`). A closed
+`## Surfaces ##` is the same title as `## Surfaces`, so once any Surfaces
+heading is closed `parseSurfaces` reads the flags of every section titled
+Surfaces, never fewer than before; with none closed it reads the last one, as it
+always has. The same holds for every other title a rule reads (main read a
+closed `## Reverts ##` as another title, so the earlier unclosed section was the
+one it judged): `sectionReadings` (`core/proposal.ts`) gives a rule that judges
+a section's content (`proposal/why-substantive`, `proposal/benchmarks`,
+`proposal/revert-citation`) main's section and the later closed one, and the
+rule is raised if either fails; the presence checks (`proposal/sections`,
+`design/*`) and the list-valued readers (`## N.` groups, the gated
+`blocking-changes.md` sections) lose nothing to a closed repeat by construction.
+The structure check also reads `###Requirement:` with no space after the `###`,
+as 1.16.0's `spec-structure` does. A delta section title is looked up by own
+name, so `## constructor`, `## toString` and `## __proto__` are ordinary
+sections.
 
 ### One scan, two views
 
@@ -281,11 +345,18 @@ bodyless ones included, matching the reader OpenSpec's scenario-loss check uses.
 A `### Requirement:` block written outside all four delta sections — above the
 first `## ` header, or under a prose section such as `## Notes` — is ignored by
 the delta reader, so cospec reports it as `deltas/orphaned-requirement` (W)
-naming the section it sits under. A header inside an HTML comment is not one —
-OpenSpec 1.16.1 skips a commented-out draft — though a `## ` line inside a
-comment still moves the section the next visible header sits under. It is a
-warning, not an error, because pre-format archived changes still carry the
-shape; the fix is to move the block under a delta section.
+naming the section it sits under; under a `## … Requirements` section that is
+not one of the four (`## DEPRECATED Requirements`, the title ending in
+`Requirement` or `Requirements` after the closing run is stripped) it is an
+ERROR (E), as 1.16.1's `isUnrecognizedDeltaSection` grades it, and the rebuilt
+spec treats the delta as one the merge refuses, so `validate`, `apply`,
+`sync-specs` and `archive` refuse it natively, and the wrapped archive does
+under `--no-validate`. A header inside an HTML comment is not one — OpenSpec
+1.16.1 skips a commented-out draft — though a `## ` line inside a comment still
+moves the section the next visible header sits under. Above the first section or
+under a prose section it is a warning, not an error, because pre-format archived
+changes still carry the shape; the fix is to move the block under a delta
+section.
 
 Inside an ADDED/MODIFIED section, the delta parser records every non-fenced
 `###` header that is not a named `### Requirement:` header in `skippedHeaders` —
@@ -382,8 +453,28 @@ Once cospec started delegating to openspec 1.6+'s own overlapping rules (purpose
 placeholders, a root-level `specs/spec.md`, a `skip_specs` conflict, scenario
 loss on the same requirement in the same file), the merged report de-duplicates:
 where cospec's own rule and a delegated rule report the same defect on the same
-file, the delegated twin is suppressed and cospec's rule id wins the report. A
-delegated issue with no cospec twin is always kept.
+file, the delegated twin is suppressed and cospec's rule id wins the report —
+only when the native finding's level is at least the delegated one's (ERROR
+above WARNING above INFO), so a binary ERROR never disappears behind a cospec
+WARNING (`mergeDelegated`). A delegated issue with no cospec twin is always
+kept. The public statement of the level condition, and the pairing table, are on
+[the validation rules page](../apps/docs/reference/validation-rules.md#the-openspec-validate-info-class-and-dedupe).
+
+The level condition is why `archive/scenario-preservation` grades as it does at
+validate time. A dropped scenario NAME is the binary's own scenario-loss ERROR,
+so the native rule is an ERROR too, strict or not: a native WARNING beside it
+would leave the binary's ERROR relayed as a second finding for one defect. A
+count-arm-only drop (every living name kept, one header left with no body) is
+cospec's own and the binary's `validate` accepts it, `--strict` included, so it
+keeps its old grade, WARNING and ERROR under `--strict`
+(`cospec validate --strict` is deliberately stricter than
+`openspec validate --strict` here). `archive` and `sync-specs` revalidate before
+they merge, and the binary's archive runs its validator without the
+scenario-loss check, so `refusesBeforeMerge` (`commands/validate.ts`) ignores
+that one rule in their verdict and the hard scenario gate right after refuses
+every such drop, for names and counts alike, under the binary archive's
+`archive_spec_update_failed` code. The count-only refusal carries cospec's own
+sentence instead of the binary's over an empty name list.
 
 One such finding is the scenario-step warning (OpenSpec 1.16.0+): a counted
 `Scenario:` block in an ADDED or MODIFIED requirement, or in a main spec, with
@@ -453,8 +544,8 @@ whose message now names the header an earlier RENAMED took the target to — the
 TO the binary quotes — so the two pair on it. The dry-run's
 `target spec does not exist; only ADDED requirements are allowed` INFO against
 `archive/new-spec-non-added` (keyed on the capability). The orphaned-requirement
-WARNING against `deltas/orphaned-requirement` (keyed on the requirement name,
-never the section text). `No delta sections found` (path-keyed) and
+WARNING or ERROR against `deltas/orphaned-requirement` (keyed on the requirement
+name, never the section text). `No delta sections found` (path-keyed) and
 CHANGE_NO_DELTAS (unkeyed) against `deltas/header-present`. The three in-file
 conflicts against `archive/op-conflict` (keyed on the name; for RENAMED+REMOVED,
 the RENAMED FROM the binary quotes). And the skipped-header, scenario-depth and

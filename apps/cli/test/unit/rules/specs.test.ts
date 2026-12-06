@@ -113,6 +113,36 @@ describe('specsRules', () => {
     expect(specsRules(purposeOf('tbd.'), 'specs/x/spec.md')).toHaveLength(1)
   })
 
+  // openspec 1.16.1 (#2205): `## Purpose ##` is the Purpose heading, so a TBD
+  // placeholder under it is a placeholder, and a closed `## Requirements ##`
+  // still holds the requirements the length rule reads.
+  test('specs/purpose-tbd reads a closed `## Purpose ##` as the Purpose, as the dist does', () => {
+    for (const heading of ['## Purpose ##', '## Purpose\t###  ', '## Purpose #']) {
+      const text = `# X Specification\n\n${heading}\n\nTBD - created by archiving change add-x. Update Purpose after archive.\n\n## Requirements\n`
+      const issues = specsRules(parseLivingSpec(text), 'specs/x/spec.md')
+      expect({ heading, rules: issues.map((i) => i.rule) }).toEqual({
+        heading,
+        rules: ['specs/purpose-tbd'],
+      })
+      expect(
+        placeholder.findPurposePlaceholderIssue(
+          'TBD - created by archiving change add-x. Update Purpose after archive.',
+          text,
+        ),
+      ).not.toBeNull()
+    }
+  })
+
+  test('specs/requirement-too-long reads the requirements under a closed `## Requirements ##`', () => {
+    const closed = living(`The system SHALL ${'x'.repeat(490)}.`).replace(
+      '## Requirements',
+      '## Requirements ##',
+    )
+    expect(specsRules(parseLivingSpec(closed), 'specs/x/spec.md').map((i) => i.rule)).toEqual([
+      'specs/requirement-too-long',
+    ])
+  })
+
   test('specs/requirement-too-long on a living requirement over 500 characters', () => {
     const issues = specsRules(
       parseLivingSpec(living(`The system SHALL ${'x'.repeat(490)}.`)),

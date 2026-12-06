@@ -2,6 +2,7 @@
 // `- [ ] N.M task` checkboxes (DESIGN §3.1). Rules built on this cover tasks/*
 // in DESIGN §4.3.
 
+import { stripClosingSequence } from './deltas.ts'
 import { splitLines } from './lines.ts'
 
 /** A conforming, trackable checkbox line. */
@@ -110,7 +111,8 @@ export function parseTasks(text: string): ParsedTasks {
 
     const group = raw.match(GROUP_RE)
     if (group !== null) {
-      groups.push({ num: Number(group[1]), title: group[2]!, line: lineNo })
+      // `## 1. Build ##` is the group `Build`: a closing run is no part of the title.
+      groups.push({ num: Number(group[1]), title: stripClosingSequence(group[2]!), line: lineNo })
       continue
     }
 

@@ -2,12 +2,12 @@
 
 import {
   benchmarkDataRows,
-  getSection,
   hasCommitSha,
   hasSection,
   parseProposal,
   parseSurfaces,
   revertSlugs,
+  sectionReadings,
   SURFACE_TOKENS,
 } from '../proposal.ts'
 import type { Issue } from './issue.ts'
@@ -68,8 +68,8 @@ export function proposalRules(
 
   // proposal/why-substantive (full variant only)
   if (facts.proposalVariant === 'full') {
-    const why = getSection(p, 'Why')
-    if (why !== undefined && why.body.length < MIN_WHY) {
+    const why = sectionReadings(p, 'Why').find((r) => r.body.length < MIN_WHY)
+    if (why !== undefined) {
       issues.push({
         level: 'WARNING',
         rule: 'proposal/why-substantive',
@@ -82,13 +82,14 @@ export function proposalRules(
 
   // proposal/benchmarks (perf)
   if (facts.requiresBenchmarks) {
-    const bench = getSection(p, 'Benchmarks')
-    if (bench === undefined || benchmarkDataRows(bench.body) < 1) {
+    const readings = sectionReadings(p, 'Benchmarks')
+    const bad = readings.find((r) => benchmarkDataRows(r.body) < 1)
+    if (readings.length === 0 || bad !== undefined) {
       issues.push({
         level: 'ERROR',
         rule: 'proposal/benchmarks',
         path: PROPOSAL,
-        line: bench?.line,
+        line: bad?.line,
         message: '## Benchmarks must be present with at least one before/after row',
       })
     }
@@ -96,16 +97,17 @@ export function proposalRules(
 
   // proposal/revert-citation (revert)
   if (facts.requiresRevertCitation) {
-    const reverts = getSection(p, 'Reverts')
-    const slugs = reverts !== undefined ? revertSlugs(reverts.body) : []
-    const citesArchived = slugs.some((s) => ctx.archiveSlugs.has(s))
-    const citesSha = reverts !== undefined && hasCommitSha(reverts.body)
-    if (reverts === undefined || (!citesArchived && !citesSha)) {
+    const readings = sectionReadings(p, 'Reverts')
+    const uncited = readings.find(
+      (r) =>
+        !revertSlugs(r.body).some((slug) => ctx.archiveSlugs.has(slug)) && !hasCommitSha(r.body),
+    )
+    if (readings.length === 0 || uncited !== undefined) {
       issues.push({
         level: 'ERROR',
         rule: 'proposal/revert-citation',
         path: PROPOSAL,
-        line: reverts?.line,
+        line: uncited?.line,
         message:
           '## Reverts must cite a backticked archived change slug and/or a 7–40-hex commit sha',
       })

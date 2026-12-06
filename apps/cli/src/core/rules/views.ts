@@ -54,6 +54,9 @@ export interface AdvisoryIssue extends Issue {
  *   header is no requirement. It reads the verbatim parse, whose orphan scan
  *   matches the header on the comment-masked line (`readDelta` in
  *   `core/deltas.ts`). Proven against the pinned binary by
- *   `test/contract/validation-parity.test.ts` section 38.
+ *   `test/contract/validation-parity.test.ts` section 38. The same rule holds
+ *   for its ERROR shape — an orphan under an unrecognized
+ *   `## … Requirements` section, which refuses the archive (1.16.1) — so a
+ *   commented-out copy there refuses nothing (`views.test.ts`).
  */
 export const BINARY_COMMENT_RULES = ['deltas/dropped-text', 'deltas/orphaned-requirement'] as const

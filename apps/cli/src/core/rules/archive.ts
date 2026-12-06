@@ -833,9 +833,17 @@ export function archiveRules(
         issues.push(...rebuiltSpecIssues(change, capability, file, living?.text))
   }
 
-  // archive/scenario-preservation — the advisory mirror of the hard archive-command
-  // step (DESIGN §3.5). WARNING by default, ERROR under --strict; the real block
-  // is the explicit `cospec archive` step, never this validate-time rule.
+  // archive/scenario-preservation — the validate-time mirror of the hard
+  // archive-command step (DESIGN §3.5). A drop of a scenario NAME is an ERROR, as
+  // the binary's own scenario-loss check grades it in `validate` (1.8.0+): a
+  // native WARNING beside it would let the twin dedupe relay the binary's ERROR
+  // as a second finding for one defect. A count-arm-only drop (every living name
+  // kept, but a header left with no body) is cospec's own and the binary's
+  // `validate` accepts it, so it keeps the grade it always had: WARNING, ERROR
+  // under --strict. `archive` and `sync-specs` leave the rule out of their
+  // revalidation verdict (`refusesBeforeMerge`), as the binary's archive runs its
+  // validator without the scenario-loss check: their hard gate refuses the same
+  // drops right after, as the binary's merge does for the names.
   //
   // Verbatim on both sides, as openspec's own scenario-loss check reads them:
   // a scenario written inside an HTML comment is one the archive keeps, so a
@@ -849,7 +857,7 @@ export function archiveRules(
   )
   for (const drop of findScenarioDrops(caps, baselines)) {
     issues.push({
-      level: opts.strict ? 'ERROR' : 'WARNING',
+      level: drop.missingNames.length > 0 || opts.strict ? 'ERROR' : 'WARNING',
       rule: 'archive/scenario-preservation',
       path: `specs/${drop.capability}/spec.md`,
       message: scenarioDropMessage(drop),

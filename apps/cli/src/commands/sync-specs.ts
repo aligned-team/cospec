@@ -43,7 +43,7 @@ import { ScratchRefusal, type ScratchRun, syncThroughScratch } from '../core/scr
 import { rootOutput } from '../core/upstream-keys.ts'
 import { closest } from './apply.ts'
 import { collectArchiveWarnings } from './archive.ts'
-import { readValidateContext, validateChange } from './validate.ts'
+import { readValidateContext, refusesBeforeMerge, validateChange } from './validate.ts'
 
 /**
  * The `--json` payload a root-selection failure prints ahead of `status`.
@@ -184,7 +184,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   const { ctx: vctx, warning } = readValidateContext(base)
   if (warning !== undefined) process.stderr.write(`Warning: ${warning.message}\n`)
   const report = await validateChange(root, change, vctx, { strict: false, fast: false })
-  if (!report.valid) {
+  if (refusesBeforeMerge(report)) {
     if (!flags.json)
       process.stdout.write(
         renderHuman([report], { noColor: flags.noColor, title: 'cospec sync-specs' }),

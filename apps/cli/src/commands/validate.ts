@@ -24,6 +24,7 @@ import {
   isValidSchemaVersion,
   listChanges,
   openspecDir,
+  projectConfigPath,
   projectVerificationLayers,
   rawSchemaVersionStamp,
   resolveSchema,
@@ -41,6 +42,7 @@ import {
   wrappedCallLabel,
   wrappedOpenspecVersion,
 } from '../core/openspec.ts'
+import { readConfigFile } from '../core/project-config-read.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import {
   exitCode as reportExitCode,
@@ -807,9 +809,15 @@ const DUPLICATE_CLASSES: readonly DuplicateClass[] = [
   ...DELTAS_DELEGATED_TWINS,
 ]
 
+const LEVEL_RANK: Record<Issue['level'], number> = { INFO: 0, WARNING: 1, ERROR: 2 }
+
 /**
  * cospec's own issues followed by the delegated ones, minus every delegated
- * duplicate of a cospec rule that already fired on this item.
+ * duplicate of a cospec rule that already fired on this item. A native twin
+ * suppresses a delegated issue only at the delegated issue's level or above:
+ * a binary ERROR never disappears behind a cospec WARNING, so a level the
+ * binary raises (1.16.1's orphan under `## DEPRECATED Requirements`) is
+ * relayed rather than lost until the native rule matches it.
  */
 export function mergeDelegated(native: Issue[], delegated: Issue[]): Issue[] {
   const kept = delegated.filter((issue) => {
@@ -818,6 +826,7 @@ export function mergeDelegated(native: Issue[], delegated: Issue[]): Issue[] {
       if (match === null) continue
       const twin = native.some((n) => {
         if (n.rule !== cls.rule) return false
+        if (LEVEL_RANK[n.level] < LEVEL_RANK[issue.level]) return false
         if (cls.nativeKey === undefined) return true
         return n.path === issue.path && cls.nativeKey.exec(n.message)?.[1] === match[1]
       })
@@ -880,8 +889,16 @@ async function delegate(root: Root, args: string[]): Promise<Delegated> {
  * item's: each diagnostic one `openspec/validate` issue at its severity, its
  * remedies spelled through cospec, so the item fails rather than passing on
  * an empty report.
+ *
+ * Except the binary validate's project-config refusal (`isConfigRefusal`): it
+ * is about the whole run, not the item, and only the binary's `validate`
+ * makes it — its archive and every other command warn and carry on. `cospec
+ * validate` refuses such a config itself before it delegates anything
+ * (`projectConfigRefusal`), so only `apply`, `sync-specs` and `archive` meet
+ * it here, and none of them may refuse a change the binary's archive accepts.
  */
 function delegatedIssues(answer: Delegated, id: string, deltaPaths: boolean): Issue[] {
+  if ('refused' in answer && isConfigRefusal(answer.refused)) return []
   if ('refused' in answer)
     return answer.refused.map((d) => ({
       level: normalizeLevel(d.severity),
@@ -980,6 +997,22 @@ export function readValidateContext(base: string): {
       },
     }
   }
+}
+
+/**
+ * Whether the revalidation `archive` and `sync-specs` run before the merge
+ * refuses the change: an ERROR other than `archive/scenario-preservation`.
+ * The binary's archive runs its validator without the scenario-loss check
+ * `validate` runs ("reporting it here would relabel that failure"), and its
+ * merge refuses the drop instead; cospec's hard scenario-preservation gate
+ * refuses the same drops right after this check, read off the same parse
+ * (`scenarioGate`), with the binary archive's failure code. A delegated
+ * scenario-loss ERROR the native rule did not pair still refuses here.
+ */
+export function refusesBeforeMerge(report: ItemReport): boolean {
+  return report.issues.some(
+    (i) => i.level === 'ERROR' && i.rule !== 'archive/scenario-preservation',
+  )
 }
 
 /**
@@ -1529,6 +1562,44 @@ export function run(ctx: CommandContext, deps: ValidateDeps = {}): Promise<numbe
   return answeringErrno(ctx.flags.json, { code: 'validate_error' }, () => validate(ctx, deps))
 }
 
+/** The binary validate's two project-config refusal codes (1.16.0, #2127). */
+const UNREADABLE_CONFIG = 'unreadable_config'
+const UNPARSEABLE_CONFIG = 'unparseable_config'
+
+/** A delegated refusal that is the binary validate's project-config refusal and nothing else. */
+function isConfigRefusal(refused: readonly StatusDiagnostic[]): boolean {
+  return (
+    refused.length > 0 &&
+    refused.every((d) => d.code === UNREADABLE_CONFIG || d.code === UNPARSEABLE_CONFIG)
+  )
+}
+
+/**
+ * openspec's `readConfigParseError` refusal (`commands/validate.js`, 1.16.0,
+ * #2127): the root's `openspec/config.yaml` (else `config.yml`) exists but
+ * cannot be read, or is not YAML at all. Every other command ignores such a
+ * file with a warning, so `validate` is where the binary refuses the whole run
+ * — after the root is resolved and before `--archived`, any scope or any item
+ * — naming the file by its absolute path. `base` is the store's local path
+ * under `--store` or a `store:` pointer, the `root.path` the binary reads.
+ */
+function projectConfigRefusal(base: string): RootSelectionError | undefined {
+  const file = projectConfigPath(base)
+  const read = readConfigFile(file)
+  if (read === undefined || 'doc' in read) return undefined
+  return read.code === undefined
+    ? new RootSelectionError({
+        code: UNPARSEABLE_CONFIG,
+        message: `Could not parse ${file} (${read.failure}).`,
+        fix: `Fix the YAML syntax in ${file}.`,
+      })
+    : new RootSelectionError({
+        code: UNREADABLE_CONFIG,
+        message: `Could not read ${file} (${read.failure}).`,
+        fix: `Make ${file} a readable file, or remove it.`,
+      })
+}
+
 async function validate(ctx: CommandContext, deps: ValidateDeps): Promise<number> {
   const { flags } = ctx
   const parsed = ctx.parsed!
@@ -1573,6 +1644,16 @@ async function validate(ctx: CommandContext, deps: ValidateDeps): Promise<number
   const root = await resolveRootOrDocument(ctx, 'validate_error')
   if (root === undefined) return 1
   const base = root.base
+
+  const configRefusal = projectConfigRefusal(base)
+  if (configRefusal !== undefined) {
+    if (flags.json) process.stdout.write(rootSelectionDocument(configRefusal))
+    else
+      process.stderr.write(
+        `Error: ${configRefusal.diagnostic.message}\nFix: ${configRefusal.diagnostic.fix}\n`,
+      )
+    return 1
+  }
 
   // A name alone is resolved even with no `openspec/` directory, as the
   // binary resolves it against its implicit root: nothing matches it.

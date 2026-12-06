@@ -84,9 +84,11 @@ and the current pin:
   `deltas/requirement-shape`, `deltas/orphaned-requirement`,
   `deltas/header-present`, `archive/added-exists`, `archive/target-missing`,
   `archive/op-conflict`, `archive/new-spec-non-added`, `archive/target-invalid`)
-  on the same file and the same name or header, and cospec keeps its own
-  severity; a finding with no cospec twin is still relayed, and a legacy change
-  relays all of them at OpenSpec's level. The pairing table is on
+  on the same file and the same name or header, at a native level no lower than
+  the delegated one (a binary ERROR is never hidden behind a cospec WARNING),
+  and cospec keeps its own severity where it is higher; a finding with no cospec
+  twin is still relayed, and a legacy change relays all of them at OpenSpec's
+  level. The pairing table is on
   [Validation rules](/reference/validation-rules).
 - **OpenSpec's archive re-validates the spec it rebuilt, which its `validate`
   never does:** living content a delta never touches — a `### Notes` above the

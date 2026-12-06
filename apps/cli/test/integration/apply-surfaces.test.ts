@@ -312,6 +312,74 @@ the described behavior cannot ship at all, blocking downstream work.
     ).toBe(true)
   })
 
+  // A checked flag only adds consequences, so a stray fence line, a fenced example heading or a
+  // repeated heading must never hide it: the gate soft-blocks as it does without them. The
+  // proposal reads fences with the triple-backtick toggle it always has (a ~~~ line is no fence),
+  // and a closed `## Surfaces ##` adds its flags to the block's (spec-parsing-1-17, design decision 12).
+  const INTERACTIVE_FLAG =
+    '- [x] interactive — a user-visible/interactive surface (UI, TUI, CLI UX)\n'
+  const SURFACES_HIDDEN: [string, (base: string) => string][] = [
+    [
+      'a stray ~~~ line inside ## Surfaces',
+      (base) => base.replace(/## Surfaces[\s\S]*$/, `## Surfaces\n\n~~~\n\n${INTERACTIVE_FLAG}`),
+    ],
+    [
+      'a stray ~~~ line, then a fenced example holding a ## heading (review round three, C1)',
+      (base) =>
+        base.replace(
+          /## Surfaces[\s\S]*$/,
+          `## Surfaces\n\n~~~\n\n\`\`\`md\n## Example\n\`\`\`\n\n${INTERACTIVE_FLAG}`,
+        ),
+    ],
+    [
+      'a four-backtick opener closed by three around a ## heading (review round three, C2)',
+      (base) =>
+        base.replace(
+          /## Surfaces[\s\S]*$/,
+          `## Surfaces\n\n\`\`\`\`md\n## Example\n\`\`\`\n\n${INTERACTIVE_FLAG}`,
+        ),
+    ],
+    [
+      'a closed ## Surfaces ## heading that repeats the section',
+      (base) =>
+        base.replace(
+          /## Surfaces[\s\S]*$/,
+          `## Surfaces\n\n${INTERACTIVE_FLAG}\n## Surfaces ##\n\n- [ ] interactive\n`,
+        ),
+    ],
+  ]
+  for (const [how, shape] of SURFACES_HIDDEN)
+    test(`${how} does not hide a checked flag: apply soft-blocks (exit 3)`, async () => {
+      const root = await initRepo()
+      authorFeat(root, {
+        'proposal.md': shape(featProposal({})),
+        'verification.md': CRITICAL_E2E,
+      })
+
+      const res = await cospec(['apply', 'widget', '--json'], { cwd: root })
+      expect(res.exitCode).toBe(3)
+      const payload = JSON.parse(res.stdout) as { gate: { softBlockers: { slug: string }[] } }
+      expect(payload.gate.softBlockers.map((b) => b.slug)).toContain(
+        'surface:design/operational-surface',
+      )
+    })
+
+  // A ~~~ line is no fence in the proposal, so the heading after a stray one is read and its flag
+  // soft-blocks: never a clear gate.
+  test('a stray ~~~ line above ## Surfaces does not clear the gate', async () => {
+    const root = await initRepo()
+    authorFeat(root, {
+      'proposal.md': featProposal({}).replace(
+        /## Surfaces[\s\S]*$/,
+        `~~~\n\n## Surfaces\n\n${INTERACTIVE_FLAG}`,
+      ),
+      'verification.md': CRITICAL_E2E,
+    })
+
+    const res = await cospec(['apply', 'widget', '--json'], { cwd: root })
+    expect(res.exitCode).toBe(3)
+  })
+
   test('agent-behavior flag + verification lacking an @eval row does not soft-block (exit 0)', async () => {
     const root = await initRepo()
     authorFeat(root, {

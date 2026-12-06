@@ -119,12 +119,17 @@ const RENAMED_TO_RE = /^\s*[-*+]?\s*TO:\s*`?###\s*Requirement:\s*(.+?)`?\s*$/
  */
 const SCENARIO_REMOVED_RE = /^\s*-?\s*Scenario removed:\s*(\S.*)$/i
 
-const SECTION_TITLES: Record<string, DeltaOperation> = {
-  'added requirements': 'ADDED',
-  'modified requirements': 'MODIFIED',
-  'removed requirements': 'REMOVED',
-  'renamed requirements': 'RENAMED',
-}
+/**
+ * A `Map`, not an object literal: a document's `## constructor`, `## toString`
+ * or `## __proto__` must not find an inherited `Object.prototype` member and
+ * read as a delta operation. The binary keys a `Set`.
+ */
+const SECTION_TITLES: ReadonlyMap<string, DeltaOperation> = new Map<string, DeltaOperation>([
+  ['added requirements', 'ADDED'],
+  ['modified requirements', 'MODIFIED'],
+  ['removed requirements', 'REMOVED'],
+  ['renamed requirements', 'RENAMED'],
+])
 
 export interface DeltaOp<V extends ReadView = 'verbatim'> {
   /** The view this op was read under — type-only (see `VIEW`). */
@@ -263,10 +268,28 @@ export interface UnpairedRename {
 export interface OrphanedRequirement {
   /** requirement name as written (normalized). */
   name: string
-  /** the `## ` section it sits under, or `undefined` above the first one. */
+  /** the `## ` section it sits under (closing run stripped), or `undefined` above the first one. */
   section?: string
   /** 1-based line of the `### Requirement:` header. */
   line: number
+}
+
+/**
+ * openspec's `isUnrecognizedDeltaSection` (`requirement-blocks.ts`, 1.16.1,
+ * #2207): the orphan's section title ends in `Requirement`/`Requirements` and
+ * is not one of the four delta sections — `## DEPRECATED Requirements`,
+ * `## Non-functional Requirements`, a stray `## Requirements`. Such a header
+ * reads as a delta operation, so the binary's validate reports the orphan as
+ * an ERROR and its archive (`buildUpdatedSpec`) refuses the change, even under
+ * `--no-validate`. Above the first `## ` (`undefined`) or under a prose section
+ * it stays a WARNING. `section` is already stripped of its closing run.
+ */
+export function isUnrecognizedDeltaSection(section: string | undefined): boolean {
+  return (
+    section !== undefined &&
+    /\brequirements?$/i.test(section) &&
+    !SECTION_TITLES.has(section.toLowerCase())
+  )
 }
 
 /**
@@ -307,7 +330,9 @@ export interface ParsedDelta<V extends ReadView = 'verbatim'> {
   unpairedRenames: UnpairedRename[]
   /**
    * `### Requirement:` blocks sitting outside every delta section, in document
-   * order — reported as the WARNING `deltas/orphaned-requirement`. A header
+   * order — reported as `deltas/orphaned-requirement`, an ERROR under an
+   * unrecognized `## … Requirements` section (`isUnrecognizedDeltaSection`)
+   * and a WARNING anywhere else. A header
    * inside an HTML comment is not one (`rules/views.ts`, `BINARY_COMMENT_RULES`).
    */
   orphanedRequirements: OrphanedRequirement[]
@@ -326,6 +351,21 @@ export type AdvisoryDelta = ParsedDelta<'masked'>
 export type AdvisoryDeltaOp = DeltaOp<'masked'>
 
 /**
+ * openspec's `stripClosingSequence` (`src/core/parsers/requirement-blocks.ts`,
+ * 1.16.1, #2205): drop an ATX heading's closing run of `#`s, then trim —
+ * `## Purpose ##` renders as `Purpose`. Every native reader of a `##` heading
+ * strips the run before it compares the title; a requirement name takes the
+ * same strip (`normalizeRequirementName`).
+ *
+ * The class is `[ \t]`, not `\s`: CommonMark only closes a heading on a `#` run
+ * preceded by a space or tab, so `C#` keeps its `#` and an NBSP-separated run
+ * stays in the title.
+ */
+export function stripClosingSequence(title: string): string {
+  return title.replace(/[ \t]+#+[ \t]*$/, '').trim()
+}
+
+/**
  * openspec's `normalizeRequirementName` (`src/core/parsers/requirement-blocks.ts`,
  * 1.13.1), ported verbatim: strip a CommonMark closing ATX run, then trim.
  *
@@ -341,7 +381,7 @@ export type AdvisoryDeltaOp = DeltaOp<'masked'>
  * tab, so `C#` keeps its `#` and an NBSP-separated run stays in the name.
  */
 export function normalizeRequirementName(name: string): string {
-  return name.replace(/[ \t]+#+[ \t]*$/, '').trim()
+  return stripClosingSequence(name)
 }
 
 function normalize(name: string): string {
@@ -473,12 +513,21 @@ interface ActiveFence {
   length: number
 }
 
-const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/
+/**
+ * Unanchored at the end, as openspec's `getFenceMarker` is (1.16.0, #2131): `.`
+ * does not match `\r`, so a `(.*)$` would reject every opener on a line that
+ * still carries a CRLF ending, and `buildCodeFenceMask` is also fed text split
+ * on `\n` alone.
+ */
+const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})(.*)/
 const FENCE_CLOSE_RE = /^\s*(`{3,}|~{3,})\s*$/
 
 function fenceMarker(line: string): ActiveFence | undefined {
   const m = line.match(FENCE_OPEN_RE)
   if (m === null) return undefined
+  // CommonMark: a backtick fence's info string may not contain a backtick, so
+  // a line like ```npm test``` is inline code, not an opener.
+  if (m[1]![0] === '`' && m[2]!.includes('`')) return undefined
   return { marker: m[1]![0] as '`' | '~', length: m[1]!.length }
 }
 
@@ -498,6 +547,14 @@ function fenceMarker(line: string): ActiveFence | undefined {
  * scenario name — the shape the `fenced content is retained verbatim but
  * yields no scenario` unit case pins. One fence primitive across the whole
  * module is worth more here than byte-identical masking.
+ *
+ * A fence with no closer masks to the end of the file, as the binary's does.
+ *
+ * This is the fence rule of the documents the binary's validate and archive
+ * read: delta specs and living specs. cospec's own artifacts (`tasks.md`,
+ * `verification.md`, `proposal.md` and `design.md`) keep the triple-backtick
+ * toggle their parsers always read, because a different fence rule there moves
+ * a gate both ways (see the `spec-parsing-1-17` design).
  */
 export function buildCodeFenceMask(lines: readonly string[]): boolean[] {
   const mask: boolean[] = Array.from({ length: lines.length }, () => false)
@@ -738,11 +795,12 @@ function readDelta<V extends ReadView>(
 
     const section = raw.match(SECTION_RE)
     if (section !== null) {
-      const title = section[1]!.toLowerCase()
-      const op = SECTION_TITLES[title]
+      // The closing run is not part of the title: `## ADDED Requirements ##` is
+      // `## ADDED Requirements` (openspec 1.16.1, #2205).
+      currentSection = stripClosingSequence(section[1]!)
+      const op = SECTION_TITLES.get(currentSection.toLowerCase())
       closeReq()
       closePendingRename()
-      currentSection = section[1]!.trim()
       if (op !== undefined) {
         headerPresent = true
         currentOp = op
@@ -945,12 +1003,14 @@ export interface LivingStructureIssue {
   firstLine?: number
 }
 
-const MAIN_REQUIREMENTS_HEADER_RE = /^##\s+Requirements\s*$/i
+/** upstream's `REQUIREMENTS_SECTION_HEADER_REGEX`: a closing run is allowed (`## Requirements ##`). */
+const MAIN_REQUIREMENTS_HEADER_RE = /^##\s+Requirements(?:[ \t]+#+)?\s*$/i
 const MAIN_SECTION_RE = /^##\s+/
-/** upstream's `DELTA_HEADER`: `\s+` between the words, case-insensitive. */
-const MAIN_DELTA_HEADER_RE = /^##\s+(ADDED|MODIFIED|REMOVED|RENAMED)\s+Requirements\s*$/i
-/** The spec-structure reader's header: `\s+` after `###`, unlike the delta reader's `\s*`. */
-const MAIN_REQUIREMENT_RE = /^###\s+Requirement:\s*(.+)\s*$/i
+/** upstream's `DELTA_HEADER`: `\s+` between the words, a closing run allowed, case-insensitive. */
+const MAIN_DELTA_HEADER_RE =
+  /^##\s+(ADDED|MODIFIED|REMOVED|RENAMED)\s+Requirements(?:[ \t]+#+)?\s*$/i
+/** The spec-structure reader's header: `\s*` after `###`, as the delta reader's (1.16.0, #2133). */
+const MAIN_REQUIREMENT_RE = /^###\s*Requirement:\s*(.+)\s*$/i
 
 /**
  * openspec's `findMainSpecStructureIssues`, ported whole. Read exactly as
@@ -1078,6 +1138,13 @@ function readLivingView<V extends ReadView>(scan: DocumentScan, view: V): Living
   let hasRequirements = false
   let hasDeltaHeaders = false
   let inPurpose = false
+  // The scenario baseline is what the archive's own scenario-loss check reads:
+  // the requirement blocks of the FIRST `## Requirements` section, as
+  // `extractRequirementsSection` windows them. A same-named block in a later
+  // section (`## Notes`) is the structure check's finding, not a second baseline
+  // that overwrites the first and invents a drop the binary never reports.
+  let inRequirements = false
+  let currentCounted = false
   let currentReqName: string | undefined
   let currentBlock: string[] | undefined
   const purposeLines: string[] = []
@@ -1097,7 +1164,11 @@ function readLivingView<V extends ReadView>(scan: DocumentScan, view: V): Living
 
   const closeReq = () => {
     scenarios.close()
-    if (currentReqName !== undefined && currentBlock !== undefined)
+    if (
+      currentReqName !== undefined &&
+      currentBlock !== undefined &&
+      (currentCounted || !requirementBlocks.has(currentReqName))
+    )
       requirementBlocks.set(currentReqName, currentBlock.join('\n').trimEnd())
     currentReqName = undefined
     currentBlock = undefined
@@ -1107,7 +1178,7 @@ function readLivingView<V extends ReadView>(scan: DocumentScan, view: V): Living
     const raw = lines[i]!
     if (fenced[i] === true) {
       currentBlock?.push(source[i] ?? '')
-      scenarios.body(raw)
+      if (currentCounted) scenarios.body(raw)
       continue
     }
 
@@ -1118,10 +1189,11 @@ function readLivingView<V extends ReadView>(scan: DocumentScan, view: V): Living
       // under a trailing `## Notes` was credited to the last requirement and
       // inflated its living count into a phantom scenario drop.
       closeReq()
-      const title = section[1]!.toLowerCase()
-      if (SECTION_TITLES[title] !== undefined) hasDeltaHeaders = true
+      const title = stripClosingSequence(section[1]!).toLowerCase()
+      if (SECTION_TITLES.has(title)) hasDeltaHeaders = true
       inPurpose = title === 'purpose'
       if (title === 'purpose') hasPurpose = true
+      inRequirements = title === 'requirements' && !hasRequirements
       if (title === 'requirements') hasRequirements = true
       continue
     }
@@ -1136,11 +1208,15 @@ function readLivingView<V extends ReadView>(scan: DocumentScan, view: V): Living
       closeReq()
       currentReqName = normalize(req[1]!)
       currentBlock = [source[i] ?? '']
+      currentCounted = inRequirements
       requirementNames.add(currentReqName)
-      requirementScenarioCounts.set(currentReqName, 0)
-      requirementScenarioNames.set(currentReqName, [])
+      if (currentCounted) {
+        requirementScenarioCounts.set(currentReqName, 0)
+        requirementScenarioNames.set(currentReqName, [])
+      }
     } else if (currentReqName !== undefined) {
       currentBlock?.push(source[i] ?? '')
+      if (!currentCounted) continue
       if (SCENARIO_RE.test(raw))
         scenarios.open(currentReqName, scenarioNameFromHeader(source[i] ?? ''))
       else if (SCENARIO_BODY_END_RE.test(raw)) scenarios.close()
@@ -1423,7 +1499,7 @@ export function findUnappliedContent(text: string): UnappliedContent[] {
   for (let i = 0; i < lines.length; i++) {
     if (fenceMask[i] === true) continue
     const m = TOP_SECTION_RE.exec(lines[i]!)
-    if (m !== null) indices.push({ title: m[2]!.trim(), index: i })
+    if (m !== null) indices.push({ title: stripClosingSequence(m[2]!), index: i })
   }
   indices.forEach((current, i) => {
     const end = indices[i + 1]?.index ?? lines.length

@@ -6,6 +6,7 @@ import {
   describeUnappliedContent,
   extractRequirementBody,
   findUnappliedContent,
+  isUnrecognizedDeltaSection,
   parseAdvisoryDelta,
   parseDeltaSpec,
   SHALL_MUST_RE,
@@ -232,18 +233,22 @@ export function deltasRules(
     }
 
     // deltas/orphaned-requirement — a `### Requirement:` block outside every
-    // delta section. WARNING, not ERROR, for openspec's own reason (1.13.1
-    // `validation/validator.ts`): a handful of pre-format archived changes
-    // carry this shape, and the fix is to move the block, not to reject the
-    // change. Reported after `header-present` so a file with no delta section
-    // at all reports the header error first and stops there.
+    // delta section. WARNING above the first section or under a prose one, for
+    // openspec's own reason (1.13.1 `validation/validator.ts`): a handful of
+    // pre-format archived changes carry this shape, and the fix is to move the
+    // block, not to reject the change. ERROR under an unrecognized
+    // `## … Requirements` section, as 1.16.1's validator grades it (#2207):
+    // that header was meant as a delta operation, and the binary's archive
+    // refuses the change (`rebuildSpec` refuses it too). Reported after
+    // `header-present` so a file with no delta section at all reports the
+    // header error first and stops there.
     for (const orphan of parsed.orphanedRequirements) {
       const where =
         orphan.section === undefined
           ? 'above the first "## " section'
           : `under "## ${orphan.section}"`
       issues.push({
-        level: 'WARNING',
+        level: isUnrecognizedDeltaSection(orphan.section) ? 'ERROR' : 'WARNING',
         rule: 'deltas/orphaned-requirement',
         path: file.path,
         line: orphan.line,

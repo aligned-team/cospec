@@ -258,7 +258,37 @@ archive reads it: fences masked, HTML comments kept (`parseDeltaSpec`'s `Delta`,
 `parseLivingSpec`'s top level). The comment-masked view (`parseAdvisoryDelta`,
 `LivingSpec.advisory`) is a distinct type no gate accepts, and feeds only the
 advisory findings listed in `apps/cli/src/core/rules/views.ts`
-(`ADVISORY_RULES`). `apps/cli/test/unit/rules/views.test.ts` enumerates every
+(`ADVISORY_RULES`). Every reader of a delta or living spec masks fences through
+`buildCodeFenceMask` (`core/deltas.ts`) and keeps no toggle of its own. cospec's
+own artifacts (`tasks.md`, `verification.md`, `proposal.md` with its
+`## Surfaces`, `design.md`) keep the triple-backtick toggle their parsers always
+read, and their parse must stay what it was: never move them onto the spec
+documents' fence rule, which moves their gates both ways
+(`test/unit/parsers/fence-helper.test.ts` pins which file holds which rule, and
+`own-artifact-fences.test.ts` replays generated documents against rows observed
+before the change). Every native reader of a `##` heading, cospec's own artifact
+grammars (proposal, `design.md`, tasks and verification group headings,
+`blocking-changes.md`) included, strips a closing `#` run through
+`stripClosingSequence`; add no site that compares a raw `##` title. Stripping a
+run must never let a rule pass that main raises: once a Surfaces heading is
+closed, `parseSurfaces` reads every section titled Surfaces, and a rule that
+judges a section's content (`Why`, `Benchmarks`, `Reverts`) reads each of
+`sectionReadings`' sections (main's and the later one) and is raised if either
+fails. A new rule that reads a named section takes the same path. Look a delta
+section title up by own name (`SECTION_TITLES` is a `Map`), never through a
+plain object, so `## constructor` is no delta operation. The twin dedupe is
+level-aware: `mergeDelegated` suppresses a delegated finding only when its
+native twin's level is at least as high, so a level the binary raises is relayed
+until the native rule matches it. That is why `archive/scenario-preservation` is
+an ERROR for a dropped scenario name (the binary's own check) and a WARNING,
+ERROR under `--strict`, for a count-arm-only drop the binary accepts; `archive`
+and `sync-specs` leave the rule out of their pre-merge verdict
+(`refusesBeforeMerge`) and refuse every drop at the hard gate right after. The
+living-spec scenario baseline is the first `## Requirements` section's blocks
+only (`readLivingView`). `verification/config-unreadable` fires only for a
+ledger with a row outside the core layers (`isCoreLayer`), so a broken
+`config.yaml` never refuses a change the binary's archive accepts for a ledger
+that needs no config. `apps/cli/test/unit/rules/views.test.ts` enumerates every
 `archive/*`, `deltas/*` and `specs/*` rule and fails until a new one has a
 fixture proving it reads the view it is registered under. A new rule or gate
 takes the verbatim view unless no commented line can ever trigger it.

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { parseDeltaSpec } from '../../../src/core/deltas.ts'
+import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   describeUnaccountedContent,
   findRequirementSplits,
@@ -237,4 +241,166 @@ describe('findRequirementSplits', () => {
     expect(splits(added(`### Notes\n\n${SC}`))).toEqual([[7, 'head']])
     expect(splits(added(`${SC}\n###   \n\n${SC}`))).toEqual([[12, 'text']])
   })
+})
+
+// --- openspec 1.16.0 / 1.16.1: the pinned dist's own `buildUpdatedSpec` is the oracle ------------
+
+interface BuiltSpec {
+  rebuilt: string
+}
+
+/** The pinned dist's merge of `delta` into `living` (absent: a new capability), or its refusal. */
+async function upstreamRebuild(
+  delta: string,
+  living: string | undefined,
+): Promise<{ text: string } | { refused: string }> {
+  const { buildUpdatedSpec } = (await import(
+    join(openspecPackageDir(), 'dist/core/specs-apply.js')
+  )) as {
+    buildUpdatedSpec: (
+      update: Record<string, string | boolean>,
+      changeName: string,
+      options?: { silent?: boolean },
+    ) => Promise<BuiltSpec>
+  }
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cospec-rebuild-')))
+  try {
+    mkdirSync(join(dir, 'change/x'), { recursive: true })
+    mkdirSync(join(dir, 'main/x'), { recursive: true })
+    writeFileSync(join(dir, 'change/x/spec.md'), delta)
+    if (living !== undefined) writeFileSync(join(dir, 'main/x/spec.md'), living)
+    const built = await buildUpdatedSpec(
+      {
+        id: 'x',
+        source: join(dir, 'change/x/spec.md'),
+        target: join(dir, 'main/x/spec.md'),
+        sourceRoot: join(dir, 'change'),
+        targetRoot: join(dir, 'main'),
+      },
+      'c',
+      { silent: true },
+    )
+    return { text: built.rebuilt.replace(/\n$/, '') }
+  } catch (error) {
+    return { refused: (error as Error).message }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe('rebuildSpec answers as the pinned dist (openspec 1.16.0 and 1.16.1)', () => {
+  const MOD =
+    '### Requirement: Existing\n\nThe system SHALL exist, quickly.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'
+  const ORPHAN =
+    '### Requirement: Old\n\nThe system SHALL linger.\n\n#### Scenario: o\n\n- **WHEN** a\n- **THEN** b\n'
+  const closedLiving = LIVING.replace('## Purpose', '## Purpose ##').replace(
+    '## Requirements',
+    '## Requirements ##',
+  )
+  const PURPOSE =
+    'Gadgets purpose that is long enough to clear the fifty character bar, said twice over.'
+
+  /** [name, living (undefined: a new capability), delta, the dist refuses it] */
+  const ROWS: [string, string | undefined, string, boolean][] = [
+    [
+      'a new capability carries a closed `## Purpose ##`',
+      undefined,
+      `## Purpose ##\n\n${PURPOSE}\n\n${ADD}`,
+      false,
+    ],
+    [
+      'a new capability carries a `## Purpose ###` with a tab',
+      undefined,
+      `## Purpose\t###\n\n${PURPOSE}\n\n${ADD}`,
+      false,
+    ],
+    [
+      'a closed Purpose and Requirements living spec takes a MODIFIED',
+      closedLiving,
+      `## MODIFIED Requirements\n\n${MOD}`,
+      false,
+    ],
+    ['a closed Purpose and Requirements living spec takes an ADDED', closedLiving, ADD, false],
+    [
+      'a closed delta takes ADDED and MODIFIED',
+      LIVING,
+      `${ADD.replace('## ADDED Requirements', '## ADDED Requirements ##')}\n## MODIFIED Requirements ###\n\n${MOD}`,
+      false,
+    ],
+    [
+      'an inline triple-backtick line hides no later MODIFIED',
+      LIVING,
+      `${ADD}\n\`\`\`npm test\`\`\` must pass.\n\n## MODIFIED Requirements\n\n${MOD}`,
+      false,
+    ],
+    [
+      'a requirement under a prose section is dropped with a warning',
+      LIVING,
+      `${ADD}\n## Notes\n\n${ORPHAN}`,
+      false,
+    ],
+    [
+      'a requirement above the first section is dropped with a warning',
+      LIVING,
+      `${ORPHAN}\n${ADD}`,
+      false,
+    ],
+    [
+      'a requirement under `## constructor` is dropped with a warning',
+      LIVING,
+      `${ADD}\n## constructor\n\n${ORPHAN}`,
+      false,
+    ],
+    [
+      'a requirement under `## __proto__` is dropped with a warning',
+      LIVING,
+      `${ADD}\n## __proto__\n\n${ORPHAN}`,
+      false,
+    ],
+    [
+      'a requirement under `## DEPRECATED Requirements` is refused',
+      LIVING,
+      `${ADD}\n## DEPRECATED Requirements\n\n${ORPHAN}`,
+      true,
+    ],
+    [
+      'a requirement under `## DEPRECATED Requirements ##` is refused',
+      LIVING,
+      `${ADD}\n## DEPRECATED Requirements ##\n\n${ORPHAN}`,
+      true,
+    ],
+    [
+      'a requirement under `## Non-functional Requirements` is refused',
+      LIVING,
+      `${ADD}\n## Non-functional Requirements\n\n${ORPHAN}`,
+      true,
+    ],
+    [
+      'a requirement under a stray `## Requirements` is refused',
+      LIVING,
+      `${ADD}\n## Requirements\n\n${ORPHAN}`,
+      true,
+    ],
+    [
+      'a requirement under `## ADDED  Requirements` (two spaces) is refused',
+      LIVING,
+      `${ADD}\n## ADDED  Requirements\n\n${ORPHAN}`,
+      true,
+    ],
+    [
+      'a refused orphan is refused even where the delta holds nothing else',
+      LIVING,
+      `## DEPRECATED Requirements\n\n${ORPHAN}`,
+      true,
+    ],
+  ]
+
+  for (const [name, living, delta, refused] of ROWS)
+    test(name, async () => {
+      const theirs = await upstreamRebuild(delta, living)
+      expect('refused' in theirs).toBe(refused)
+      const ours = rebuildAgainst(delta, living)
+      if ('refused' in theirs) expect(ours).toBeUndefined()
+      else expect(ours?.map((l) => l.text).join('\n')).toBe(theirs.text)
+    })
 })

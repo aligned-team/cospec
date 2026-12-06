@@ -22,7 +22,10 @@ as you implement, in step with `tasks.md`.
 ## Row grammar
 
 `verification.md` reuses the same checkbox lexer as `tasks.md`
-(`## N. Group` / `- [ ] N.M …`) rather than introducing YAML frontmatter:
+(`## N. Group` / `- [ ] N.M …`) rather than introducing YAML frontmatter. A row
+inside a triple-backtick fence is an example, not a row, and a `~~~` line is no
+fence; the [validation rules](/reference/validation-rules#tasks) state the fence
+rule once:
 
 ```
 ## 1. <behavior description> [critical]
@@ -71,11 +74,16 @@ layer is harmless. Each entry must be a single token without spaces.
 
 A missing config declares no layers. A config that exists but can't be read
 (a permissions error, a directory in its place) or doesn't parse as YAML is
-never read as no config: cospec prints OpenSpec's own
-`Warning: could not parse <path> (<detail>); ignoring it.` once, and every
-ledger `validate`, `apply`, `archive`, `sync-specs`, `status` or `list` checks
-fails with `verification/config-unreadable`, naming the file and the cause,
-instead of reporting a declared layer as unknown. `cospec doctor` reports such
+never read as no config. `cospec validate` refuses the whole run as
+OpenSpec's `validate` does (`unreadable_config` or `unparseable_config`, exit
+`1`; see [Validation rules](/reference/validation-rules#command)). Elsewhere
+cospec prints OpenSpec's own
+`Warning: could not parse <path> (<detail>); ignoring it.` once. A ledger
+whose rows are all on core layers needs no config, so `apply`, `archive`,
+`sync-specs`, `status` and `list` judge it as usual, and archive a change the
+binary archives. A ledger with a row on any other layer fails
+`verification/config-unreadable` there, naming the file and the cause, instead
+of reporting a declared layer as unknown. `cospec doctor` reports such
 a config too.
 
 A malformed declaration in a config that does parse is read leniently: a

@@ -3,6 +3,7 @@
 // MANUAL-CHECK / FORMAT) and fix semantics are binding per DESIGN §5.3. One
 // parser serves validate / apply / archive / sync-blockers.
 
+import { stripClosingSequence } from './deltas.ts'
 import { splitLines } from './lines.ts'
 // The entry detector is the tasks detector: one house checkbox grammar, one
 // marker set across tasks.md, verification.md and blocking-changes.md. See
@@ -164,21 +165,23 @@ export function parseBlockers(text: string): ParsedBlockers {
     }
 
     if (H2.test(raw)) {
-      // A new H2 closes any current gated section.
-      if (HEADING_BLOCKED.test(raw)) {
+      // A new H2 closes any current gated section. A closing run is no part of
+      // the heading (`## Blocked by ##` is `## Blocked by`), as at every `##` site.
+      const heading = stripClosingSequence(raw)
+      if (HEADING_BLOCKED.test(heading)) {
         current = parsed.blocked
         current.present = true
         current.headingLine = lineNo
         continue
       }
-      if (HEADING_SOFT.test(raw)) {
+      if (HEADING_SOFT.test(heading)) {
         current = parsed.soft
         current.present = true
         current.headingLine = lineNo
         continue
       }
       // Near-miss detection for a non-exact H2.
-      const title = raw.match(H2_TITLE)?.[1]
+      const title = heading.match(H2_TITLE)?.[1]
       if (title !== undefined) {
         const norm = normalizeHeading(title)
         if (norm === 'blocked by' && !parsed.blocked.present) {

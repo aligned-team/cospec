@@ -42,6 +42,14 @@ you two levers, both delegated straight to the wrapped OpenSpec binary:
   `tasks`, `verification`, and so on), injected natively by OpenSpec into the
   instructions it renders.
 
+A `config.yaml` that cannot be read or does not parse as YAML is ignored with a
+warning, as OpenSpec ignores it, by every command except `cospec validate`,
+which refuses the run with OpenSpec's `unreadable_config` / `unparseable_config`
+failure and exit `1`. A change whose `verification.md` ledger has a row on a
+layer outside the core set still fails `verification/config-unreadable` in
+`apply`, `sync-specs` and `archive` (a ledger of core-layer rows needs no config
+and passes); see [Validation rules](/reference/validation-rules#command).
+
 A `rules` key that is not an artifact id — a typo such as `proposals` for
 `proposal` — silently drops that whole rule list; OpenSpec only prints one
 stderr line while generating instructions. `cospec doctor` reports each such key

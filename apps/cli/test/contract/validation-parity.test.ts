@@ -14,7 +14,7 @@
 // the rule and the track that adds the dedupe each flip their own half.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { type MarkerRead, readRetireCapabilitiesMarker } from '../../src/core/change-metadata.ts'
@@ -24,16 +24,21 @@ import { respellRemedies } from '../../src/core/remedies.ts'
 import {
   cleanupAll,
   cospec,
+  hashTree,
   mkTempRepo,
   openspec,
   openspecBinPath,
   REPO_ROOT,
   writeFiles,
 } from '../fixtures/support.ts'
-import { writeLivingSpec } from './fixtures.ts'
+import { R7_MODIFIED, writeLivingSpec } from './fixtures.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
+import '../../src/commands/apply.ts'
 import '../../src/commands/archive.ts'
+import '../../src/commands/list.ts'
+import '../../src/commands/status.ts'
+import '../../src/commands/sync-specs.ts'
 import '../../src/commands/validate.ts'
 
 afterAll(cleanupAll)
@@ -4308,7 +4313,8 @@ describe('35. the legacy lane relays each round-6 shape at the binary level', ()
 const quotedNames = (message: string): string[] =>
   [...message.matchAll(/"([^"\n]+)"/g)].map((m) =>
     m[1]!
-      .replace(/^###\s+Requirement:\s*/i, '')
+      // `\s*`: an unspaced `###Requirement:` header is one too (openspec 1.16.0, #2133).
+      .replace(/^###\s*Requirement:\s*/i, '')
       .replace(/^###\s+/, '')
       .trim(),
   )
@@ -4701,6 +4707,769 @@ describe('38. deltas/orphaned-requirement reports exactly what the binary report
         .map(([id]) => id)
         .toSorted(),
     ).toEqual(['34.18', '34.20', '34.21'])
+  })
+})
+
+// --- 39. what openspec 1.16.0 and 1.16.1 changed in how a spec or delta is read -------------
+//
+// Fences (#2131), the unspaced `###Requirement:` (#2133), closing `#` runs on
+// `##` headings (#2205), a requirement under an unrecognized `## … Requirements`
+// section (#2207) and the section titles that name an inherited object property.
+// Every row runs both tools over one fixture and compares, at test time:
+//
+// - `validate` plain AND `--strict`: cospec accepts exactly what the binary's
+//   validate and its archive both accept (cospec reports at validate time what
+//   the archive would refuse);
+// - `archive`: the verdict, and the main specs' bytes afterwards;
+// - the never-delegated lane (`<name>-bare`, no proposal.md): cospec's own
+//   `deltas/*` and `archive/*` rules alone must reach the binary's verdict;
+// - the spec the port rebuilds against the one the binary's archive writes.
+//
+// A row marked "already matches" guards behaviour cospec has today.
+
+interface ParserRow {
+  id: string
+  name: string
+  delta: string
+  /** The living `widgets` spec; `LIVING` when omitted. */
+  living?: string
+  /** The capability the delta targets; `widgets` when omitted. */
+  cap?: string
+  /** The binary's archive writes a merged spec, so the port must rebuild its bytes. */
+  merges?: true
+  /** The binary's archive refuses at the merge itself (#2207), so the port rebuilds nothing. */
+  refusesMerge?: true
+  /** Already matches the binary before this change. */
+  guard?: true
+}
+
+const ORPHAN_NO_SCENARIO = '### Requirement: Old draft\n\nThe system SHALL draft.\n'
+const ORPHAN_WITH_SCENARIO = `### Requirement: Old draft\n\nThe system SHALL draft.\n\n${DRAFT_SCENARIO}`
+const withSection = (title: string, body = ORPHAN_WITH_SCENARIO): string =>
+  `${addedPolishing(POLISH_SCENARIO)}\n## ${title}\n\n${body}`
+
+const INLINE_FENCE_LINE = '```npm test``` must pass for polishing to count.'
+/** A scenario-less requirement behind an inline triple-backtick line: not a fence, so not hidden. */
+const FENCE_INLINE_THEN_BARE = `${addedPolishing(`${POLISH_SCENARIO}\n${INLINE_FENCE_LINE}\n`)}
+### Requirement: Widget sanding
+
+The system SHALL sand widgets.
+`
+/** The same line, then a MODIFIED section the binary applies and a hidden tail would lose. */
+const FENCE_INLINE_THEN_MODIFIED = `${addedPolishing(`${POLISH_SCENARIO}\n${INLINE_FENCE_LINE}\n`)}
+${MODIFIED_CACHING}`
+/** A tilde fence keeps its old rule: a backtick in its info string still opens it. */
+const FENCE_TILDE_BACKTICK = `${addedPolishing(POLISH_SCENARIO)}
+~~~ \`x\`
+${ORPHAN_NO_SCENARIO}~~~
+`
+/** A backtick fence whose opener line still carries its CRLF. */
+const FENCE_CRLF = `${addedPolishing(POLISH_SCENARIO)}
+\`\`\`md
+${ORPHAN_NO_SCENARIO}\`\`\`
+`.replace(/\n/g, '\r\n')
+/** Four backticks close only with four or more, so the inner three stay inside. */
+const FENCE_LONG = `${addedPolishing(POLISH_SCENARIO)}
+\`\`\`\`md
+\`\`\`
+${ORPHAN_NO_SCENARIO}\`\`\`\`
+`
+
+const closed = (text: string, header: string, run: string): string =>
+  text.replace(`## ${header}`, `## ${header}${run}`)
+const CLOSED_ADDED = closed(addedPolishing(POLISH_SCENARIO), 'ADDED Requirements', ' ##')
+const CLOSED_ADDED_MODIFIED = `${CLOSED_ADDED}\n${closed(MODIFIED_CACHING, 'MODIFIED Requirements', ' ###  ')}`
+const LIVING_CLOSED = LIVING.replace('## Purpose', '## Purpose ##').replace(
+  '## Requirements',
+  '## Requirements ##',
+)
+const GADGETS_CLOSED_PURPOSE = `## Purpose ##
+
+Gadgets purpose that is long enough to clear the fifty character bar.
+
+${addedPolishing(POLISH_SCENARIO)}`
+const LIVING_CLOSED_DELTA_HEADER = `${LIVING}\n## ADDED Requirements ##\n\nStray text.\n`
+const UNSPACED_DUPLICATE = `\n###Requirement: Widget rendering\n\nThe system SHALL render a widget twice.\n\n${POLISH_SCENARIO.replace('Polish', 'Render again')}`
+const LIVING_UNSPACED_DUPLICATE = `${LIVING}${UNSPACED_DUPLICATE}`
+const LIVING_UNSPACED_OUTSIDE = `${LIVING}\n## Notes\n${UNSPACED_DUPLICATE.replace('Widget rendering', 'Widget stray')}`
+const HOLDS_NOTHING = `## ADDED Requirements\n`
+/** A delta whose only section is a prose one: the binary finds no delta section in it. */
+const PROSE_ONLY = (title: string): string =>
+  `## ${title}\n\nProse about ${title}, nothing to apply.\n`
+const livingSection = (title: string): string =>
+  `${LIVING}\n## ${title}\n\nProse about ${title}, in a section of its own.\n`
+
+const PARSER_ROWS: ParserRow[] = [
+  { id: '39.1', name: 'p-fence-inline-then-bare', delta: FENCE_INLINE_THEN_BARE },
+  {
+    id: '39.2',
+    name: 'p-fence-inline-then-modified',
+    delta: FENCE_INLINE_THEN_MODIFIED,
+    merges: true,
+  },
+  {
+    id: '39.3',
+    name: 'p-fence-tilde-backtick',
+    delta: FENCE_TILDE_BACKTICK,
+    merges: true,
+    guard: true,
+  },
+  { id: '39.4', name: 'p-fence-crlf', delta: FENCE_CRLF, merges: true, guard: true },
+  { id: '39.5', name: 'p-fence-long', delta: FENCE_LONG, merges: true, guard: true },
+  { id: '39.6', name: 'p-closed-added', delta: CLOSED_ADDED, merges: true },
+  { id: '39.7', name: 'p-closed-added-modified', delta: CLOSED_ADDED_MODIFIED, merges: true },
+  {
+    id: '39.8',
+    name: 'p-closed-living',
+    delta: MODIFIED_CACHING,
+    living: LIVING_CLOSED,
+    merges: true,
+  },
+  {
+    id: '39.9',
+    name: 'p-closed-new-purpose',
+    delta: GADGETS_CLOSED_PURPOSE,
+    cap: 'gadgets',
+    merges: true,
+  },
+  {
+    id: '39.10',
+    name: 'p-closed-deprecated',
+    delta: withSection('DEPRECATED Requirements ##'),
+    refusesMerge: true,
+  },
+  {
+    id: '39.11',
+    name: 'p-closed-notes-orphan',
+    delta: withSection('Notes ##', ORPHAN_NO_SCENARIO),
+    merges: true,
+  },
+  {
+    id: '39.12',
+    name: 'p-hash-in-title',
+    delta: withSection('C#', 'Some prose about C#.\n'),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.13',
+    name: 'p-living-closed-delta-header',
+    delta: MODIFIED_CACHING,
+    living: LIVING_CLOSED_DELTA_HEADER,
+  },
+  {
+    id: '39.14',
+    name: 'p-living-unspaced-duplicate',
+    delta: MODIFIED_CACHING,
+    living: LIVING_UNSPACED_DUPLICATE,
+  },
+  {
+    id: '39.15',
+    name: 'p-living-unspaced-outside',
+    delta: MODIFIED_CACHING,
+    living: LIVING_UNSPACED_OUTSIDE,
+  },
+  {
+    id: '39.16',
+    name: 'p-section-constructor-orphan',
+    delta: withSection('constructor', ORPHAN_NO_SCENARIO),
+    merges: true,
+  },
+  { id: '39.17', name: 'p-section-constructor-only', delta: PROSE_ONLY('constructor') },
+  { id: '39.18', name: 'p-section-proto-only', delta: PROSE_ONLY('__proto__') },
+  {
+    id: '39.19',
+    name: 'p-section-tostring-only',
+    delta: PROSE_ONLY('toString'),
+    guard: true,
+  },
+  {
+    id: '39.20',
+    name: 'p-section-valueof-orphan',
+    delta: withSection('valueOf', ORPHAN_NO_SCENARIO),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.28',
+    name: 'p-living-section-constructor',
+    delta: MODIFIED_CACHING,
+    living: livingSection('constructor'),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.29',
+    name: 'p-living-section-proto',
+    delta: MODIFIED_CACHING,
+    living: livingSection('__proto__'),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.30',
+    name: 'p-living-section-tostring',
+    delta: MODIFIED_CACHING,
+    living: livingSection('toString'),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.21',
+    name: 'p-unrecognized-deprecated',
+    delta: withSection('DEPRECATED Requirements'),
+    refusesMerge: true,
+  },
+  {
+    id: '39.22',
+    name: 'p-unrecognized-nonfunctional',
+    delta: withSection('Non-functional Requirements'),
+    refusesMerge: true,
+  },
+  {
+    id: '39.23',
+    name: 'p-unrecognized-requirements',
+    delta: withSection('Requirements'),
+    refusesMerge: true,
+  },
+  {
+    id: '39.24',
+    name: 'p-unrecognized-add',
+    delta: withSection('Add Requirement'),
+    refusesMerge: true,
+  },
+  {
+    id: '39.25',
+    name: 'p-notes-orphan-stays-warning',
+    delta: withSection('Notes', ORPHAN_NO_SCENARIO),
+    merges: true,
+    guard: true,
+  },
+  {
+    id: '39.26',
+    name: 'p-above-first-section-stays-warning',
+    delta: `${ORPHAN_NO_SCENARIO}\n${addedPolishing(POLISH_SCENARIO)}`,
+    merges: true,
+    guard: true,
+  },
+  { id: '39.27', name: 'p-header-only-delta', delta: HOLDS_NOTHING, guard: true },
+]
+
+interface Merged {
+  exitCode: number
+  archived: boolean
+  specs: Record<string, string>
+}
+
+/** The pinned binary's own archive on a fresh copy of the fixture, and what it left in the specs. */
+async function binaryMerge(build: (root: string) => void, name: string): Promise<Merged> {
+  const root = mkTempRepo({ git: true })
+  build(root)
+  const res = await openspec(['archive', name, '-y'], root)
+  return {
+    exitCode: res.exitCode,
+    archived: res.exitCode === 0 && !existsSync(join(root, 'openspec/changes', name)),
+    specs: hashTree(join(root, 'openspec/specs')),
+  }
+}
+
+/** cospec's archive on a fresh copy of the fixture. */
+async function cospecMerge(build: (root: string) => void, name: string): Promise<Merged> {
+  const root = mkTempRepo({ git: true })
+  build(root)
+  const res = await cospec(['archive', name], { cwd: root })
+  return {
+    exitCode: res.exitCode,
+    archived: res.exitCode === 0 && !existsSync(join(root, 'openspec/changes', name)),
+    specs: hashTree(join(root, 'openspec/specs')),
+  }
+}
+
+/** The pinned binary's `validate` exits 0, plain and under `--strict`. */
+async function binaryVerdicts(
+  root: string,
+  name: string,
+): Promise<{ plain: boolean; strict: boolean }> {
+  const plain = await openspec(['validate', name, '--json'], root)
+  const strict = await openspec(['validate', name, '--strict', '--json'], root)
+  return { plain: plain.exitCode === 0, strict: strict.exitCode === 0 }
+}
+
+/** cospec's own `deltas/*` and `archive/*` findings, at ERROR (plain) or above INFO (strict). */
+function ownProblems(report: JsonReport, strict: boolean): ReportIssue[] {
+  return issues(report).filter(
+    (i) =>
+      /^(?:deltas|archive)\//.test(i.rule) && (strict ? i.level !== 'INFO' : i.level === 'ERROR'),
+  )
+}
+
+describe('39. the 1.16 parser facts: cospec reads a spec or delta as the binary does', () => {
+  for (const row of PARSER_ROWS) {
+    const { id, name, delta, living, cap = 'widgets' } = row
+    const build = (root: string): void =>
+      buildFeat(root, name, { [`${cap}/spec.md`]: delta }, { living })
+    const label = row.guard === true ? ' (already matches)' : ''
+
+    test(`${id} ${name}${label}: validate plain and --strict, archive and the merged specs agree with the binary's`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const bin = await binaryVerdicts(root, name)
+      const binArchive = await binaryMerge(build, name)
+      const plain = await cospec(['validate', name, '--json'], { cwd: root })
+      const strict = await cospecValidate(root, name)
+      const ours = await cospecMerge(build, name)
+      expect({
+        plain: plain.exitCode === 0,
+        strict: strict.exitCode === 0,
+        archived: ours.archived,
+        specs: ours.specs,
+      }).toEqual({
+        plain: bin.plain && binArchive.archived,
+        strict: bin.strict && binArchive.archived,
+        archived: binArchive.archived,
+        specs: binArchive.specs,
+      })
+    })
+
+    const bare = `${name}-bare`
+    const buildBare = (root: string): void =>
+      buildFeat(root, bare, { [`${cap}/spec.md`]: delta }, { living, proposal: false })
+    test(`${id}n ${name} (never delegated)${label}: cospec's own rules reach the binary's verdict, plain and --strict`, async () => {
+      const root = mkTempRepo({ git: true })
+      buildBare(root)
+      const bin = await binaryVerdicts(root, bare)
+      const binArchive = await binaryMerge(buildBare, bare)
+      const plain = JSON.parse(
+        (await cospec(['validate', bare, '--json'], { cwd: root })).stdout,
+      ) as JsonReport
+      const { report: strict } = await cospecValidate(root, bare)
+      expect({
+        plain: ownProblems(plain, false).length === 0,
+        strict: ownProblems(strict, true).length === 0,
+      }).toEqual({
+        plain: bin.plain && binArchive.archived,
+        strict: bin.strict && binArchive.archived,
+      })
+    })
+
+    test(`${id}l ${name} (legacy lane)${label}: every binary finding is relayed at its level`, async () => {
+      const legacy = `${name}-legacy`
+      const root = mkTempRepo({ git: true })
+      buildSpecDriven(root, legacy, { [`${cap}/spec.md`]: delta }, TASKS_DONE, living ?? LIVING)
+      const res = await openspec(['validate', legacy, '--strict', '--json'], root)
+      const bin = (
+        JSON.parse(res.stdout) as { items: { id: string; issues: BinaryIssue[] }[] }
+      ).items
+        .filter((i) => i.id === legacy)
+        .flatMap((i) => i.issues)
+      const report = JSON.parse(
+        (await cospec(['validate', legacy, '--strict', '--json'], { cwd: root })).stdout,
+      ) as JsonReport
+      const relayed = issues(report)
+        .filter((i) => i.rule === 'openspec/validate')
+        .map((i) => `${i.level} ${i.message}`)
+      expect(relayed.toSorted()).toEqual(
+        bin.map((i) => `${i.level} ${respellRemedies(i.message)}`).toSorted(),
+      )
+      expect(
+        issues(report)
+          .filter((i) => i.rule !== 'openspec/validate')
+          .map((i) => i.rule),
+      ).toEqual(['meta/legacy-schema'])
+    })
+
+    if (row.merges === true || row.refusesMerge === true)
+      test(`${id}r ${name}${label}: the rebuilt spec is what the binary's archive ${row.merges === true ? 'writes' : 'refuses to write'}`, async () => {
+        const root = mkTempRepo({ git: true })
+        build(root)
+        const livingPath = join(root, `openspec/specs/${cap}/spec.md`)
+        const before = existsSync(livingPath) ? readFileSync(livingPath, 'utf8') : undefined
+        const rebuilt = rebuildSpec({
+          capability: cap,
+          changeName: name,
+          living: before,
+          deltaText: delta,
+          delta: parseDeltaSpec(delta, `specs/${cap}/spec.md`, cap),
+        })
+        const res = await openspec(['archive', name, '-y'], root)
+        if (row.refusesMerge === true) {
+          expect(res.exitCode).toBe(1)
+          expect(rebuilt).toBeUndefined()
+          return
+        }
+        expect(res.exitCode).toBe(0)
+        expect(rebuilt?.lines.map((l) => l.text).join('\n')).toBe(
+          readFileSync(livingPath, 'utf8').replace(/\n$/, ''),
+        )
+      })
+  }
+})
+
+describe('39.30 a living spec the binary refuses is an archive/target-invalid ERROR, one per defect', () => {
+  const rows = [
+    [
+      '39.13',
+      'p-living-closed-delta-header',
+      LIVING_CLOSED_DELTA_HEADER,
+      'delta header "## ADDED Requirements ##"',
+    ],
+    ['39.14', 'p-living-unspaced-duplicate', LIVING_UNSPACED_DUPLICATE, 'duplicates'],
+    ['39.15', 'p-living-unspaced-outside', LIVING_UNSPACED_OUTSIDE, 'outside'],
+  ] as const
+  for (const [id, name, living, fragment] of rows) {
+    const build = (root: string): void =>
+      buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living })
+
+    test(`${id} native: ${name} is one archive/target-invalid ERROR naming ${JSON.stringify(fragment)}`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const archived = await binaryArchive(build, name)
+      expect(archived.exitCode).not.toBe(0)
+      expect(archived.moved).toBe(false)
+      const { report, exitCode } = await cospecValidate(root, name)
+      const found = byRule(report, 'archive/target-invalid')
+      expect(found).toHaveLength(1)
+      expect(found[0]?.level).toBe('ERROR')
+      expect(found[0]?.message).toContain(fragment)
+      expect(exitCode).toBe(1)
+    })
+
+    test(`${id} twin: ${name}'s delegated dry-run INFO is not relayed beside it`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const delegated = binaryOne(
+        await binaryIssues(root, name),
+        'target spec is structurally invalid',
+      )
+      expect(delegated.level).toBe('INFO')
+      const { report } = await cospecValidate(root, name)
+      expect(messages(report)).not.toContain(delegated.message)
+    })
+  }
+
+  test('39.16 a closed `## Purpose ##` and `## Requirements ##` is a structurally valid living spec', async () => {
+    const name = 'p-living-closed'
+    const build = (root: string): void =>
+      buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living: LIVING_CLOSED })
+    const root = mkTempRepo({ git: true })
+    build(root)
+    expect((await binaryArchive(build, name)).moved).toBe(true)
+    expect(binaryFind(await binaryIssues(root, name), 'structurally invalid')).toEqual([])
+    const { report, exitCode } = await cospecValidate(root, name)
+    expect(byRule(report, 'archive/target-invalid')).toEqual([])
+    expect(problems(report)).toEqual([])
+    expect(exitCode).toBe(0)
+  })
+})
+
+describe('39.31 a living spec is read as the binary reads it: validate --strict agrees on every spec shape', () => {
+  const specRows = PARSER_ROWS.filter((r) => r.living !== undefined)
+  for (const { id, name, living } of specRows)
+    test(`${id}s ${name}: validate widgets --type spec --strict agrees with the binary's`, async () => {
+      const root = mkTempRepo({ git: true })
+      writeLivingSpec(root, 'widgets', living!)
+      const argv = ['validate', 'widgets', '--type', 'spec', '--strict', '--json']
+      const theirs = await openspec(argv, root)
+      const ours = await cospec(argv, { cwd: root })
+      const bin = (JSON.parse(theirs.stdout) as { items: { issues: BinaryIssue[] }[] }).items
+        .flatMap((i) => i.issues)
+        .filter((i) => i.level !== 'INFO')
+      const mine = problems(JSON.parse(ours.stdout) as JsonReport)
+      expect({ exit: ours.exitCode, problems: mine.length }).toEqual({
+        exit: theirs.exitCode,
+        problems: bin.length,
+      })
+    })
+})
+
+describe('39.41 a delta whose only section is named for an inherited property has no delta header', () => {
+  for (const row of PARSER_ROWS.filter((r) =>
+    /^p-section-(?:constructor|proto|tostring)-only$/.test(r.name),
+  )) {
+    test(`39.41 ${row.name}: deltas/header-present is the one ERROR the binary's "No delta sections found" is, never twice`, async () => {
+      const root = mkTempRepo({ git: true })
+      buildFeat(root, row.name, { 'widgets/spec.md': row.delta })
+      const delegated = binaryOne(await binaryIssues(root, row.name), 'No delta sections found')
+      expect(delegated.level).toBe('ERROR')
+      const { report } = await cospecValidate(root, row.name)
+      const found = byRule(report, 'deltas/header-present')
+      expect(found.map((i) => i.level)).toEqual(['ERROR'])
+      expect(relayedMessages(report).filter((m) => m.includes('No delta sections found'))).toEqual(
+        [],
+      )
+    })
+  }
+})
+
+describe('39.40 a requirement under an unrecognized `## … Requirements` section is one ERROR', () => {
+  const where = /is (under ".*"|above the first "## " section), which is not a delta section/
+  const orphanOf = (pattern: RegExp, i: { level: string; line?: number; message: string }) => {
+    const found = i.message.match(pattern)?.[1]
+    return found === undefined
+      ? []
+      : [{ level: i.level, name: found, line: i.line, where: i.message.match(where)?.[1] }]
+  }
+  for (const row of PARSER_ROWS.filter((r) =>
+    /orphan|deprecated|unrecognized|notes|above/.test(r.name),
+  )) {
+    test(`39.40 ${row.name}: the same orphans, at the same levels and places, as the binary's, never twice`, async () => {
+      const root = mkTempRepo({ git: true })
+      const change = `${row.name}-orphans`
+      buildFeat(root, change, { 'widgets/spec.md': row.delta }, { living: row.living })
+      const theirs = (await binaryIssues(root, change)).flatMap((i) =>
+        orphanOf(/^Requirement "(.*)" is (?:under|above)/, i),
+      )
+      const { report } = await cospecValidate(root, change)
+      const ours = byRule(report, 'deltas/orphaned-requirement').flatMap((i) =>
+        orphanOf(/^requirement "(.*)" is (?:under|above)/, i),
+      )
+      expect(ours).toEqual(theirs)
+      expect(relayedMessages(report).filter((m) => where.test(m))).toEqual([])
+      if (row.refusesMerge === true) {
+        expect(theirs.map((o) => o.level)).toEqual(['ERROR'])
+        expect(ours.map((o) => o.level)).toEqual(['ERROR'])
+      }
+    })
+  }
+})
+
+// --- 40. the validate-time scenario-preservation grade, the scenario baseline, and closing runs --
+//
+// `archive/scenario-preservation` is the binary's own scenario-loss check at validate time:
+// an ERROR for a dropped scenario NAME, plain or `--strict`, exactly one finding per drop (the
+// binary's twin is suppressed at the same level). A drop the binary's validate does not see — every
+// living name kept, one header left with no body — is cospec's own and keeps its old grade:
+// WARNING, ERROR under `--strict`. `archive` and `sync-specs` refuse every such drop at the hard
+// gate, whatever validate says, under the binary archive's failure code.
+
+const RENDER_ONCE = `### Requirement: Widget rendering
+
+The system SHALL render a widget when requested.
+
+#### Scenario: Render a widget
+
+- **WHEN** a caller requests a widget
+- **THEN** a widget is rendered
+`
+const RENDER_TWICE_SCENARIO = `
+#### Scenario: Render twice
+
+- **WHEN** a caller requests two widgets
+- **THEN** two widgets are rendered
+`
+const LIVING_RENDER_TWICE = LIVING.replace(RENDER_ONCE, `${RENDER_ONCE}${RENDER_TWICE_SCENARIO}`)
+/** MODIFIED keeping one of the two living scenarios: a dropped NAME. */
+const DROP_A_NAME = `## MODIFIED Requirements\n\n${RENDER_ONCE}`
+/** MODIFIED keeping both names, the second with no body: a count-arm-only drop. */
+const DROP_A_BODY = `## MODIFIED Requirements\n\n${RENDER_ONCE}\n#### Scenario: Render twice\n`
+
+describe('40. archive/scenario-preservation at validate time, as the binary grades the drop', () => {
+  const lanesOf = [
+    { suffix: '', label: '', proposal: true },
+    { suffix: 'n', label: ' (never delegated)', proposal: false },
+  ] as const
+
+  const buildDrop = (name: string, delta: string, proposal: boolean) => (root: string) =>
+    buildFeat(root, name, { 'widgets/spec.md': delta }, { living: LIVING_RENDER_TWICE, proposal })
+
+  for (const lane of lanesOf) {
+    const name = `sp-drop-name${lane.proposal ? '' : '-bare'}`
+    const build = buildDrop(name, DROP_A_NAME, lane.proposal)
+
+    test(`40.1${lane.suffix} a dropped scenario name${lane.label}: plain validate is the one ERROR the binary's is, exit 1`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const plainBin = await openspec(['validate', name, '--json'], root)
+      const strictBin = await openspec(['validate', name, '--strict', '--json'], root)
+      expect([plainBin.exitCode, strictBin.exitCode]).toEqual([1, 1])
+      for (const argv of [
+        ['validate', name, '--json'],
+        ['validate', name, '--strict', '--json'],
+      ]) {
+        const res = await cospec(argv, { cwd: root })
+        expect(res.exitCode).toBe(1)
+        const report = JSON.parse(res.stdout) as JsonReport
+        expect(byRule(report, 'archive/scenario-preservation').map((i) => i.level)).toEqual([
+          'ERROR',
+        ])
+        // The binary's twin is suppressed at the same level, so the drop is reported once.
+        expect(relayedMessages(report).filter((m) => m.includes('omits scenario(s)'))).toEqual([])
+      }
+    })
+
+    test(`40.2${lane.suffix} a dropped scenario name${lane.label}: archive and sync-specs still refuse at the hard gate, under the binary archive's code`, async () => {
+      const bin = await binaryArchiveJson(build, name)
+      expect({ exit: bin.exitCode, moved: bin.moved, code: bin.code }).toEqual({
+        exit: 1,
+        moved: false,
+        code: 'archive_spec_update_failed',
+      })
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const specs = hashTree(join(root, 'openspec/specs'))
+      const archive = await cospec(['archive', name, '--json'], { cwd: root })
+      const doc = JSON.parse(archive.stdout) as { status: { code: string; fix?: string }[] }
+      expect(archive.exitCode).toBe(1)
+      expect(doc.status.find((s) => s.code.startsWith('archive_'))).toMatchObject({
+        code: bin.code,
+        fix: bin.fix,
+      })
+      expect(archive.stderr).toContain('scenario-preservation gate refused')
+      const sync = await cospec(['sync-specs', name], { cwd: root })
+      expect(sync.exitCode).toBe(1)
+      expect(sync.stderr).toContain('scenario-preservation gate refused')
+      expect(existsSync(join(root, 'openspec/changes', name))).toBe(true)
+      expect(hashTree(join(root, 'openspec/specs'))).toEqual(specs)
+    })
+  }
+
+  for (const lane of lanesOf) {
+    const name = `sp-drop-body${lane.proposal ? '' : '-bare'}`
+    const build = buildDrop(name, DROP_A_BODY, lane.proposal)
+
+    test(`40.3${lane.suffix} a header left with no body${lane.label}: validate passes as the binary's does, as a WARNING (ERROR under --strict)`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const plainBin = await openspec(['validate', name, '--json'], root)
+      const strictBin = await openspec(['validate', name, '--strict', '--json'], root)
+      expect([plainBin.exitCode, strictBin.exitCode]).toEqual([0, 0])
+
+      const plain = await cospec(['validate', name, '--json'], { cwd: root })
+      expect(plain.exitCode).toBe(0)
+      const found = byRule(JSON.parse(plain.stdout) as JsonReport, 'archive/scenario-preservation')
+      expect(found.map((i) => i.level)).toEqual(['WARNING'])
+      expect(found[0]?.message).toContain('drops scenario count from 2 to 1')
+
+      const { report, exitCode } = await cospecValidate(root, name)
+      expect(exitCode).toBe(1)
+      expect(byRule(report, 'archive/scenario-preservation').map((i) => i.level)).toEqual(['ERROR'])
+    })
+
+    test(`40.4${lane.suffix} a header left with no body${lane.label}: the binary archives it; cospec refuses at the hard gate in its own words, under the same code`, async () => {
+      const copy = mkTempRepo({ git: true })
+      build(copy)
+      const up = await openspec(['archive', name, '-y'], copy)
+      expect(up.exitCode).toBe(0)
+
+      const root = mkTempRepo({ git: true })
+      build(root)
+      const specs = hashTree(join(root, 'openspec/specs'))
+      const archive = await cospec(['archive', name, '--json'], { cwd: root })
+      const doc = JSON.parse(archive.stdout) as { status: { code: string; message: string }[] }
+      expect(archive.exitCode).toBe(1)
+      const status = doc.status.find((s) => s.code.startsWith('archive_'))
+      expect(status?.code).toBe('archive_spec_update_failed')
+      // Not the binary's sentence over an empty name list ("...modified block: .").
+      expect(status?.message).not.toContain('not present in the modified block')
+      expect(status?.message).toContain('with a body')
+      expect(status?.message).toContain('"### Requirement: Widget rendering"')
+      const sync = await cospec(['sync-specs', name], { cwd: root })
+      expect(sync.exitCode).toBe(1)
+      expect(existsSync(join(root, 'openspec/changes', name))).toBe(true)
+      expect(hashTree(join(root, 'openspec/specs'))).toEqual(specs)
+    })
+  }
+})
+
+describe('40.5 the scenario baseline is the first ## Requirements section', () => {
+  const NOTES_COPY = `${LIVING}\n## Notes\n\n${RENDER_ONCE}${RENDER_TWICE_SCENARIO}`
+  const build = (name: string, proposal: boolean) => (root: string) =>
+    buildFeat(root, name, { 'widgets/spec.md': DROP_A_NAME }, { living: NOTES_COPY, proposal })
+
+  for (const lane of [
+    { name: 'sp-notes-copy', proposal: true, label: '' },
+    { name: 'sp-notes-copy-bare', proposal: false, label: ' (never delegated)' },
+  ])
+    test(`40.5 a same-named requirement under ## Notes${lane.label}: refused once as a structure defect, with no phantom scenario drop`, async () => {
+      const root = mkTempRepo({ git: true })
+      build(lane.name, lane.proposal)(root)
+      const bin = await openspec(['validate', lane.name, '--strict', '--json'], root)
+      const theirs = (
+        JSON.parse(bin.stdout) as { items: { id: string; issues: BinaryIssue[] }[] }
+      ).items
+        .filter((i) => i.id === lane.name)
+        .flatMap((i) => i.issues)
+      // The binary reports no scenario loss for it: it only says the archive would refuse the structure.
+      expect(theirs.some((i) => i.message.includes('omits scenario(s)'))).toBe(false)
+      expect((await binaryArchive(build(lane.name, lane.proposal), lane.name)).moved).toBe(false)
+
+      const { report, exitCode } = await cospecValidate(root, lane.name)
+      expect(exitCode).toBe(1)
+      expect(byRule(report, 'archive/target-invalid').map((i) => i.level)).toEqual(['ERROR'])
+      expect(byRule(report, 'archive/scenario-preservation')).toEqual([])
+    })
+})
+
+describe('40.6 closing # runs in cospec own artifact grammars', () => {
+  const CLOSED_PROPOSAL = FEAT_PROPOSAL.replace(/^## (.+)$/gm, '## $1 ##')
+  const rulesOf = (report: JsonReport): string[] => Object.keys(report.summary.byRule).toSorted()
+
+  test('40.6 a proposal whose ## headings are closed validates as the unclosed one does, and as the binary validates it', async () => {
+    const open = mkTempRepo({ git: true })
+    buildFeat(open, 'sp-open', { 'widgets/spec.md': MODIFIED_CACHING })
+    const closedRoot = mkTempRepo({ git: true })
+    buildFeat(closedRoot, 'sp-closed', { 'widgets/spec.md': MODIFIED_CACHING })
+    writeFileSync(join(closedRoot, 'openspec/changes/sp-closed/proposal.md'), CLOSED_PROPOSAL)
+
+    for (const [root, name] of [
+      [open, 'sp-open'],
+      [closedRoot, 'sp-closed'],
+    ] as const) {
+      const bin = await openspec(['validate', name, '--json'], root)
+      expect(bin.exitCode).toBe(0)
+    }
+    const a = await cospec(['validate', 'sp-open', '--json'], { cwd: open })
+    const b = await cospec(['validate', 'sp-closed', '--json'], { cwd: closedRoot })
+    expect([b.exitCode, rulesOf(JSON.parse(b.stdout) as JsonReport)]).toEqual([
+      a.exitCode,
+      rulesOf(JSON.parse(a.stdout) as JsonReport),
+    ])
+    expect(a.exitCode).toBe(0)
+    expect(b.stdout).not.toContain('proposal/sections')
+    const apply = await cospec(['apply', 'sp-closed'], { cwd: closedRoot })
+    expect(apply.exitCode).toBe(0)
+  })
+
+  test('40.7 a blocked-by heading with a closing run still blocks: status and list report the gate', async () => {
+    const entries = '- [ ] `other-change`\n'
+    const heading = (run: string) =>
+      `# Dependencies\n\n## Blocked by${run}\n\n${entries}\n## Soft-blocked by${run}\n\nNone.\n`
+    const gates: unknown[] = []
+    for (const run of ['', ' ##']) {
+      const root = mkTempRepo({ git: true })
+      buildFeat(root, 'sp-gate', { 'widgets/spec.md': MODIFIED_CACHING })
+      writeFileSync(join(root, 'openspec/changes/sp-gate/blocking-changes.md'), heading(run))
+      const status = JSON.parse(
+        (await cospec(['status', 'sp-gate', '--json'], { cwd: root })).stdout,
+      ) as { gate: string; archiveReady: boolean }
+      const list = JSON.parse((await cospec(['list', '--json'], { cwd: root })).stdout) as {
+        changes: { gate: string; archiveReady: boolean }[]
+      }
+      gates.push([
+        status.gate,
+        status.archiveReady,
+        list.changes[0]?.gate,
+        list.changes[0]?.archiveReady,
+      ])
+    }
+    expect(gates[0]).toEqual(['blocked (1 hard)', false, 'blocked (1 hard)', false])
+    expect(gates[1]).toEqual(gates[0])
+  })
+
+  test('40.8 a [critical] verification group with a closing run keeps its marker: validate refuses the @unit-only row', async () => {
+    const verification = (run: string) =>
+      `# Verification\n\n## 1. Widgets behave [critical]${run}\n\n- [x] 1.1 @unit (agent) render a widget -> rendered\n`
+    const rules: string[][] = []
+    for (const run of ['', ' ##']) {
+      const root = mkTempRepo({ git: true })
+      R7_MODIFIED.build(root)
+      writeFileSync(join(root, 'openspec/changes/c1/verification.md'), verification(run))
+      const res = await cospec(['validate', 'c1', '--json'], { cwd: root })
+      expect(res.exitCode).toBe(1)
+      rules.push(rulesOf(JSON.parse(res.stdout) as JsonReport))
+    }
+    expect(rules[0]).toContain('verification/critical-real-layer')
+    expect(rules[1]).toEqual(rules[0])
   })
 })
 
