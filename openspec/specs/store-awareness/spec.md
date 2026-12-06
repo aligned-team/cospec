@@ -448,6 +448,23 @@ selection without `--store` SHALL run in the invocation directory; an explicit
   banner, the invalid-global-config warning) is printed, because the binary
   never runs root selection for them
 
+#### Scenario: Schema which with no name is the binary's text answer
+
+- **WHEN** `cospec schema which --json` runs with no schema name and without
+  `--all`
+- **THEN** the command exits 1 with nothing on stdout and the binary's
+  `Note: Schema commands are experimental and may change.` and
+  `Error: Schema name is required (or use --all to list all schemas)` lines on
+  stderr, as bare `openspec` prints them, and no wrapped-call violation
+
+#### Scenario: A text answer holds for every wrapped read, not one command
+
+- **WHEN** any disciplined passthrough with a `--json` form (`schema which`,
+  `templates`, and every other) is run on an argv the binary refuses in text
+- **THEN** the refusal is relayed by the one shared rule, never by a per-command
+  opt-in, while a success that is not one JSON document, or a failure that
+  printed anything unparseable on stdout, is still a wrapped-call violation
+
 ### Requirement: Store edit scope includes the declaring project
 
 For a store-backed change, `cospec status --json`'s

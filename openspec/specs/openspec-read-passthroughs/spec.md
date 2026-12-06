@@ -265,12 +265,12 @@ the child's exit code unchanged (`130` included), emit no JSON, and declare no
 ### Requirement: Schema and template inspection are read-only passthroughs
 
 `cospec schemas` and `cospec templates` SHALL be read-only passthroughs listing
-resolvable schemas and per-artifact template paths, `--json` giving exactly one
-JSON document. `cospec schema which` and `cospec schema validate` SHALL be
-read-only passthroughs forwarding `--json`/`--all`/`--verbose`.
-`cospec schema fork` and `cospec schema init` SHALL NOT be wired to the binary:
-either SHALL print guidance toward cospec's canon-managed 11-schema workflow and
-exit 1.
+schemas and per-artifact template paths, `--json` giving exactly one JSON
+document unless the binary answers a failure in text (relayed).
+`cospec schema which` and `cospec schema validate` SHALL be read-only
+passthroughs forwarding `--json`/`--all`/`--verbose`. `cospec schema fork` and
+`cospec schema init` SHALL be wired to the binary, refusing only a canon-type
+destination before any spawn (guidance, exit 1).
 
 #### Scenario: Schemas lists the eleven cospec types
 
@@ -286,9 +286,26 @@ exit 1.
 
 #### Scenario: Schema fork is refused with guidance
 
-- **WHEN** `cospec schema fork` is invoked
+- **WHEN** `cospec schema fork <source> <type>` or `cospec schema init <type>`
+  names one of the 11 canon cospec types as the destination
 - **THEN** the command does not call the wrapped binary, prints guidance
-  pointing at the canon-managed schema workflow, and exits 1
+  pointing at the canon-managed schema workflow, writes nothing, and exits 1
+
+#### Scenario: Schema fork and init run the binary for any other name
+
+- **WHEN** `cospec schema fork <source> <name>` or
+  `cospec schema init <name> --description <text>` runs with a destination that
+  is not one of the 11 canon types
+- **THEN** the wrapped binary runs in the resolved root and writes the schema
+  directory there, and its output and exit code are relayed with its bare
+  `openspec` remedies spelled `cospec`
+
+#### Scenario: A missing name is the binary's refusal
+
+- **WHEN** `cospec schema fork` or `cospec schema init` runs with no name
+- **THEN** the command exits 1 with the binary's own
+  `error: missing required argument …` on stderr and nothing on stdout, and
+  nothing is written
 
 ### Requirement: Artifact instructions are a disciplined passthrough
 
