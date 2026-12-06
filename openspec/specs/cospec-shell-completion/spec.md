@@ -376,8 +376,8 @@ unmodified and not tip; a failed write SHALL not tip.
 #### Scenario: The tip never shows where nobody reads it
 
 - **WHEN** a command runs with `--json`, with `CI=true`, with
-  `OPENSPEC_NO_COMPLETIONS=1`, with stderr piped, as `completion`, as
-  `__complete`, or as `help`
+  `OPENSPEC_NO_COMPLETIONS=1` or `COSPEC_NO_COMPLETIONS=1`, with stderr piped,
+  as `completion`, as `__complete`, or as `help`
 - **THEN** no tip is printed
 
 #### Scenario: A parse refusal never tips, forwarded commands included
@@ -422,7 +422,8 @@ unmodified and not tip; a failed write SHALL not tip.
 #### Scenario: Opted-out environments never read the config
 
 - **WHEN** `CI` is set to anything but `''`, `false`, `0`, `no` or `off`
-  (trimmed, case-insensitive), or `OPENSPEC_NO_COMPLETIONS` is `1`
+  (trimmed, case-insensitive), or `COSPEC_NO_COMPLETIONS` is set to a non-empty
+  value other than `0`, or `OPENSPEC_NO_COMPLETIONS` is exactly `1`
 - **THEN** the tip does not print and the config is not read
 
 #### Scenario: Undetectable shell records without printing
@@ -447,3 +448,61 @@ an advisory CI benchmark that reports but never gates.
 - **WHEN** the benchmark runs `cospec __complete changes` 20 times
 - **THEN** the median is reported against the recorded budget, and an overrun is
   surfaced in the benchmark report without failing CI
+
+### Requirement: Opt-out switches accept both prefixes under one rule
+
+The opt-out switches `NO_UPDATE_CHECK`, `NO_AUTO_CONFIG` and `NO_COMPLETIONS`
+SHALL each be accepted as `COSPEC_<NAME>` and `OPENSPEC_<NAME>` through one
+reader, either spelling being on turning the switch on. `OPENSPEC_<NAME>` SHALL
+have exactly the effect the pinned OpenSpec binary gives that value;
+`COSPEC_<NAME>` SHALL be on when set to a non-empty value other than `0`.
+`install` SHALL honour `NO_AUTO_CONFIG` under both on every shell, PowerShell
+included. `WRAPPED_ENV` is unchanged.
+
+#### Scenario: Either prefix switches auto-configuration off
+
+- **WHEN** `cospec completion install zsh` runs with `COSPEC_NO_AUTO_CONFIG=1`,
+  and again with `OPENSPEC_NO_AUTO_CONFIG=1`
+- **THEN** each run writes the script, leaves `~/.zshrc` unmodified, and prints
+  the lines to add
+
+#### Scenario: Either prefix silences the tip
+
+- **WHEN** a command runs on a terminal against a fresh config dir with
+  `COSPEC_NO_COMPLETIONS=1`, and again with `OPENSPEC_NO_COMPLETIONS=1`
+- **THEN** no tip is printed and the config is not read
+
+#### Scenario: Empty and zero are off for every switch
+
+- **WHEN** `COSPEC_NO_AUTO_CONFIG` or `COSPEC_NO_COMPLETIONS` is set to the
+  empty string or `0`, or `OPENSPEC_NO_AUTO_CONFIG` or `OPENSPEC_NO_COMPLETIONS`
+  is, and the other prefix of that switch is unset
+- **THEN** the reader reports it off (`OPENSPEC_NO_UPDATE_CHECK` is the one
+  spelling that is on for these values; see the `version-report` capability)
+
+#### Scenario: A set switch never turns off
+
+- **WHEN** one prefix of a switch holds `0` and the other holds `1`
+- **THEN** the reader reports it on
+
+#### Scenario: The OPENSPEC spelling follows OpenSpec's rule
+
+- **WHEN** `OPENSPEC_NO_AUTO_CONFIG` or `OPENSPEC_NO_COMPLETIONS` is set to
+  `true`, `yes`, `2` or ` 1`, and the `COSPEC_` spelling is unset; or
+  `OPENSPEC_NO_UPDATE_CHECK` is set to any value
+- **THEN** the first two are off, as the binary reads them only as exactly `1`,
+  so the rc file is edited and the tip can show, and the third is on, as the
+  binary reads any defined value
+
+#### Scenario: The OPENSPEC spelling also covers the PowerShell profile
+
+- **WHEN** `cospec completion install powershell` runs with
+  `OPENSPEC_NO_AUTO_CONFIG=1`, and again with `COSPEC_NO_AUTO_CONFIG=1`
+- **THEN** each run writes the script and leaves the profile unmodified, as
+  `main` does, although OpenSpec's PowerShell installer would edit it for the
+  first
+
+#### Scenario: The wrapped environment is unchanged
+
+- **WHEN** the wrapped binary is spawned
+- **THEN** `WRAPPED_ENV` carries the same keys and values as before this change
