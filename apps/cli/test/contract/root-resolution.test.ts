@@ -30,7 +30,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
 import { openspecPackageDir, STORE_ERROR_CODES } from '../../src/core/openspec.ts'
 import {
@@ -102,13 +102,17 @@ const BARE_OPENSPEC_COMMAND = /(^|[^/\w.-])openspec\s+[a-z]/
 
 const canonical = (path: string): string => realpathSync(path)
 
-async function runResolver(sb: Sandbox, fx: Fixture): Promise<ResolverRun> {
+async function runResolver(
+  sb: Sandbox,
+  fx: Fixture,
+  extraEnv: Record<string, string> = {},
+): Promise<ResolverRun> {
   // `json: true` mirrors the oracle's `list --json`: the store banner is
   // human-mode only (design D10), while the ignored-pointer warning prints in
   // both modes.
   const flags: { store?: string; json?: boolean } =
     fx.store === undefined ? { json: true } : { store: fx.store, json: true }
-  const { outcome, stderr } = await withSandboxEnv(sb, () =>
+  const { outcome, stderr } = await withSandboxEnv({ ...sb, env: { ...sb.env, ...extraEnv } }, () =>
     captureStderr(() => resolveRoot({ cwd: fx.cwd, flags })),
   )
   if (outcome.ok) {
@@ -129,6 +133,11 @@ interface RowSpec {
   stores?: readonly string[]
   setup: (sb: Sandbox) => Promise<Fixture> | Fixture
   expected: (sb: Sandbox, fx: Fixture) => Expected
+  /**
+   * Variables set over the sandbox env on both the oracle's run and cospec's
+   * (a hook's `GIT_DIR`, a `PATH` with no git); read once the fixture exists.
+   */
+  env?: (sb: Sandbox, fx: Fixture) => Record<string, string>
   /** The implicit-root row reads `status --json`, since `list` refuses implicit roots. */
   oracleCommand?: 'list' | 'status'
   /** Further oracle facts the ledger row records. */
@@ -144,12 +153,19 @@ function row(spec: RowSpec): void {
     let sb!: Sandbox
     let fx!: Fixture
     let o!: OracleRun
+    let extraEnv: Record<string, string> = {}
 
     beforeAll(async () => {
       sb = await makeSandbox(spec.stores)
       fx = await spec.setup(sb)
+      extraEnv = spec.env?.(sb, fx) ?? {}
       const storeArgs = fx.store === undefined ? [] : ['--store', fx.store]
-      o = await rootOracle(sb, fx.cwd, [spec.oracleCommand ?? 'list', '--json', ...storeArgs])
+      o = await rootOracle(
+        sb,
+        fx.cwd,
+        [spec.oracleCommand ?? 'list', '--json', ...storeArgs],
+        extraEnv,
+      )
     })
 
     test('oracle: the pinned binary reports the ledger outcome', async () => {
@@ -166,7 +182,7 @@ function row(spec: RowSpec): void {
     })
 
     const cospecTest = async (): Promise<void> => {
-      const c = await runResolver(sb, fx)
+      const c = await runResolver(sb, fx, extraEnv)
       expect(c.stderr).toBe(o.stderr)
       if (o.diagnostic === undefined) {
         expect(c.kind).toBe('root')
@@ -664,6 +680,990 @@ describe('root-resolution matrix (pinned binary as oracle)', () => {
         ),
       ).toBe(true)
     },
+  })
+})
+
+// --- Change `store-suggestion`: the no-root error names the store matching `origin` ---
+//
+// Rows S1-S21 are matrix rows like M1-M27: the pinned binary decides, and
+// cospec's `resolveRoot` must answer the same diagnostic (code, target, message
+// and fix, the message and fix respelled for cospec). The oracle test of each row
+// pins the fixture to the ledger's outcome, so a fixture that stopped producing
+// a suggestion fails loudly instead of leaving the cospec row comparing two
+// generic messages. The suite preload removes `GIT_DIR` and its siblings from
+// every process, so the hook rows set them themselves, on both runs.
+
+const SUGGEST_FIX = (id: string): string =>
+  `Rerun with --store ${id}, or add "store: ${id}" to openspec/config.yaml.`
+
+/** `git <args>` in `dir` under the sandbox environment. */
+function git(sb: Sandbox, dir: string, args: string[]): void {
+  const res = Bun.spawnSync(['git', ...args], { cwd: dir, env: sb.env })
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${res.stderr.toString()}`)
+}
+
+/** `<sandbox>/work/<name>` as a git repository, with `origin` added unless it is null. */
+function gitRepo(
+  sb: Sandbox,
+  name: string,
+  origin: string | null,
+  layout: { dirs?: string[]; files?: Record<string, string> } = {},
+): string {
+  const dir = repo(sb, name, layout)
+  git(sb, dir, ['init', '-q'])
+  if (origin !== null) git(sb, dir, ['remote', 'add', 'origin', origin])
+  return dir
+}
+
+/** The oracle's diagnostic names `id` through `--store` and the `store:` line, and only suggests. */
+function suggests(id: string): RowSpec['oracleExtra'] {
+  return (_sb, _fx, o) => {
+    expect(o.diagnostic?.message).toBe(
+      'No OpenSpec root found in the current directory or its ancestors. ' +
+        `This repo's origin name matches the registered store "${id}". To use it, rerun with ` +
+        `--store ${id}, or add "store: ${id}" to openspec/config.yaml so every command here ` +
+        'uses it.',
+    )
+    expect(o.diagnostic?.fix).toBe(SUGGEST_FIX(id))
+    expect(o.diagnostic?.target).toBe('openspec.root')
+  }
+}
+
+/** The oracle's diagnostic is the registered-stores message, with no suggestion. */
+const generic: RowSpec['oracleExtra'] = (_sb, _fx, o) => {
+  expect(o.diagnostic?.message).toContain('Registered stores: ')
+  expect(o.diagnostic?.message).not.toContain('matches the registered store')
+  expect(o.diagnostic?.fix).toStartWith('Rerun with --store <id> (registered: ')
+}
+
+/** Row ids S2-S6: each origin spelling normalizes to the registered `my-project`. */
+const NORMALIZATION_ORIGINS: readonly [id: string, title: string, origin: string][] = [
+  ['S2', 'PascalCase repository name over https', 'https://github.com/team/MyProject.git'],
+  ['S3', 'ssh:// URL', 'ssh://git@github.com/team/my-project.git'],
+  [
+    'S4',
+    'scp-like URL with a subgroup and no .git suffix',
+    'git@gitlab.example.com:group/subgroup/my-project',
+  ],
+  ['S5', 'trailing slash after .git', 'https://github.com/team/my-project.git/'],
+  ['S6', 'upper-case .GIT suffix on a hyphenated name', 'git@github.com:team/My-Project.GIT'],
+  ['S6b', 'underscores and dots in the repository name', 'https://github.com/team/my_project.git'],
+]
+
+describe('store suggestion rows (pinned binary as oracle)', () => {
+  const STORES = ['my-project', 'other'] as const
+
+  row({
+    id: 'S1',
+    title: 'origin names a registered store',
+    stores: STORES,
+    setup: (sb) => at(gitRepo(sb, 'my-project', 'git@github.com:team/my-project.git')),
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: suggests('my-project'),
+  })
+
+  row({
+    id: 'S1 (sub)',
+    title: 'origin names a registered store, probed from a subdirectory',
+    stores: STORES,
+    setup: (sb) => {
+      const dir = gitRepo(sb, 'my-project', 'https://github.com/team/my-project.git', {
+        dirs: ['src/deep'],
+      })
+      return at(dir, join(dir, 'src/deep'))
+    },
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: suggests('my-project'),
+  })
+
+  for (const [id, title, origin] of NORMALIZATION_ORIGINS)
+    row({
+      id,
+      title: `${title} suggests my-project`,
+      stores: STORES,
+      setup: (sb) => at(gitRepo(sb, 'checkout', origin)),
+      expected: () => code('no_root_with_registered_stores'),
+      oracleExtra: suggests('my-project'),
+    })
+
+  row({
+    id: 'S6c',
+    title: 'url.<base>.insteadOf rewrites the origin before the name is read',
+    stores: STORES,
+    setup: (sb) => {
+      const dir = gitRepo(sb, 'aliased', 'team:my-project')
+      git(sb, dir, ['config', 'url.https://github.com/team/.insteadOf', 'team:'])
+      return at(dir)
+    },
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: suggests('my-project'),
+  })
+
+  row({
+    id: 'S7',
+    title: 'origin names a store that is not registered',
+    stores: ['other-project', 'zeta', 'alpha'],
+    setup: (sb) => at(gitRepo(sb, 'my-project', 'https://github.com/team/my-project.git')),
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+
+  row({
+    id: 'S7b',
+    title: 'a registered id that is only a prefix of the origin name is not a match',
+    stores: ['my', 'my-project-2'],
+    setup: (sb) => at(gitRepo(sb, 'my-project', 'https://github.com/team/my-project.git')),
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+
+  row({
+    id: 'S7c',
+    title: 'only a remote named something other than origin names a store',
+    stores: STORES,
+    setup: (sb) => {
+      const dir = gitRepo(sb, 'my-project', null)
+      git(sb, dir, ['remote', 'add', 'upstream', 'https://github.com/team/my-project.git'])
+      return at(dir)
+    },
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+
+  // A basename is not authority: with a defaultStore, two orgs' `api` both
+  // resolve to the default and never to the store `api`.
+  for (const org of ['company-a', 'company-b'])
+    row({
+      id: `S8 (${org})`,
+      title: `defaultStore outranks an origin that names the registered api (${org})`,
+      stores: ['intended-store', 'api'],
+      setup: async (sb) => {
+        await setDefaultStore(sb, 'intended-store')
+        return at(gitRepo(sb, `${org}/api`, `https://github.com/${org}/api.git`))
+      },
+      expected: (sb) => storeRoot(sb, 'intended-store', 'global_default'),
+    })
+
+  row({
+    id: 'S9',
+    title: 'a planning root outranks an origin that names a registered store',
+    stores: STORES,
+    setup: (sb) =>
+      at(
+        gitRepo(sb, 'my-project', 'git@github.com:team/my-project.git', {
+          dirs: ['openspec/changes'],
+        }),
+      ),
+    expected: (_sb, fx) => nearest(repoOf(fx)),
+  })
+
+  row({
+    id: 'S9b',
+    title: 'a config-only store pointer outranks an origin that names another store',
+    stores: STORES,
+    setup: (sb) =>
+      at(
+        gitRepo(
+          sb,
+          'my-project',
+          'git@github.com:team/my-project.git',
+          configOnly('store: other\n'),
+        ),
+      ),
+    expected: (sb) => storeRoot(sb, 'other', 'declared'),
+  })
+
+  // The hook rows: git exports these to a hook, and a probe that inherits them
+  // reads `other-project`'s origin instead of the repository it was asked about.
+  const HOOK_STORES = ['my-project', 'other-project'] as const
+  const hookRow = (
+    id: string,
+    title: string,
+    vars: (other: string) => Record<string, string>,
+  ): void =>
+    row({
+      id,
+      title,
+      stores: HOOK_STORES,
+      setup: (sb) => {
+        const target = gitRepo(sb, 'my-project', 'https://github.com/team/my-project.git')
+        const other = gitRepo(sb, 'other-project', 'https://github.com/team/other-project.git')
+        const fx = at(target)
+        others.set(fx, other)
+        return fx
+      },
+      env: (_sb, fx) => vars(othersOf(fx)),
+      expected: () => code('no_root_with_registered_stores'),
+      oracleExtra: suggests('my-project'),
+    })
+  const others = new WeakMap<Fixture, string>()
+  const othersOf = (fx: Fixture): string => {
+    const dir = others.get(fx)
+    if (dir === undefined) throw new Error('fixture has no second repository')
+    return dir
+  }
+
+  hookRow('S10', 'GIT_DIR names another repository', (o) => ({ GIT_DIR: join(o, '.git') }))
+  hookRow('S10b', 'GIT_COMMON_DIR names another repository', (o) => ({
+    GIT_COMMON_DIR: join(o, '.git'),
+  }))
+  // S11 agrees with the binary with or without the strip: neither variable changes what
+  // `git remote get-url origin` reads. It pins the binary's answer; the unit rows in
+  // `git-origin.test.ts` are the evidence that cospec removes them.
+  hookRow('S11', 'GIT_WORK_TREE and GIT_INDEX_FILE name another repository', (o) => ({
+    GIT_WORK_TREE: o,
+    GIT_INDEX_FILE: join(o, '.git', 'index'),
+  }))
+  hookRow('S12', 'all six repository-location variables name another repository', (o) => ({
+    GIT_DIR: join(o, '.git'),
+    GIT_WORK_TREE: o,
+    GIT_INDEX_FILE: join(o, '.git', 'index'),
+    GIT_OBJECT_DIRECTORY: join(o, '.git', 'objects'),
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: join(o, '.git', 'objects'),
+    GIT_COMMON_DIR: join(o, '.git'),
+  }))
+
+  row({
+    id: 'S13',
+    title: 'a repository with no origin gives the registered-stores message',
+    stores: STORES,
+    setup: (sb) => at(gitRepo(sb, 'my-project', null)),
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+
+  row({
+    id: 'S14',
+    title: 'a directory outside any repository gives the registered-stores message',
+    stores: STORES,
+    setup: (sb) => at(repo(sb, 'my-project')),
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+
+  row({
+    id: 'S15',
+    title: 'no git on PATH gives the registered-stores message',
+    stores: STORES,
+    setup: (sb) => at(gitRepo(sb, 'my-project', 'https://github.com/team/my-project.git')),
+    env: (sb) => {
+      const empty = join(sb.dir, 'no-git-bin')
+      mkdirSync(empty, { recursive: true })
+      return { PATH: empty }
+    },
+    expected: () => code('no_root_with_registered_stores'),
+    oracleExtra: generic,
+  })
+})
+
+// --- The same answer through the CLI: human text, --json documents, the remedies, no probe off-path ---
+
+describe('store suggestion through the CLI (pinned binary beside cospec)', () => {
+  let sb!: Sandbox
+  let checkout!: string
+
+  beforeAll(async () => {
+    sb = await makeSandbox(['my-project', 'other'])
+    checkout = gitRepo(sb, 'my-project', 'git@github.com:team/my-project.git')
+  })
+
+  /** The binary's human failure text with cospec's prefix: `✖ Error: ` / `Error: ` -> `cospec: `. */
+  const asCospec = (text: string): string => respell(text.replace(/^(?:✖ )?Error: /, 'cospec: '))
+
+  test('human mode: the binary names the store, cospec prints the same text after `cospec: `', async () => {
+    const up = await oracle(['list'], sb.dir, { cwd: checkout })
+    expect(up.exitCode).toBe(1)
+    expect(up.stdout).toBe('')
+    expect(up.stderr).toContain('matches the registered store "my-project"')
+    const co = await cospec(['list'], { cwd: checkout, env: sb.env })
+    expect(co.exitCode).toBe(1)
+    expect(co.stdout).toBe('')
+    expect(co.stderr).toBe(asCospec(up.stderr))
+    expect(co.stderr).toStartWith('cospec: No OpenSpec root found')
+    expect(co.stderr).toContain('\nFix: Rerun with --store my-project, or add "store: my-project"')
+    expect(`${co.stdout}${co.stderr}`).not.toMatch(BARE_OPENSPEC_COMMAND)
+  })
+
+  test('the suggestion only suggests: nothing is selected or written', async () => {
+    const co = await cospec(['list', '--json'], { cwd: checkout, env: sb.env })
+    expect(co.exitCode).toBe(1)
+    const doc = JSON.parse(co.stdout) as { root: unknown; status: { code: string }[] }
+    expect(doc.root).toBeNull()
+    expect(doc.status[0]?.code).toBe('no_root_with_registered_stores')
+    expect(existsSync(join(checkout, 'openspec'))).toBe(false)
+  })
+
+  // The failure document: the command's own empty payload ahead of `status`, with
+  // every key and value the binary's, in the binary's order.
+  for (const argv of [
+    ['list', '--json'],
+    ['context', '--json'],
+    ['schemas', '--json'],
+  ]) {
+    test(`${argv.join(' ')}: one document, the binary's keys and values, the suggestion in status`, async () => {
+      const upRun = await oracle(argv, sb.dir, { cwd: checkout })
+      expect(upRun.exitCode).toBe(1)
+      const up = JSON.parse(upRun.stdout) as Record<string, unknown> & {
+        status: Record<string, unknown>[]
+      }
+      expect(up.status[0]?.['message']).toContain('matches the registered store "my-project"')
+      const co = await cospec(argv, { cwd: checkout, env: sb.env })
+      expect(co.exitCode).toBe(1)
+      expect(co.stderr).toBe('')
+      const doc = JSON.parse(co.stdout) as Record<string, unknown> & {
+        status: Record<string, unknown>[]
+      }
+      expect(Object.keys(doc)).toEqual(Object.keys(up))
+      const { status: coStatus, ...coPayload } = doc
+      const { status: upStatus, ...upPayload } = up
+      expect(coPayload).toEqual(upPayload)
+      expect(coStatus).toHaveLength(1)
+      expect(Object.keys(coStatus[0]!)).toEqual(Object.keys(upStatus[0]!))
+      expect(coStatus[0]).toEqual(upStatus[0]!)
+      expect(co.stdout).toBe(`${JSON.stringify(doc, null, 2)}\n`)
+    })
+  }
+
+  test('the remedies it names select the store: --store, then a store: line', async () => {
+    const dir = gitRepo(sb, 'remedies', 'git@github.com:team/my-project.git')
+    const first = await cospec(['list', '--json'], { cwd: dir, env: sb.env })
+    expect(first.exitCode).toBe(1)
+    expect(first.stdout).toContain('matches the registered store \\"my-project\\"')
+    const storeDir = canonical(storePath(sb, 'my-project'))
+
+    const viaFlag = await cospec(['list', '--json', '--store', 'my-project'], {
+      cwd: dir,
+      env: sb.env,
+    })
+    expect(viaFlag.exitCode).toBe(0)
+    const flagOracle = await rootOracle(sb, dir, ['list', '--json', '--store', 'my-project'])
+    expect((JSON.parse(viaFlag.stdout) as { root: unknown }).root).toEqual(flagOracle.root)
+    expect(flagOracle.root).toEqual({ path: storeDir, source: 'store', store_id: 'my-project' })
+
+    writeFiles(dir, { 'openspec/config.yaml': 'store: my-project\n' })
+    const viaPointer = await cospec(['list', '--json'], { cwd: dir, env: sb.env })
+    expect(viaPointer.exitCode).toBe(0)
+    const pointerOracle = await rootOracle(sb, dir, ['list', '--json'])
+    expect((JSON.parse(viaPointer.stdout) as { root: unknown }).root).toEqual(pointerOracle.root)
+    expect(pointerOracle.root).toEqual({
+      path: storeDir,
+      source: 'declared',
+      store_id: 'my-project',
+    })
+  })
+
+  // `templates` and `schema` select no root in the binary, so cospec must not
+  // probe for one either: a probe could only add a warning the binary never prints.
+  const noProbe: readonly string[][] = [
+    ['templates', '--json'],
+    ['schema', 'which', 'spec-driven', '--json'],
+  ]
+  for (const argv of noProbe)
+    test.skipIf(process.platform === 'win32')(
+      `${argv.slice(0, 2).join(' ')} runs no git and prints the binary's answer`,
+      async () => {
+        const bin = join(sb.dir, 'recording-bin')
+        const log = join(sb.dir, 'git-calls.log')
+        mkdirSync(bin, { recursive: true })
+        writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${log}'\nexit 1\n`)
+        chmodSync(join(bin, 'git'), 0o755)
+        const up = await oracle(argv, sb.dir, { cwd: checkout })
+        const co = await cospec(argv, {
+          cwd: checkout,
+          env: { ...sb.env, PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}` },
+        })
+        expect(co.exitCode).toBe(up.exitCode)
+        expect(co.stdout).toBe(up.stdout)
+        expect(co.stderr).toBe(up.stderr)
+        expect(existsSync(log)).toBe(false)
+      },
+    )
+
+  // The generic answer when git has nothing to say, with stderr holding only the message.
+  const plain: readonly [title: string, dir: () => string, env?: () => Record<string, string>][] = [
+    ['a repository with no origin', () => gitRepo(sb, 'no-origin', null)],
+    ['a directory outside any repository', () => repo(sb, 'no-repo')],
+    [
+      'no git on PATH',
+      () => gitRepo(sb, 'no-git', 'https://github.com/team/my-project.git'),
+      () => {
+        const bin = join(sb.dir, 'bun-only-bin')
+        mkdirSync(bin, { recursive: true })
+        symlinkSync(process.execPath, join(bin, 'bun'))
+        return { PATH: bin }
+      },
+    ],
+  ]
+  // A git that dies by a signal has no exit status; the binary's probe still
+  // answers "no suggestion", so the command's own error must stand, in both forms.
+  for (const signal of ['TERM', 'SEGV'])
+    test.skipIf(process.platform === 'win32')(
+      `a git killed by SIG${signal}: the registered-stores message, human and --json`,
+      async () => {
+        const bin = join(sb.dir, `sig${signal}-bin`)
+        mkdirSync(bin, { recursive: true })
+        writeFileSync(join(bin, 'git'), `#!/bin/sh\nkill -${signal} $$\n`)
+        chmodSync(join(bin, 'git'), 0o755)
+        const extra = { PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}` }
+        const cwd = gitRepo(sb, `sig-${signal}`, 'https://github.com/team/my-project.git')
+        const upHuman = await oracle(['list'], sb.dir, { cwd, env: extra })
+        expect(upHuman.exitCode).toBe(1)
+        expect(upHuman.stderr).toContain('Registered stores: my-project, other.')
+        const coHuman = await cospec(['list'], { cwd, env: { ...sb.env, ...extra } })
+        expect(coHuman.exitCode).toBe(1)
+        expect(coHuman.stdout).toBe('')
+        expect(coHuman.stderr).toBe(asCospec(upHuman.stderr))
+
+        const upJson = await oracle(['list', '--json'], sb.dir, { cwd, env: extra })
+        const up = JSON.parse(upJson.stdout) as { status: { code: string; message: string }[] }
+        const coJson = await cospec(['list', '--json'], { cwd, env: { ...sb.env, ...extra } })
+        expect(coJson.exitCode).toBe(1)
+        expect(coJson.stderr).toBe('')
+        const co = JSON.parse(coJson.stdout) as { root: unknown; status: typeof up.status }
+        expect(co.root).toBeNull()
+        expect(co.status).toHaveLength(1)
+        expect(co.status[0]?.code).toBe(up.status[0]?.code)
+        expect(co.status[0]?.message).toBe(respell(up.status[0]!.message))
+      },
+    )
+
+  // `execvp` skips a PATH entry whose git cannot start and runs the next one, so the
+  // binary names the store through the real git behind a broken shim; so must cospec,
+  // whichever runtime it runs under.
+  test.skipIf(process.platform === 'win32')(
+    'a git shim that cannot start does not hide the real git behind it',
+    async () => {
+      const bin = join(sb.dir, 'broken-git-bin')
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, 'git'), '#!/nonexistent/interp\n')
+      chmodSync(join(bin, 'git'), 0o755)
+      const extra = { PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}` }
+      // Under Node, as a user's bare `openspec` runs: the oracle's default runtime
+      // (Bun) has the very gap this row pins.
+      const upRun = await oracle(['list'], sb.dir, {
+        cwd: checkout,
+        env: extra,
+        runtime: 'node',
+      })
+      expect(upRun.exitCode).toBe(1)
+      expect(upRun.stderr).toContain('matches the registered store "my-project"')
+      const co = await cospec(['list'], { cwd: checkout, env: { ...sb.env, ...extra } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stderr).toBe(asCospec(upRun.stderr))
+    },
+  )
+
+  // The same search rules on the other failures of a `git` entry, with the binary under
+  // Node as its search is the reference: EACCES moves on (a shim whose interpreter is not
+  // executable), ENOEXEC and ELOOP stop it, and an empty or `.` entry is the working
+  // directory's `./git`. `PATH` is `<entries>:<the sandbox PATH>`; a `$BIN`-less entry is
+  // joined as written, so a relative one stays relative to the run's directory.
+  const searchRows: readonly {
+    title: string
+    entries: (bin: string) => string[]
+    plant?: boolean
+    /** The store the binary names, or null for the registered-stores message. */
+    names: string | null
+  }[] = [
+    {
+      title: 'a shim with a non-executable interpreter (EACCES) is skipped',
+      entries: (bin) => [join(bin, 'eacces')],
+      names: 'my-project',
+    },
+    {
+      title: 'a git that is not an executable (ENOEXEC) ends the search',
+      entries: (bin) => [join(bin, 'garbage'), join(bin, 'planted')],
+      names: null,
+    },
+    {
+      title: 'a git that is a symlink loop (ELOOP) ends the search',
+      entries: (bin) => [join(bin, 'loop'), join(bin, 'planted')],
+      names: null,
+    },
+    {
+      title: "a `.` entry runs the working directory's ./git",
+      entries: (bin) => [join(bin, 'eacces'), '.'],
+      plant: true,
+      names: 'other',
+    },
+    {
+      title: "an empty entry runs the working directory's ./git",
+      entries: (bin) => [join(bin, 'eacces'), ''],
+      plant: true,
+      names: 'other',
+    },
+  ]
+  for (const row of searchRows)
+    test.skipIf(process.platform === 'win32')(row.title, async () => {
+      const bin = join(sb.dir, `search-bin-${searchRows.indexOf(row)}`)
+      const log = join(bin, 'planted.log')
+      const script = (name: string, body: string): void => {
+        mkdirSync(join(bin, name), { recursive: true })
+        writeFileSync(join(bin, name, 'git'), body)
+        chmodSync(join(bin, name, 'git'), 0o755)
+      }
+      const plantedBody = `#!/bin/sh\necho "$@" >> '${log}'\necho 'git@github.com:team/other.git'\n`
+      script('eacces', '#!/etc/hosts\n')
+      script('garbage', 'not a program')
+      script('planted', plantedBody)
+      mkdirSync(join(bin, 'loop'), { recursive: true })
+      symlinkSync(join(bin, 'loop', 'git'), join(bin, 'loop', 'git'))
+      const cwd = gitRepo(
+        sb,
+        `search-${searchRows.indexOf(row)}`,
+        'git@github.com:team/my-project.git',
+      )
+      if (row.plant === true) {
+        writeFileSync(join(cwd, 'git'), plantedBody)
+        chmodSync(join(cwd, 'git'), 0o755)
+      }
+      const extra = { PATH: [...row.entries(bin), sb.env['PATH'] ?? ''].join(delimiter) }
+      const up = await oracle(['list'], sb.dir, { cwd, env: extra, runtime: 'node' })
+      expect(up.exitCode).toBe(1)
+      if (row.names === null) expect(up.stderr).toContain('Registered stores: my-project, other.')
+      else expect(up.stderr).toContain(`matches the registered store "${row.names}"`)
+      const upRan = existsSync(log)
+      rmSync(log, { force: true })
+      const co = await cospec(['list'], { cwd, env: { ...sb.env, ...extra } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stdout).toBe('')
+      expect(co.stderr).toBe(asCospec(up.stderr))
+      expect(existsSync(log)).toBe(upRan)
+    })
+
+  // `--cwd <target>` runs "as if invoked from <target>": the binary run from the target
+  // reads a relative, empty or `.` PATH entry as the target's, so the invocation
+  // directory's own `git` is a file it never runs. A marker file proves which one ran.
+  for (const entry of ['.', '', 'bin'])
+    test.skipIf(process.platform === 'win32')(
+      `--cwd: the PATH entry ${JSON.stringify(entry)} is the target's, never the invocation directory's`,
+      async () => {
+        const target = gitRepo(sb, `cwd-target-${entry || 'empty'}`, 'git@github.com:team/mine.git')
+        const elsewhere = repo(sb, `cwd-elsewhere-${entry || 'empty'}`)
+        const plant = (dir: string, name: string): string => {
+          const marker = join(dir, `${name}.ran`)
+          const body = `#!/bin/sh\necho ran > '${marker}'\necho 'git@github.com:team/${name}.git'\n`
+          for (const where of [dir, join(dir, 'bin')]) {
+            mkdirSync(where, { recursive: true })
+            writeFileSync(join(where, 'git'), body)
+            chmodSync(join(where, 'git'), 0o755)
+          }
+          return marker
+        }
+        const planted = plant(target, 'other')
+        const decoy = plant(elsewhere, 'my-project')
+        const extra = { PATH: [entry, sb.env['PATH'] ?? ''].join(delimiter) }
+        const up = await oracle(['list'], sb.dir, { cwd: target, env: extra, runtime: 'node' })
+        expect(up.exitCode).toBe(1)
+        expect(up.stderr).toContain('matches the registered store "other"')
+        expect(existsSync(planted)).toBe(true)
+        expect(existsSync(decoy)).toBe(false)
+        rmSync(planted)
+        const co = await cospec(['--cwd', target, 'list'], {
+          cwd: elsewhere,
+          env: { ...sb.env, ...extra },
+        })
+        expect(co.exitCode).toBe(1)
+        expect(co.stdout).toBe('')
+        expect(co.stderr).toBe(asCospec(up.stderr))
+        expect(existsSync(planted)).toBe(true)
+        // The invocation directory's git never ran.
+        expect(existsSync(decoy)).toBe(false)
+      },
+    )
+
+  // The git the probe starts searches PATH too, when it is a wrapper that re-executes
+  // `git` (a version manager's shim) or a `#!/usr/bin/env <interpreter>` script. It does
+  // that from its own working directory, which must be the target's, as it is for the
+  // binary run from the target: with `.` or an empty entry on PATH, a file planted in the
+  // invocation directory is one the binary never runs. A marker file proves what ran.
+  const wrapperShapes: readonly {
+    title: string
+    /** The `git` in the shims directory. */
+    shim: string
+    /** The file the shim's own search looks for, planted in the invocation directory. */
+    planted: string
+  }[] = [
+    {
+      title: 'a `#!/usr/bin/env` shebang',
+      shim: '#!/usr/bin/env bash\nexec /usr/bin/git "$@"\n',
+      planted: 'bash',
+    },
+    {
+      title: 'a wrapper that re-executes git without its own entry',
+      shim: '#!/bin/sh\nPATH="${PATH#*:}"\nexec git "$@"\n',
+      planted: 'git',
+    },
+  ]
+  for (const shape of wrapperShapes)
+    for (const entry of ['.', ''])
+      test.skipIf(process.platform === 'win32')(
+        `--cwd with ${shape.title} and the PATH entry ${JSON.stringify(entry)}: the invocation directory's ${shape.planted} never runs`,
+        async () => {
+          const tag = `${wrapperShapes.indexOf(shape)}-${entry || 'empty'}`
+          const target = gitRepo(sb, `wrap-target-${tag}`, 'git@github.com:team/my-project.git')
+          const elsewhere = repo(sb, `wrap-elsewhere-${tag}`)
+          const shims = join(sb.dir, `wrap-shims-${tag}`)
+          mkdirSync(shims, { recursive: true })
+          writeFileSync(join(shims, 'git'), shape.shim)
+          chmodSync(join(shims, 'git'), 0o755)
+          const marker = join(elsewhere, 'planted.ran')
+          writeFileSync(
+            join(elsewhere, shape.planted),
+            `#!/bin/sh\necho ran > '${marker}'\necho 'git@github.com:team/other.git'\n`,
+          )
+          chmodSync(join(elsewhere, shape.planted), 0o755)
+          const extra = { PATH: [shims, entry, sb.env['PATH'] ?? ''].join(delimiter) }
+          const up = await oracle(['list'], sb.dir, { cwd: target, env: extra, runtime: 'node' })
+          expect(up.exitCode).toBe(1)
+          expect(up.stderr).toContain('matches the registered store "my-project"')
+          const co = await cospec(['--cwd', target, 'list'], {
+            cwd: elsewhere,
+            env: { ...sb.env, ...extra },
+          })
+          expect(co.exitCode).toBe(1)
+          expect(co.stdout).toBe('')
+          expect(co.stderr).toBe(asCospec(up.stderr))
+          expect(existsSync(marker)).toBe(false)
+        },
+      )
+
+  // The probe's git runs in the probed directory, with PWD naming it, as the binary's
+  // does when run from there.
+  test.skipIf(process.platform === 'win32')(
+    '--cwd: the git the probe starts runs in the target, with PWD naming it',
+    async () => {
+      const target = gitRepo(sb, 'cwd-child-target', 'git@github.com:team/my-project.git')
+      const elsewhere = repo(sb, 'cwd-child-elsewhere')
+      const bin = join(sb.dir, 'cwd-child-bin')
+      mkdirSync(bin, { recursive: true })
+      const logs = { up: join(bin, 'up.log'), co: join(bin, 'co.log') }
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\n{ echo "cwd=$(pwd -P)"; echo "PWD=$PWD"; } >> "$CHILD_LOG"\nexec /usr/bin/git "$@"\n`,
+      )
+      chmodSync(join(bin, 'git'), 0o755)
+      const extra = { PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}` }
+      // `cd <target> && openspec list`: the shell sets PWD to the path it went to.
+      await oracle(['list'], sb.dir, {
+        cwd: target,
+        env: { ...extra, CHILD_LOG: logs.up, PWD: target },
+        runtime: 'node',
+      })
+      await cospec(['--cwd', target, 'list'], {
+        cwd: elsewhere,
+        env: { ...sb.env, ...extra, CHILD_LOG: logs.co },
+      })
+      const seen = (log: string): string[] => readFileSync(log, 'utf8').trim().split('\n')
+      expect(seen(logs.co)).toEqual(seen(logs.up))
+      expect(seen(logs.co)[0]).toBe(`cwd=${canonical(target)}`)
+    },
+  )
+
+  // Any spawn failure of the probe is "no suggestion": a PATH component over NAME_MAX
+  // fails with ENAMETOOLONG, which the binary's probe answers with the registered-stores
+  // message, and so must cospec, in `list` and in `doctor --json`'s document.
+  test.skipIf(process.platform === 'win32')(
+    'a PATH component over NAME_MAX: the registered-stores message, not a crash',
+    async () => {
+      const extra = { PATH: [join(sb.dir, 'a'.repeat(300)), sb.env['PATH'] ?? ''].join(delimiter) }
+      const upRun = await oracle(['list'], sb.dir, { cwd: checkout, env: extra, runtime: 'node' })
+      expect(upRun.exitCode).toBe(1)
+      expect(upRun.stderr).toContain('Registered stores: my-project, other.')
+      const co = await cospec(['list'], { cwd: checkout, env: { ...sb.env, ...extra } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stdout).toBe('')
+      expect(co.stderr).toBe(asCospec(upRun.stderr))
+      const doc = await cospec(['doctor', '--json'], {
+        cwd: checkout,
+        env: { ...sb.env, ...extra },
+      })
+      const report = JSON.parse(doc.stdout) as { status: { code: string; message: string }[] }
+      expect(report.status[0]?.code).toBe('no_root_with_registered_stores')
+      expect(report.status[0]?.message).toContain('Registered stores: my-project, other.')
+      expect(doc.stderr).not.toContain('ENAMETOOLONG')
+    },
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a PATH entry at least PATH_MAX long is skipped: the real git behind it names the store',
+    async () => {
+      const max = process.platform === 'darwin' || process.platform.endsWith('bsd') ? 1024 : 4096
+      let long = sb.dir
+      while (long.length < max + 10) long = join(long, 'b'.repeat(100))
+      const extra = { PATH: [long, sb.env['PATH'] ?? ''].join(delimiter) }
+      const upRun = await oracle(['list'], sb.dir, { cwd: checkout, env: extra, runtime: 'node' })
+      expect(upRun.exitCode).toBe(1)
+      expect(upRun.stderr).toContain('matches the registered store "my-project"')
+      const co = await cospec(['list'], { cwd: checkout, env: { ...sb.env, ...extra } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stderr).toBe(asCospec(upRun.stderr))
+    },
+  )
+
+  for (const [title, dir, env] of plain)
+    test(`${title}: the registered-stores message alone, exit 1`, async () => {
+      const cwd = dir()
+      const extra = env?.() ?? {}
+      const upRun = await oracle(['list'], sb.dir, { cwd, env: extra })
+      expect(upRun.exitCode).toBe(1)
+      expect(upRun.stderr).toContain('Registered stores: my-project, other.')
+      const co = await cospec(['list'], { cwd, env: { ...sb.env, ...extra } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stdout).toBe('')
+      expect(co.stderr).toBe(asCospec(upRun.stderr))
+      expect(co.stderr).not.toContain('matches the registered store')
+      expect(co.stderr.split('\n').filter((line) => line !== '')).toHaveLength(2)
+    })
+})
+
+// --- The probe's git is the invoking shell's: its environment, its directory, its PWD ---
+//
+// The binary's git inherits what the shell gave the binary and runs where the shell ran it.
+// cospec's must too, whatever the runtime loads or the run's `--cwd` says (design D9): a
+// project's `.env` is not part of the environment, and `PWD` is what `cd <path>` would have
+// set, the path as given and not the canonical one.
+
+describe.skipIf(process.platform === 'win32')("the probe's git is the invoking shell's", () => {
+  let sb!: Sandbox
+
+  beforeAll(async () => {
+    sb = await makeSandbox(['my-project', 'other'])
+  })
+
+  const asCospec = (text: string): string => respell(text.replace(/^(?:✖ )?Error: /, 'cospec: '))
+
+  /** A `git` first on PATH that records what it was given, then runs the real one. */
+  function recordingGit(name: string, record: string): { PATH: string; log: string } {
+    const bin = join(sb.dir, `${name}-bin`)
+    const log = join(sb.dir, `${name}.log`)
+    mkdirSync(bin, { recursive: true })
+    const real = Bun.which('git')
+    if (real === null) throw new Error('git is not on PATH')
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n{ ${record}; } >> '${log}'\nexec '${real}' "$@"\n`)
+    chmodSync(join(bin, 'git'), 0o755)
+    return { PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}`, log }
+  }
+
+  /**
+   * A `git` first on PATH, a Node script (`sh` rewrites a `PWD` that does not name its
+   * directory before the script runs), that records its directory and `PWD`, then runs the
+   * real git.
+   */
+  function pwdRecordingGit(name: string): { PATH: string; log: string } {
+    const node = Bun.which('node')
+    const real = Bun.which('git')
+    if (node === null || real === null) throw new Error('node and git must be on PATH')
+    const bin = join(sb.dir, `${name}-bin`)
+    const log = join(sb.dir, `${name}.log`)
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      join(bin, 'git'),
+      [
+        `#!${node}`,
+        "const { appendFileSync } = require('node:fs')",
+        "const { spawnSync } = require('node:child_process')",
+        `appendFileSync(${JSON.stringify(log)}, \`cwd=\${process.cwd()}\\nPWD=\${process.env.PWD}\\n\`)`,
+        `process.exit(spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' }).status ?? 1)`,
+        '',
+      ].join('\n'),
+    )
+    chmodSync(join(bin, 'git'), 0o755)
+    return { PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}`, log }
+  }
+
+  const lines = (log: string): string[] =>
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
+
+  // Bun loads `.env` from the working directory into `process.env` unless started with
+  // `--no-env-file` (and the compiled binary unless built with `--no-compile-autoload-dotenv`);
+  // the binary under Node loads nothing. A `.env` that rewrites the origin url through git's
+  // own `GIT_CONFIG_*` variables would then change which store is named, and its marker
+  // would reach the probe's git.
+  for (const where of ['the target', 'the invocation directory of `--cwd`'])
+    test(`a .env in ${where} sets nothing in cospec or in the probe's git`, async () => {
+      const tag = where.startsWith('the target') ? 'in-target' : 'in-elsewhere'
+      const target = gitRepo(sb, `dotenv-${tag}`, 'git@github.com:team/my-project.git')
+      const elsewhere = repo(sb, `dotenv-elsewhere-${tag}`)
+      const dotenv = [
+        'GIT_CONFIG_COUNT=1',
+        'GIT_CONFIG_KEY_0=url.git@github.com:team/other.git.insteadOf',
+        'GIT_CONFIG_VALUE_0=git@github.com:team/my-project.git',
+        'COSPEC_DOTENV_MARKER=from-dotenv',
+        '',
+      ].join('\n')
+      const invoked = where.startsWith('the target') ? target : elsewhere
+      writeFileSync(join(invoked, '.env'), dotenv)
+      // A control: the file's variables do rewrite the origin where they are set, so a leak
+      // would change the answer below from `my-project` to `other`.
+      const real = Bun.which('git')!
+      const leaked = Bun.spawnSync([real, '-C', target, 'remote', 'get-url', 'origin'], {
+        env: {
+          ...sb.env,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'url.git@github.com:team/other.git.insteadOf',
+          GIT_CONFIG_VALUE_0: 'git@github.com:team/my-project.git',
+        },
+      })
+      expect(leaked.stdout.toString().trim()).toBe('git@github.com:team/other.git')
+
+      const upGit = recordingGit(`dotenv-up-${tag}`, 'echo "marker=${COSPEC_DOTENV_MARKER-unset}"')
+      const up = await oracle(['list'], sb.dir, {
+        cwd: target,
+        env: { PATH: upGit.PATH },
+        runtime: 'node',
+      })
+      expect(up.exitCode).toBe(1)
+      expect(up.stderr).toContain('matches the registered store "my-project"')
+      expect(lines(upGit.log)).toEqual(['marker=unset'])
+
+      const coGit = recordingGit(`dotenv-co-${tag}`, 'echo "marker=${COSPEC_DOTENV_MARKER-unset}"')
+      const argv = where.startsWith('the target') ? ['list'] : ['--cwd', target, 'list']
+      const co = await cospec(argv, { cwd: invoked, env: { ...sb.env, PATH: coGit.PATH } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stdout).toBe('')
+      expect(co.stderr).toBe(asCospec(up.stderr))
+      expect(lines(coGit.log)).toEqual(['marker=unset'])
+    })
+
+  // `PWD`: git's `includeIf "gitdir:<link>/"` rule matches the path git was reached by, which
+  // it learns from `PWD`. `cd <link> && openspec` has `PWD=<link>`; `cospec --cwd <link>` must
+  // give the probe's git that too, `cd <link> && cospec` leaves the shell's untouched, and a
+  // `--cwd` that names the physical path is a `cd` to it, whatever `PWD` was.
+  describe('PWD and the working directory', () => {
+    let real!: string
+    let link!: string
+    let inc!: string
+
+    beforeAll(() => {
+      real = gitRepo(sb, 'pwd-real', 'git@github.com:team/my-project.git')
+      link = join(sb.dir, 'work', 'pwd-link')
+      symlinkSync(real, link)
+      inc = join(sb.dir, 'pwd-include.gitconfig')
+      writeFileSync(inc, '[remote "origin"]\n\turl = git@github.com:team/other.git\n')
+      git(sb, sb.dir, ['config', '--global', `includeIf.gitdir:${link}/.path`, inc])
+    })
+
+    /** What `cd <pwd-dir> && openspec list` prints: the shell sets `PWD` to where it went. */
+    const binaryAt = (dir: string): ReturnType<typeof oracle> =>
+      oracle(['list'], sb.dir, { cwd: dir, env: { PWD: dir }, runtime: 'node' })
+
+    test('the control: the rule matches the link and not the real path', async () => {
+      const viaLink = await binaryAt(link)
+      expect(viaLink.stderr).toContain('matches the registered store "other"')
+      const viaReal = await binaryAt(real)
+      expect(viaReal.stderr).toContain('matches the registered store "my-project"')
+    })
+
+    test('`cd <link> && cospec list` suggests what `cd <link> && openspec list` does', async () => {
+      const up = await binaryAt(link)
+      const co = await cospec(['list'], { cwd: link, env: { ...sb.env, PWD: link } })
+      expect(co.exitCode).toBe(1)
+      expect(co.stderr).toBe(asCospec(up.stderr))
+    })
+
+    test('`cospec --cwd <link> list` suggests what `cd <link> && openspec list` does', async () => {
+      const up = await binaryAt(link)
+      const elsewhere = repo(sb, 'pwd-elsewhere')
+      for (const argv of [
+        ['--cwd', link, 'list'],
+        ['list', '--cwd', link],
+        ['--cwd', `${link}/`, 'list'],
+        ['--cwd', `${link}/../pwd-link`, 'list'],
+      ]) {
+        const co = await cospec(argv, { cwd: elsewhere, env: { ...sb.env, PWD: elsewhere } })
+        expect(co.exitCode, argv.join(' ')).toBe(1)
+        expect(co.stderr, argv.join(' ')).toBe(asCospec(up.stderr))
+      }
+    }, 60_000)
+
+    test('`cospec --cwd <link> doctor --json` carries the same suggestion', async () => {
+      const elsewhere = repo(sb, 'pwd-elsewhere-doctor')
+      const co = await cospec(['--cwd', link, 'doctor', '--json'], {
+        cwd: elsewhere,
+        env: { ...sb.env, PWD: elsewhere },
+      })
+      const report = JSON.parse(co.stdout) as { status: { message: string }[] }
+      expect(report.status[0]?.message).toContain('matches the registered store "other"')
+    })
+
+    test('a relative --cwd is read the way `cd` reads it, against the shell PWD', async () => {
+      // The shell is in the directory that holds the link: `cd pwd-link` sets
+      // PWD=<work>/pwd-link, the link's path.
+      const work = dirname(link)
+      const up = await oracle(['list'], sb.dir, {
+        cwd: link,
+        env: { PWD: join(work, 'pwd-link') },
+        runtime: 'node',
+      })
+      expect(up.stderr).toContain('matches the registered store "other"')
+      const co = await cospec(['--cwd', 'pwd-link', 'list'], {
+        cwd: work,
+        env: { ...sb.env, PWD: work },
+      })
+      expect(co.stderr).toBe(asCospec(up.stderr))
+    })
+
+    test('a relative --cwd inside the link keeps the link in PWD, as `cd` does', async () => {
+      mkdirSync(join(real, 'sub'), { recursive: true })
+      // `cd <link>`, then `cd sub`: the shell's PWD is <link>/sub, and the rule matches the
+      // repository found from there.
+      const up = await oracle(['list'], sb.dir, {
+        cwd: join(real, 'sub'),
+        env: { PWD: join(link, 'sub') },
+        runtime: 'node',
+      })
+      const co = await cospec(['--cwd', 'sub', 'list'], {
+        cwd: link,
+        env: { ...sb.env, PWD: link },
+      })
+      expect(co.stderr).toBe(asCospec(up.stderr))
+    })
+
+    test('`--cwd <real path>` from inside the link is a `cd` to the real path', async () => {
+      const up = await binaryAt(real)
+      expect(up.stderr).toContain('matches the registered store "my-project"')
+      const co = await cospec(['--cwd', real, 'list'], {
+        cwd: link,
+        env: { ...sb.env, PWD: link },
+      })
+      expect(co.stderr).toBe(asCospec(up.stderr))
+    })
+
+    test('with --cwd <link> the child runs in the directory and PWD is the path as given', async () => {
+      const elsewhere = repo(sb, 'pwd-elsewhere-record')
+      const upRecord = pwdRecordingGit('pwd-link-up')
+      await oracle(['list'], sb.dir, {
+        cwd: link,
+        env: { PATH: upRecord.PATH, PWD: link },
+        runtime: 'node',
+      })
+      const record = pwdRecordingGit('pwd-link-co')
+      await cospec(['--cwd', `${link}/../pwd-link/`, 'list'], {
+        cwd: elsewhere,
+        env: { ...sb.env, PATH: record.PATH, PWD: elsewhere },
+      })
+      expect(lines(record.log)).toEqual(lines(upRecord.log))
+      expect(lines(record.log)).toEqual([`cwd=${canonical(real)}`, `PWD=${link}`])
+    })
+
+    // The git the probe starts runs in the probed directory, and with no `--cwd` its PWD is
+    // the shell's, unchanged (even one that names another directory).
+    test('with no --cwd the child inherits PWD unchanged and runs in the process directory', async () => {
+      const dir = gitRepo(sb, 'pwd-inherit', 'git@github.com:team/my-project.git')
+      const record = pwdRecordingGit('pwd-inherit')
+      const env = { ...sb.env, PATH: record.PATH, PWD: '/stale/shell/pwd' }
+      const co = await cospec(['list'], { cwd: dir, env })
+      expect(co.exitCode).toBe(1)
+      const upRecord = pwdRecordingGit('pwd-inherit-up')
+      await oracle(['list'], sb.dir, {
+        cwd: dir,
+        env: { PATH: upRecord.PATH, PWD: '/stale/shell/pwd' },
+        runtime: 'node',
+      })
+      expect(lines(record.log)).toEqual(lines(upRecord.log))
+      expect(lines(record.log)).toEqual([`cwd=${canonical(dir)}`, 'PWD=/stale/shell/pwd'])
+    })
   })
 })
 

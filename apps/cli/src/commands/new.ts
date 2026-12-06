@@ -27,6 +27,7 @@ import {
 import { flagValue, hasFlag, type ParsedArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
 import { relayTextFailure } from '../core/forward-relay.ts'
+import { binaryAcceptsChangeName } from '../core/kebab-id.ts'
 import type { OpenspecResult } from '../core/openspec.ts'
 import {
   OpenspecCallError,
@@ -276,7 +277,45 @@ export async function run(ctx: CommandContext, user: UserSchemaHome = {}): Promi
     if (removed !== undefined) return removed
   }
 
-  const root = await resolveRoot(ctx)
+  const description = flagValue(parsed, '--description')
+  const goal = flagValue(parsed, '--goal')
+
+  // Undefined on upstream's spelling with no `--schema` (an empty one is none,
+  // as the binary's `if (options.schema)` reads it): the wrapped call then
+  // takes no `--schema`, so the binary resolves config.yaml's default itself
+  // and warns about each field it drops, and the type is read back from the
+  // change it writes.
+  let type: string | undefined
+  let slug: string | undefined
+  let derivedDescription = description
+  // The text of form 2 a slug is derived from, kept for its refusal below.
+  let free: string | undefined
+
+  if (upstreamSpelling) {
+    const schema = flagValue(parsed, '--schema')
+    type = schema !== undefined && schema.length > 0 ? schema : undefined
+    slug = positionals[0]!
+  } else if (freeForm) {
+    // Form 2: "<type>: <free text>".
+    const raw = positionals[0]!
+    const idx = raw.indexOf(':')
+    type = raw.slice(0, idx).trim()
+    free = raw.slice(idx + 1).trim()
+    slug = slugify(free)
+    derivedDescription ??= free.length > 0 ? free : undefined
+  } else {
+    // Form 1: <type> <slug>.
+    type = positionals[0]!
+    slug = positionals[1]!
+  }
+
+  // The binary refuses an invalid name (`validateChangeName`: kebab id, at most 200
+  // characters) before it selects a root, so before it spawns git; the gate is its predicate,
+  // not cospec's stricter change id. cospec's own refusal of a name still comes where it
+  // always has, so a root failure keeps its place (design D12).
+  const root = await resolveRoot(ctx, {
+    probe: slug !== undefined && binaryAcceptsChangeName(slug),
+  })
   const base = root.base
 
   // Detect the missing openspec/ dir directly (as validate/update/doctor do) so a
@@ -291,40 +330,11 @@ export async function run(ctx: CommandContext, user: UserSchemaHome = {}): Promi
     )
   }
 
-  const description = flagValue(parsed, '--description')
-  const goal = flagValue(parsed, '--goal')
-
-  // Undefined on upstream's spelling with no `--schema` (an empty one is none,
-  // as the binary's `if (options.schema)` reads it): the wrapped call then
-  // takes no `--schema`, so the binary resolves config.yaml's default itself
-  // and warns about each field it drops, and the type is read back from the
-  // change it writes.
-  let type: string | undefined
-  let slug: string | undefined
-  let derivedDescription = description
-
-  if (upstreamSpelling) {
-    const schema = flagValue(parsed, '--schema')
-    type = schema !== undefined && schema.length > 0 ? schema : undefined
-    slug = positionals[0]!
-  } else if (freeForm) {
-    // Form 2: "<type>: <free text>".
-    const raw = positionals[0]!
-    const idx = raw.indexOf(':')
-    type = raw.slice(0, idx).trim()
-    const free = raw.slice(idx + 1).trim()
-    slug = slugify(free)
-    derivedDescription ??= free.length > 0 ? free : undefined
-    if (slug === undefined) {
-      return refuse(
-        `could not derive a slug from '${free}' — pass an explicit slug: cospec new ${type || '<type>'} <slug>`,
-        flags.json,
-      )
-    }
-  } else {
-    // Form 1: <type> <slug>.
-    type = positionals[0]!
-    slug = positionals[1]!
+  if (slug === undefined) {
+    return refuse(
+      `could not derive a slug from '${free ?? ''}' — pass an explicit slug: cospec new ${type || '<type>'} <slug>`,
+      flags.json,
+    )
   }
 
   // A name that is not one of the 11 cospec types may still resolve as a

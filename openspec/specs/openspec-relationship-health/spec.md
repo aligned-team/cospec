@@ -71,8 +71,34 @@ exit-1-on-ERROR semantics SHALL be unchanged.
 
 - **WHEN** `cospec doctor --json` runs in a directory with no OpenSpec root
 - **THEN** `findings` has the one `initialized` ERROR, `status` carries the
-  binary's no-root diagnostic with `cospec init` in its fix, and the command
-  exits 1
+  binary's no-root diagnostic, its fix naming `cospec init` wherever the
+  binary's names `openspec init` (a store suggestion names no init command), and
+  the command exits 1
+
+#### Scenario: The text report shows the no-root diagnostic
+
+- **WHEN** `cospec doctor` (text mode) runs in a directory with no OpenSpec root
+  where stores are registered, whether or not the repository's `origin` names
+  one
+- **THEN** the report shows the no-root diagnostic (the binary's, as cospec's
+  own selection reproduces it), its message and `Fix:` line spelled for cospec,
+  beneath the `initialized` ERROR, so the store a matching `origin` names, or
+  the registered ids, are printed as `openspec doctor` prints them, and
+  `findings` gains no second entry
+
+#### Scenario: Doctor probes the origin once
+
+- **WHEN** `cospec doctor` runs in a directory with no OpenSpec root where
+  stores are registered, with a `git` on `PATH` that records each call
+- **THEN** `git remote get-url origin` is called once, by cospec's own root
+  selection, which builds the no-root diagnostic (the wrapped `openspec doctor`
+  is not run for this failure), and a probe that hits its bounds raises one
+  `OpenSpecGitProbeWarning` on cospec's stderr (in text and `--json` alike, as
+  the binary's doctor prints it) and, as the binary's stderr is folded for every
+  other failure, one `openspec-stderr` WARNING in `findings`
+- **AND** with a `git` earlier on `PATH` that cannot start (`ENOENT` or
+  `EACCES`), the diagnostic still names the store the binary names under Node,
+  in the text report and in `--json`
 
 #### Scenario: Doctor from a subdirectory diagnoses the enclosing root
 

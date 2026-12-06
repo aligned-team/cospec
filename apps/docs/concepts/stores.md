@@ -126,9 +126,37 @@ which root a command targets from any directory:
    file that isn't JSON also prints `openspec`'s own
    `Warning: Invalid JSON in <path>, using defaults` on stderr, once (except on
    `templates` and `schema`, below);
-5. else, with any stores registered, cospec hard-errors naming them
+5. else, with any stores registered, cospec hard-errors
    (`no_root_with_registered_stores`) rather than silently falling back to an
-   empty cwd; with none registered, the cwd is an **implicit** root and each
+   empty cwd. If the repository's `origin` name, kebab-cased, is a registered
+   store id, the error names that store and the two ways to use it:
+   `--store <id>`, or a `store: <id>` line in `openspec/config.yaml`. Otherwise
+   it lists the registered ids. The suggestion never selects: a repository name
+   is not enough to redirect a command's writes, so the command still fails.
+   cospec reads `origin` with git only on this failure path, ignoring the
+   `GIT_DIR`-style variables a git hook exports so it reads the current
+   directory's repository. The probe is bounded at 15 seconds and 16 MiB of
+   output; a probe that hits either bound gives no suggestion and prints one
+   `OpenSpecGitProbeWarning` line on stderr (its prefix is your runtime's) where
+   OpenSpec's own reaches it: with `--json` on every command, and in text mode
+   on `context` and `doctor` only (every other command's text-mode failure ends
+   the process before the warning is delivered, so `cospec list` prints none, as
+   `openspec list` prints none). Any other git failure, such as no git, no
+   repository, no `origin`, a git that crashes or one that cannot be started at
+   all, just means no suggestion and prints nothing. The probe's `git` runs in
+   the probed directory, with the environment of the shell that started cospec
+   (a `.env` in the invocation directory is not part of it) and the `PWD` a
+   shell's `cd` would give OpenSpec: unchanged without `--cwd`, and
+   `--cwd <path>`'s path as given (a link is not resolved, so a git
+   `includeIf "gitdir:<link>/"` rule matches as it does for
+   `cd <link> && openspec`). A relative, empty or `.` entry on `PATH` names that
+   directory's own `git`, as it does for OpenSpec run from there, so `--cwd`
+   never runs the invocation directory's `git`, nor a file that a wrapper or
+   `#!/usr/bin/env` shebang finds there. A command whose arguments OpenSpec
+   refuses (`cospec schemas --bogus`) is refused before any probe, so it makes
+   no `git` call, and neither does shell completion (a Tab press) or
+   `cospec new <type> <invalid-slug>`: cospec runs `git` exactly where OpenSpec
+   does. With none registered, the cwd is an **implicit** root and each
    command's own missing-`openspec/` check reports it from there.
 
 `references:` is read-only context, never a root override at any step above — it
@@ -178,8 +206,10 @@ A resolution failure exits `1` with a message and, where there is something to
 suggest, a `Fix:` line (both name `cospec`, never `openspec`) — the same as any
 other unhandled failure; see the tip below for how this differs from a gate
 result. Under `--json` the same failure is one document on stdout and nothing on
-stderr, the diagnostic in OpenSpec's `status` envelope (no `fix` key when there
-is nothing to suggest):
+stderr (apart from the one `OpenSpecGitProbeWarning` line a probe that hits its
+bounds prints, step 5 above, which also appears in text mode on `context` and
+`doctor` only), the diagnostic in OpenSpec's `status` envelope (no `fix` key
+when there is nothing to suggest):
 
 ```json
 {
@@ -198,8 +228,8 @@ is nothing to suggest):
 `cospec context --json` and `cospec schemas --json` put their command's empty
 payload ahead of `status`, exactly as OpenSpec does (`"root": null`,
 `"members": []` for `context`; `"schemas": []`, `"root": null` for `schemas`).
-OpenSpec prints such a payload for other commands too (`"changes": []`,
-`"root": null` for `list`); there cospec prints the envelope alone.
+`cospec list --json` does the same (`"changes": []`, `"root": null`), while
+`show`, `status` and `instructions` print the envelope alone, as OpenSpec does.
 
 | code                             | when                                                                        |
 | -------------------------------- | --------------------------------------------------------------------------- |
@@ -207,7 +237,7 @@ OpenSpec prints such a payload for other commands too (`"changes": []`,
 | `invalid_store_id`               | a followed pointer, `--store` or `defaultStore` is an empty or malformed id |
 | `unknown_store`                  | a `--store`, pointer, or `defaultStore` id that isn't registered            |
 | `no_registered_stores`           | the same, on a machine with no stores registered at all                     |
-| `no_root_with_registered_stores` | no qualifying root, no `defaultStore`, but stores are registered            |
+| `no_root_with_registered_stores` | no root, no `defaultStore`, stores registered (names an `origin` match)     |
 | `store_identity_mismatch`        | a selected store's metadata is missing, or names a different id             |
 | `invalid_store_metadata`         | a selected store's `.openspec-store/store.yaml` doesn't parse               |
 | `unhealthy_store_root`           | a selected store's OpenSpec tree is incomplete or damaged                   |

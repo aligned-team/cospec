@@ -11,9 +11,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
 import {
+  cdTarget,
   configStorePointer,
   localRoot,
   nodeStatMessage,
@@ -187,6 +188,33 @@ async function captureStderr<T>(fn: () => Promise<T>): Promise<{ value: T; stder
     return { value: await fn(), stderr }
   } finally {
     process.stderr.write = original
+  }
+}
+
+/**
+ * Runs `fn` with a `git` first on `PATH` that appends its argv to a log and then
+ * runs `script` (a POSIX shell shim, so rows using it skip Windows), restoring `PATH` after.
+ * `calls()` reads the log: empty when git was never run.
+ */
+async function withFakeGit<T>(script: string, fn: (calls: () => string) => Promise<T>): Promise<T> {
+  const bin = tempDir('cospec-fake-git-')
+  const log = join(bin, 'calls.log')
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${log}'\n${script}\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const previous = process.env.PATH
+  process.env.PATH = `${bin}${delimiter}${previous ?? ''}`
+  try {
+    return await fn(() => {
+      try {
+        return readFileSync(log, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+        throw error
+      }
+    })
+  } finally {
+    if (previous === undefined) delete process.env.PATH
+    else process.env.PATH = previous
   }
 }
 
@@ -420,6 +448,164 @@ describe('resolveRoot — qualifying ancestor walk', () => {
       })
     })
   }, 15_000)
+
+  test.skipIf(process.platform === 'win32')(
+    'a registered store whose id is the origin name is named, never selected',
+    async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('other')
+        env.store('my-project')
+        await withFakeGit(`echo 'git@github.com:team/my-project.git'`, async () => {
+          const { diagnostic } = await rejection(resolveRoot({ cwd: bareDir(), flags: {} }))
+          expect(diagnostic).toEqual({
+            severity: 'error',
+            code: 'no_root_with_registered_stores',
+            message:
+              "No OpenSpec root found in the current directory or its ancestors. This repo's " +
+              'origin name matches the registered store "my-project". To use it, rerun with ' +
+              '--store my-project, or add "store: my-project" to openspec/config.yaml so every ' +
+              'command here uses it.',
+            target: 'openspec.root',
+            fix: 'Rerun with --store my-project, or add "store: my-project" to openspec/config.yaml.',
+          })
+        })
+      })
+    },
+    15_000,
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'an origin that names no registered store keeps the registered-stores message',
+    async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('other')
+        await withFakeGit(`echo 'https://github.com/team/my-project.git'`, async () => {
+          const { diagnostic } = await rejection(resolveRoot({ cwd: bareDir(), flags: {} }))
+          expect(diagnostic.message).toContain('Registered stores: other.')
+          expect(diagnostic.message).not.toContain('matches the registered store')
+          expect(diagnostic.fix).toBe(
+            'Rerun with --store <id> (registered: other) or run cospec init.',
+          )
+        })
+      })
+    },
+    15_000,
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a git that fails or prints nothing keeps the registered-stores message',
+    async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('my-project')
+        for (const script of ['exit 128', 'echo']) {
+          await withFakeGit(script, async () => {
+            const { diagnostic } = await rejection(resolveRoot({ cwd: bareDir(), flags: {} }))
+            expect(diagnostic.message).toContain('Registered stores: my-project.')
+          })
+        }
+      })
+    },
+    15_000,
+  )
+
+  // The probe runs only on the no-root error path, and never for `templates`/`schema`.
+  describe.skipIf(process.platform === 'win32')('git is run only where the binary runs it', () => {
+    const ORIGIN = `echo 'git@github.com:team/my-project.git'`
+
+    test('with no store registered the cwd is an implicit root and git is not run', async () => {
+      await withGlobalConfig(undefined, async () => {
+        await withFakeGit(ORIGIN, async (calls) => {
+          const root = await resolveRoot({ cwd: bareDir(), flags: {} })
+          expect(root.source).toBe('implicit')
+          expect(calls()).toBe('')
+        })
+      })
+    }, 15_000)
+
+    test('a qualifying root resolves without running git, with stores registered', async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('my-project')
+        await withFakeGit(ORIGIN, async (calls) => {
+          const dir = layout(tempDir('cospec-root-'), { dirs: ['openspec/changes'] })
+          const root = await resolveRoot({ cwd: dir, flags: {} })
+          expect(root.source).toBe('nearest')
+          expect(calls()).toBe('')
+        })
+      })
+    }, 15_000)
+
+    test('defaultStore and --store select without running git', async () => {
+      await withGlobalConfig('my-project', async (env) => {
+        env.store('my-project')
+        await withFakeGit(ORIGIN, async (calls) => {
+          const viaDefault = await resolveRoot({ cwd: bareDir(), flags: JSON_FLAGS })
+          expect(viaDefault.source).toBe('global_default')
+          const viaFlag = await resolveRoot({
+            cwd: bareDir(),
+            flags: { store: 'my-project', ...JSON_FLAGS },
+          })
+          expect(viaFlag.source).toBe('store')
+          expect(calls()).toBe('')
+        })
+      })
+    }, 15_000)
+
+    test('quiet mode (templates, schema) runs no git and keeps the generic error', async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('my-project')
+        await withFakeGit(ORIGIN, async (calls) => {
+          const { diagnostic } = await rejection(
+            resolveRoot({ cwd: bareDir(), flags: {} }, { quiet: true }),
+          )
+          expect(diagnostic.message).toContain('Registered stores: my-project.')
+          expect(diagnostic.message).not.toContain('matches the registered store')
+          expect(calls()).toBe('')
+        })
+      })
+    }, 15_000)
+
+    // The one switch behind the probe matrix (design D12): `false`, or an answer of false,
+    // keeps the generic error and runs no git; an answer of true probes as the default does.
+    for (const [title, probe, runs] of [
+      ['false', false, false],
+      ['a function answering false', async () => false, false],
+      ['true', true, true],
+      ['a function answering true', async () => true, true],
+    ] as const)
+      test(`probe: ${title} ${runs ? 'runs git once and names the store' : 'runs no git'}`, async () => {
+        await withGlobalConfig(undefined, async (env) => {
+          env.store('my-project')
+          await withFakeGit(ORIGIN, async (calls) => {
+            const { diagnostic } = await rejection(
+              resolveRoot({ cwd: bareDir(), flags: {} }, { probe }),
+            )
+            expect(diagnostic.message.includes('matches the registered store "my-project"')).toBe(
+              runs,
+            )
+            expect(diagnostic.message.includes('Registered stores: my-project.')).toBe(!runs)
+            expect(calls().trim() === '').toBe(!runs)
+          })
+        })
+      }, 15_000)
+
+    test('the no-root error runs git once, in the invocation directory', async () => {
+      await withGlobalConfig(undefined, async (env) => {
+        env.store('my-project')
+        await withFakeGit(ORIGIN, async (calls) => {
+          const cwd = bareDir()
+          await rejection(resolveRoot({ cwd, flags: {} }))
+          const log = calls().trim()
+          expect(log).not.toBe('')
+          const lines = log.split('\n')
+          expect(lines).toHaveLength(1)
+          const match = /^-C (.+) remote get-url origin$/.exec(lines[0] ?? '')
+          expect(match).not.toBeNull()
+          // The directory as the invocation names it, or its canonical spelling (a macOS tmpdir).
+          expect(canonical(match![1]!)).toBe(canonical(cwd))
+        })
+      })
+    }, 15_000)
+  })
 
   test('the $HOME/openspec/<id> store layout is never a phantom root', async () => {
     await withGlobalConfig(undefined, async (env) => {
@@ -1375,4 +1561,68 @@ describe('resolveRoot — raw read failures (ledger 5.23)', () => {
     },
     15_000,
   )
+})
+
+// `--cwd <raw>` is read the way a shell's `cd <raw>` sets `PWD` (the probe's git is given it):
+// lexically, against the shell's logical `PWD` when that names the process directory, and
+// never into a different directory than the process-relative path names.
+describe('cdTarget', () => {
+  /** `process.cwd()` is `real`; the shell's PWD is the symlink `link` to it. */
+  function inLink(run: (dirs: { real: string; link: string }) => void, pwd?: string): void {
+    const base = tempDir('cospec-cd-')
+    // The link and the directory have different parents, so `..` differs between them.
+    const real = join(base, 'b', 'real')
+    const link = join(base, 'a', 'link')
+    mkdirSync(join(real, 'sub'), { recursive: true })
+    mkdirSync(join(base, 'a'))
+    symlinkSync(real, link)
+    const saved = { cwd: process.cwd(), pwd: process.env['PWD'] }
+    process.chdir(real)
+    if (pwd === undefined) process.env['PWD'] = link
+    else process.env['PWD'] = pwd
+    try {
+      run({ real: canonical(real), link })
+    } finally {
+      process.chdir(saved.cwd)
+      if (saved.pwd === undefined) delete process.env['PWD']
+      else process.env['PWD'] = saved.pwd
+    }
+  }
+
+  test('an absolute path is taken lexically: a link stays, `..` and a trailing slash fold', () => {
+    inLink(({ real, link }) => {
+      expect(cdTarget(link)).toBe(link)
+      expect(cdTarget(`${link}/`)).toBe(link)
+      expect(cdTarget(`${link}/sub/..`)).toBe(link)
+      expect(cdTarget(real)).toBe(real)
+    })
+  })
+
+  test('a relative path is read against the shell PWD when it names the process directory', () => {
+    inLink(({ link }) => {
+      expect(cdTarget('sub')).toBe(join(link, 'sub'))
+      expect(cdTarget('.')).toBe(link)
+    })
+  })
+
+  test('a PWD that names another directory is not trusted: the process directory is the base', () => {
+    inLink(({ real }) => {
+      expect(cdTarget('sub')).toBe(join(real, 'sub'))
+    }, tempDir('cospec-cd-stale-'))
+    inLink(({ real }) => {
+      expect(cdTarget('sub')).toBe(join(real, 'sub'))
+    }, '/no/such/directory')
+    inLink(({ real }) => {
+      expect(cdTarget('sub')).toBe(join(real, 'sub'))
+    }, 'relative/pwd')
+  })
+
+  test('a `..` that leaves through the link names a different directory: the process-relative path wins', () => {
+    inLink(({ real }) => {
+      // A shell's `cd ..` from <base>/a/link is <base>/a; the directory cospec runs in is
+      // <base>/b/real, whose parent is <base>/b, and the target must not change.
+      expect(cdTarget('..')).toBe(join(real, '..'))
+      expect(cdTarget('../real/sub')).toBe(join(real, 'sub'))
+    })
+  })
 })

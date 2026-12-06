@@ -35,9 +35,60 @@ which root a command targets from any directory:
    JSON — or a non-object root is unset, and a file that isn't JSON prints
    upstream's `Warning: Invalid JSON in <path>, using defaults` once, except on
    `templates` and `schema`);
-5. else, with any stores registered, a hard error naming them
-   (`no_root_with_registered_stores`); with none, the cwd is an **implicit**
-   root, and each command's own missing-`openspec/` check reports it from there.
+5. else, with any stores registered, a hard error
+   (`no_root_with_registered_stores`) that names the registered store whose id
+   is the kebab-cased repository name of the cwd's `git remote get-url origin`
+   with `--store <id>` and `store: <id>` as the two ways to use it, or, with no
+   such match, lists the registered ids. The origin match only suggests and
+   never selects (two orgs' `api` repositories would both match a store `api`).
+   `core/git-origin.ts` ports the probe: git runs only here (never when a root
+   resolves, no store is registered, or on `templates`/`schema`), with the
+   repository-location variables a git hook exports (`GIT_DIR`, `GIT_WORK_TREE`,
+   `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+   `GIT_COMMON_DIR`) removed, a 15 s timeout and a 16 MiB output limit, and no
+   suggestion on any git failure (a probe that hits either limit also prints one
+   `OpenSpecGitProbeWarning` on stderr, but only where the binary's reaches
+   stderr: with `--json` on every command, and in text mode on `context` and
+   `doctor` alone, since the other commands' text-mode failure path ends in
+   `process.exit(1)` before the warning's tick, so `cospec list` prints none, as
+   `openspec list` prints none). `cospec doctor` carries this error's diagnostic
+   as its relationship report without running the wrapped `openspec doctor`, so
+   the probe runs once. `git` is found as `execvp` finds it, on Node and on Bun
+   alike: each PATH entry's `git` in order (an empty, `.` or other relative
+   entry is read against the probed directory, where the binary runs, never the
+   process's own current directory, so `--cwd` never runs the invocation
+   directory's `git`; an entry at least `PATH_MAX` long is skipped, as libuv
+   skips it; the `git` it starts also runs in the probed directory, so a wrapper
+   that re-executes `git` or a `#!/usr/bin/env` shebang searches from there too;
+   its `PWD` is what a shell's `cd` gives the binary: the inherited one,
+   untouched, with no `--cwd`, and `--cwd <path>`'s path as given, made absolute
+   lexically and not resolved through a link, so an `includeIf "gitdir:<link>/"`
+   rule matches for `cospec --cwd <link>` as for `cd <link> && openspec`; its
+   environment is the invoking shell's alone, with no `.env` from the invocation
+   directory; and a unit row compares every input of the spawn with the binary's
+   child), moving past a `git` that cannot start (`ENOENT`, `ENOTDIR`, `EACCES`,
+   such as a shim whose interpreter is missing or not executable) and stopping
+   at any other failure. Every failure of the spawn, whatever its errno, means
+   no suggestion, as upstream's `gitProbe` answers; the pinned binary is the
+   oracle, so that is not a swallowed error. `cospec doctor`'s `--json` report
+   folds a degraded probe's `OpenSpecGitProbeWarning` in as one
+   `openspec-stderr` WARNING finding (it is still printed on stderr once, in
+   text and `--json` alike). The probe runs where the binary's twin spawns `git`
+   and nowhere else: `resolveRoot` takes one option, `probe` (`false`, or a
+   function asked just before the probe), and every command path matches the
+   binary's count of `git remote get-url origin` calls in a valid argv and in
+   each kind of invalid one (the table is design D12 of `store-suggestion`, held
+   by `test/contract/store-suggestion-probe.test.ts`). A forward row's argv
+   parse refusal is decided before the probe (`probe` is the function that asks
+   the binary), so `cospec schemas --bogus` makes no `git` call; the scratch run
+   that asks the binary for it has an empty store registry, so an argv that
+   parses, such as `cospec schemas`, probes `origin` once. `__complete` passes
+   `probe: false` (a Tab press prints no root failure, so it never probes, and
+   `core/git-origin.ts` is loaded only at the line that probes, so it is not in
+   its import graph), and `new <type> <slug>` passes whether the slug is valid
+   (the binary refuses an invalid name before it selects a root). With no store
+   registered, the cwd is an **implicit** root, and each command's own
+   missing-`openspec/` check reports it from there.
 
 `cospec init` ports the binary's pointer guard (`initPointerRefusal`,
 `core/root.ts`): at its target it finds the nearest `openspec/` at or above it,

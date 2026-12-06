@@ -70,6 +70,7 @@ import {
   findInstallations,
   type ResolvedRoot,
   resolveRoot,
+  type RootDiagnostic,
   RootSelectionError,
 } from '../core/root.ts'
 import { configRulesIssues } from '../core/rules/config.ts'
@@ -921,38 +922,59 @@ export function foldWrappedStderr(stderr: string, findings: Finding[]): void {
  * (store metadata + git facts) — folding both into cospec's findings and
  * returning the binary's four keys for cospec's `--json` document. Never
  * repairs anything; a failure to reach openspec surfaces as a WARNING, not a
- * thrown error, since this is an additive health section, not a gate.
+ * thrown error, since this is an additive health section, not a gate. `known` is
+ * the selection's own no-root diagnostic when it needed an `origin` probe, with the
+ * probe's degraded-run warnings: the report is then that diagnostic alone, with no
+ * wrapped call.
  */
 export async function checkOpenspecRelationship(
   root: Root,
   cwd: string,
   findings: Finding[],
   initialized: boolean,
+  known?: { diagnostic: RootDiagnostic; probeWarnings: readonly string[] },
 ): Promise<RelationshipReport> {
   const storeBacked = root.store !== undefined
   let delegated = NO_REPORT
 
   try {
-    const result = await passthroughOpenspec(
-      { command: ['doctor'], threaded: ['--json', ...root.storeArgs] },
-      {
-        cwd: root.cwd,
-        expect: { exitCodes: [0, 1], postCondition: doctorReportPostCondition },
-      },
-    )
-    // A failure the binary answered in text has no report: its reason is the finding.
-    rejectTextFailure(result)
-    foldWrappedStderr(result.stderr, findings)
-    const parsed = JSON.parse(result.stdout) as RelationshipReport
-    delegated = spellReport(
-      {
-        root: parsed.root,
-        store: parsed.store,
-        references: parsed.references,
-        status: parsed.status,
-      },
-      result.exitCode !== 0,
-    )
+    if (known === undefined) {
+      const result = await passthroughOpenspec(
+        { command: ['doctor'], threaded: ['--json', ...root.storeArgs] },
+        {
+          cwd: root.cwd,
+          expect: { exitCodes: [0, 1], postCondition: doctorReportPostCondition },
+        },
+      )
+      // A failure the binary answered in text has no report: its reason is the finding.
+      rejectTextFailure(result)
+      foldWrappedStderr(result.stderr, findings)
+      const parsed = JSON.parse(result.stdout) as RelationshipReport
+      delegated = spellReport(
+        {
+          root: parsed.root,
+          store: parsed.store,
+          references: parsed.references,
+          status: parsed.status,
+        },
+        result.exitCode !== 0,
+      )
+    } else {
+      // The binary's report for this failure is the diagnostic alone (`root`, `store`
+      // and `references` empty), and cospec's own selection has already built it,
+      // probing `origin` once; the wrapped call would probe again, under Bun, whose
+      // PATH search differs from the binary's own.
+      delegated = { root: null, store: null, references: [], status: [known.diagnostic] }
+      // The binary's own warning of a degraded probe is folded the way its stderr is
+      // (one WARNING per line) in the wrapped report; cospec's probe warning is the same
+      // text, so the report loses nothing against it.
+      for (const warning of known.probeWarnings)
+        findings.push({
+          level: 'WARNING',
+          check: 'openspec-stderr',
+          message: `OpenSpecGitProbeWarning: ${warning}`,
+        })
+    }
     foldStatus('root', delegated.root?.status, findings)
     foldStatus('store', delegated.store?.status, findings)
     for (const ref of delegated.references)
@@ -1097,7 +1119,21 @@ export async function run(ctx: CommandContext): Promise<number> {
   // A prompt-chosen installation is checked from its own directory; every other choice is
   // the nearest one, which root selection finds from the invocation directory.
   const target = choice.chosenBy === 'prompt' && choice.path !== null ? choice.path : cwd
-  const selection = await selectRoot({ ...ctx, cwd: target })
+  // A degraded origin probe (`OpenSpecGitProbeWarning`) goes to stderr as Node prints it
+  // and, for the no-root diagnostic, into the findings below as well.
+  const probeWarnings: string[] = []
+  const onWarning = (warning: Error): void => {
+    if (warning.name === 'OpenSpecGitProbeWarning') probeWarnings.push(warning.message)
+  }
+  process.on('warning', onWarning)
+  let selection: Awaited<ReturnType<typeof selectRoot>>
+  try {
+    selection = await selectRoot({ ...ctx, cwd: target })
+    // `emitWarning` delivers on a later tick than the awaits above.
+    await new Promise<void>((done) => setImmediate(done))
+  } finally {
+    process.off('warning', onWarning)
+  }
   const selected = selection instanceof RootSelectionError ? undefined : selection
   if (flags.store !== undefined) choice = { ...choice, path: selected?.base ?? null }
   // With no qualifying installation (none found, or only the bare `openspec/` directory
@@ -1150,7 +1186,14 @@ export async function run(ctx: CommandContext): Promise<number> {
     await checkGlobalProfile(base, findings)
   }
 
-  const relationship = await checkOpenspecRelationship(root, base, findings, initialized)
+  // The one failure whose diagnostic depends on a probe (`origin`): cospec's own selection
+  // answered it, so the wrapped doctor is not asked to probe again.
+  const known =
+    selection instanceof RootSelectionError &&
+    selection.diagnostic.code === 'no_root_with_registered_stores'
+      ? { diagnostic: selection.diagnostic, probeWarnings }
+      : undefined
+  const relationship = await checkOpenspecRelationship(root, base, findings, initialized, known)
 
   return report(findings, flags.json, relationship, choice, settings)
 }
@@ -1164,7 +1207,9 @@ export async function run(ctx: CommandContext): Promise<number> {
  */
 async function selectRoot(ctx: CommandContext): Promise<ResolvedRoot | RootSelectionError> {
   try {
-    return await resolveRoot(ctx)
+    // `openspec doctor` ends the process naturally on a root failure, so its degraded-probe
+    // warning reaches stderr in text mode too (design D3).
+    return await resolveRoot(ctx, { probeWarning: 'text' })
   } catch (error) {
     if (!(error instanceof RootSelectionError) || error.diagnostic.code === 'directory_not_found')
       throw error
@@ -1205,9 +1250,17 @@ function report(
     lines.push('All checks passed.')
   } else {
     const width = Math.max(...findings.map((f) => f.level.length))
+    // `openspec doctor` prints the no-root diagnostic; it stays in `status` for `--json`
+    // (not folded twice), and the text report shows it under the `initialized` ERROR, so
+    // the store a matching `origin` names, or the registered ids, are not lost.
+    const noRoot = relationship.status.find((s) => s.code === 'no_root_with_registered_stores')
     for (const f of findings) {
       lines.push(`  ${f.level.padEnd(width)}  ${f.check}: ${f.message}`)
       if (f.remedy !== undefined) lines.push(`  ${' '.repeat(width)}  → ${f.remedy}`)
+      if (f.check === 'initialized' && noRoot !== undefined) {
+        lines.push(`  ${' '.repeat(width)}  ${noRoot.message}`)
+        if (noRoot.fix !== undefined) lines.push(`  ${' '.repeat(width)}  Fix: ${noRoot.fix}`)
+      }
     }
     lines.push('')
     lines.push(`${errors} error(s), ${warnings} warning(s), ${infos} info`)

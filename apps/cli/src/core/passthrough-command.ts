@@ -90,16 +90,24 @@ export async function callPassthrough(
   const flags = [...(json ? ['--json'] : []), ...color]
   const inRoot = opts.spawnInRoot === true
   let root: ResolvedRoot | undefined
+  // A forward row's argv (no table parse) is the binary's to refuse first, and it does so
+  // before it selects a root, so before it probes `origin`: the refusal is asked just
+  // ahead of cospec's own probe (once, whichever failure asks first), never after it.
+  let asked: { refusal: OpenspecResult | undefined } | undefined
+  const refuse = async (): Promise<OpenspecResult | undefined> => {
+    asked ??= { refusal: await binaryParseRefusal(opts, flags) }
+    return asked.refusal
+  }
   try {
     // The binary's `templates`/`schema` never select a root, so they print no resolver line.
-    root = await resolveRoot(ctx, { quiet: inRoot })
+    root = await resolveRoot(ctx, {
+      quiet: inRoot,
+      ...(ctx.parsed === undefined ? { probe: async () => (await refuse()) === undefined } : {}),
+    })
   } catch (error) {
     if (!(inRoot && ctx.flags.store === undefined && isCwdFallback(error))) {
-      // A forward row's argv (no table parse) is the binary's to refuse first.
       const refusal =
-        error instanceof RootSelectionError && ctx.parsed === undefined
-          ? await binaryParseRefusal(opts, flags)
-          : undefined
+        error instanceof RootSelectionError && ctx.parsed === undefined ? await refuse() : undefined
       if (refusal === undefined) throw error
       return { result: refusal, code: EXIT.failure, rerun: async () => refusal }
     }
@@ -147,7 +155,10 @@ function isCwdFallback(error: unknown): boolean {
  * redirect) outranks any root-selection failure. It is asked in a fresh
  * scratch directory, never the user's — an argv that parses runs there, and
  * `schema init`/`fork` write — with cospec's threaded flags but no `--store`
- * (the selection is what failed; `templates` and `schema` declare none).
+ * (the selection is what failed; `templates` and `schema` declare none) and
+ * with an empty store registry (a private `XDG_DATA_HOME`): the binary parses
+ * before it selects, so no registry can change a refusal, and with none it never
+ * spawns git to probe `origin` a second time, after cospec's own selection did.
  * Whatever that run answers besides a refusal is discarded: the caller
  * reports its own root-selection failure.
  */
@@ -159,6 +170,7 @@ async function binaryParseRefusal(
   try {
     const result = await runOpenspec(threadedArgv(opts.command, threaded, opts.args), {
       cwd: scratch,
+      env: { XDG_DATA_HOME: join(scratch, 'data') },
       expect: { exitCodes: [0, 1] },
     })
     const refused =
