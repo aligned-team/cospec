@@ -12,6 +12,7 @@ import {
 } from '../../../src/commands/install.ts'
 import {
   buildDocument,
+  checkForUpdate,
   compareVersions,
   DEFAULT_REGISTRY_URL,
   describeWrapped,
@@ -24,6 +25,8 @@ import {
   renderText,
   upgradeCommand,
 } from '../../../src/commands/version.ts'
+import { commandRow } from '../../../src/core/command-table.ts'
+import { OPT_OUT_NAMES, optOutCases } from '../../fixtures/opt-out-matrix.ts'
 
 const COMPILED: InstallProbe = {
   compiled: true,
@@ -108,6 +111,55 @@ describe('registryUrl', () => {
   test('COSPEC_NO_UPDATE_CHECK disables it', () => {
     expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: '1' })).toBeNull()
     expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: '0' })).toBe(DEFAULT_REGISTRY_URL)
+  })
+  // OpenSpec 1.17.0's `isCheckEnabled` turns the check off for any defined
+  // OPENSPEC_NO_UPDATE_CHECK, `0` and the empty string included; cospec's own COSPEC_ spelling is
+  // off for those two (core/opt-out.ts).
+  test.each(['1', 'true', 'yes', '0', '', '2', ' 1'])(
+    'OPENSPEC_NO_UPDATE_CHECK=%p disables it, as it does in OpenSpec',
+    (value) => {
+      expect(registryUrl({ OPENSPEC_NO_UPDATE_CHECK: value })).toBeNull()
+    },
+  )
+  test.each(['0', ''])('COSPEC_NO_UPDATE_CHECK=%p leaves the check on', (value) => {
+    expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: value })).toBe(DEFAULT_REGISTRY_URL)
+  })
+  test('a value off under one prefix never overrides an on under the other', () => {
+    expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: '0', OPENSPEC_NO_UPDATE_CHECK: '1' })).toBeNull()
+    expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: '1', OPENSPEC_NO_UPDATE_CHECK: '0' })).toBeNull()
+    expect(registryUrl({ COSPEC_NO_UPDATE_CHECK: '0', OPENSPEC_NO_UPDATE_CHECK: '0' })).toBeNull()
+  })
+  test('checkForUpdate asks nobody when OPENSPEC_NO_UPDATE_CHECK is set', async () => {
+    const out = await checkForUpdate('1.0.0', {
+      OPENSPEC_NO_UPDATE_CHECK: '1',
+      COSPEC_REGISTRY_URL: 'http://127.0.0.1:9/never-asked',
+    })
+    expect(out).toEqual({ status: 'disabled', latest: null })
+  })
+  test('goes through the opt-out reader: every cell of the matrix agrees with it', async () => {
+    const { optOut } = (await import('../../../src/core/opt-out.ts')) as {
+      optOut: (env: Record<string, string | undefined>, name: string) => boolean
+    }
+    const wrong: string[] = []
+    for (const c of optOutCases('NO_UPDATE_CHECK')) {
+      const url = registryUrl(c.env)
+      if ((url === null) !== c.on || (url === null) !== optOut(c.env, 'NO_UPDATE_CHECK'))
+        wrong.push(
+          `${c.label}: registryUrl gave ${String(url)}, wanted ${c.on ? 'null' : 'the registry'}`,
+        )
+    }
+    expect(wrong).toEqual([])
+  })
+  test('the other two switches do not disable the version check', () => {
+    for (const name of OPT_OUT_NAMES.filter((n) => n !== 'NO_UPDATE_CHECK'))
+      expect(registryUrl({ [`COSPEC_${name}`]: '1', [`OPENSPEC_${name}`]: '1' })).toBe(
+        DEFAULT_REGISTRY_URL,
+      )
+  })
+  test('the --check description names both spellings', () => {
+    const flag = commandRow('version')?.flags.find((f) => f.name === '--check')
+    expect(flag?.description).toContain('COSPEC_NO_UPDATE_CHECK')
+    expect(flag?.description).toContain('OPENSPEC_NO_UPDATE_CHECK')
   })
   test('an override must be https, or http to this machine, with no user part', () => {
     expect(registryUrl({ COSPEC_REGISTRY_URL: 'https://mirror.example/x' })).toBe(

@@ -199,6 +199,15 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/core/command-table.test.ts': { reads: ['apps/cli/src/commands/*.ts'] },
   'test/unit/core/scenario-gate.test.ts': { reads: ['apps/cli/src/commands/*.ts'] },
   'test/unit/docs/table-shape.test.ts': { reads: ['docs/**/*.md', 'apps/docs/**/*.md'] },
+  'test/unit/docs/opt-out-docs.test.ts': { reads: ['apps/docs/**/*.md'] },
+  'test/unit/core/opt-out-readers.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
+  'test/unit/install-ps1-ci.test.ts': {
+    reads: [
+      'scripts/install/install.ps1',
+      '.github/workflows/ci.yml',
+      '.github/workflows/release.yml',
+    ],
+  },
   'test/unit/harness-render.test.ts': {
     reads: ['apps/cli/test/unit/__golden__/harness-render/**'],
   },

@@ -1087,7 +1087,7 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       upstream({
         name: '--check',
         description:
-          'Check the npm registry for a newer cospec (COSPEC_NO_UPDATE_CHECK=1 disables)',
+          'Check the npm registry for a newer cospec (COSPEC_NO_UPDATE_CHECK=1 or OPENSPEC_NO_UPDATE_CHECK=1 disables)',
       }),
     ],
   },

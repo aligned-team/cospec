@@ -29,6 +29,7 @@ import {
   resolveTarget,
   uninstallCompletion,
 } from '../../../src/core/completions/install.ts'
+import { optOutCases } from '../../fixtures/opt-out-matrix.ts'
 
 const homes: string[] = []
 
@@ -393,6 +394,118 @@ describe('installCompletion: scripts, rc files, backups', () => {
       ])
       expect(result.rc[0]!.block.length).toBeGreaterThan(0)
     }
+  })
+
+  // `OPENSPEC_NO_AUTO_CONFIG` is OpenSpec 1.17.0's rule: exactly `1`. The binary's bash and zsh
+  // installers read it; its PowerShell installer does not, but cospec applies it to PowerShell too,
+  // as it always did (a superset, never less protection). `COSPEC_NO_AUTO_CONFIG` is cospec's own
+  // rule (set, non-empty, not `0`). Both cover every shell. See core/opt-out.ts.
+  test('COSPEC_NO_AUTO_CONFIG=1, true or yes leaves every rc file alone, on every shell', () => {
+    for (const value of ['1', 'true', 'yes'])
+      for (const shell of ['zsh', 'bash', 'powershell'] as const) {
+        const home = mkHome()
+        const env = { COSPEC_NO_AUTO_CONFIG: value, PROFILE: join(home, 'profile.ps1') }
+        const target = resolveTarget(shell, ctx(home, env))
+        const result = installCompletion(shell, SCRIPT, ctx(home, env))
+        expect(existsSync(target.scriptPath), `${value} ${shell}`).toBe(true)
+        expect(existsSync(target.rcFiles[0]!), `${value} ${shell}`).toBe(false)
+        expect(result.rc).toEqual([
+          expect.objectContaining({ path: target.rcFiles[0], status: 'disabled' }),
+        ])
+      }
+  })
+
+  test('OPENSPEC_NO_AUTO_CONFIG=1 leaves every rc file alone on every shell, PowerShell included, as on main', () => {
+    for (const shell of ['zsh', 'bash', 'powershell'] as const) {
+      const home = mkHome()
+      const env = { OPENSPEC_NO_AUTO_CONFIG: '1', PROFILE: join(home, 'profile.ps1') }
+      const target = resolveTarget(shell, ctx(home, env))
+      const result = installCompletion(shell, SCRIPT, ctx(home, env))
+      expect(existsSync(target.scriptPath), shell).toBe(true)
+      expect(existsSync(target.rcFiles[0]!), shell).toBe(false)
+      expect(result.rc[0]!.status, shell).toBe('disabled')
+    }
+  })
+
+  test('the PowerShell profile stays untouched when either prefix is on, beside any value of the other', () => {
+    for (const env of [
+      { COSPEC_NO_AUTO_CONFIG: '1' },
+      { COSPEC_NO_AUTO_CONFIG: '1', OPENSPEC_NO_AUTO_CONFIG: '0' },
+      { COSPEC_NO_AUTO_CONFIG: '0', OPENSPEC_NO_AUTO_CONFIG: '1' },
+      { COSPEC_NO_AUTO_CONFIG: '', OPENSPEC_NO_AUTO_CONFIG: '1' },
+    ]) {
+      const home = mkHome()
+      const full = { ...env, PROFILE: join(home, 'profile.ps1') }
+      const result = installCompletion('powershell', SCRIPT, ctx(home, full))
+      expect(result.rc[0]!.status, JSON.stringify(env)).toBe('disabled')
+    }
+  })
+
+  test.each(['true', 'yes', 'false', ' 1', '2', '0', ''])(
+    'OPENSPEC_NO_AUTO_CONFIG=%p is not the exact 1 and still edits the rc file',
+    (value) => {
+      for (const shell of ['zsh', 'bash', 'powershell'] as const) {
+        const home = mkHome()
+        const env = { OPENSPEC_NO_AUTO_CONFIG: value, PROFILE: join(home, 'profile.ps1') }
+        const target = resolveTarget(shell, ctx(home, env))
+        const result = installCompletion(shell, SCRIPT, ctx(home, env))
+        expect(existsSync(target.rcFiles[0]!), `${shell} ${JSON.stringify(value)}`).toBe(true)
+        expect(result.rc[0]!.status).not.toBe('disabled')
+      }
+    },
+  )
+
+  test.each(['0', ''])('COSPEC_NO_AUTO_CONFIG=%p still edits the rc file', (value) => {
+    const home = mkHome()
+    const env = { COSPEC_NO_AUTO_CONFIG: value }
+    const target = resolveTarget('zsh', ctx(home, env))
+    const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+    expect(existsSync(target.rcFiles[0]!), JSON.stringify(value)).toBe(true)
+    expect(result.rc[0]!.status).not.toBe('disabled')
+  })
+
+  test('a value off under one prefix never overrides an on under the other', () => {
+    for (const env of [
+      { COSPEC_NO_AUTO_CONFIG: '0', OPENSPEC_NO_AUTO_CONFIG: '1' },
+      { COSPEC_NO_AUTO_CONFIG: '1', OPENSPEC_NO_AUTO_CONFIG: '0' },
+    ]) {
+      const home = mkHome()
+      const result = installCompletion('zsh', SCRIPT, ctx(home, env))
+      expect(result.rc[0]!.status).toBe('disabled')
+    }
+  })
+
+  test('every cell of the matrix agrees with the tables, on zsh, bash and PowerShell alike', () => {
+    const wrong: string[] = []
+    for (const c of optOutCases('NO_AUTO_CONFIG')) {
+      for (const shell of ['zsh', 'bash', 'powershell'] as const) {
+        const home = mkHome()
+        const env = { ...c.env, PROFILE: join(home, 'profile.ps1') }
+        const result = installCompletion(shell, SCRIPT, ctx(home, env))
+        const disabled = result.rc[0]!.status === 'disabled'
+        const wanted = c.on
+        if (disabled !== wanted)
+          wrong.push(
+            `${shell} ${c.label}: rc ${result.rc[0]!.status}, wanted ${wanted ? 'disabled' : 'edited'}`,
+          )
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  test('the other two switches do not stop the rc edit', () => {
+    const home = mkHome()
+    const result = installCompletion(
+      'zsh',
+      SCRIPT,
+      ctx(home, {
+        COSPEC_NO_COMPLETIONS: '1',
+        OPENSPEC_NO_COMPLETIONS: '1',
+        COSPEC_NO_UPDATE_CHECK: '1',
+        OPENSPEC_NO_UPDATE_CHECK: '1',
+      }),
+    )
+    expect(result.rc[0]!.status).not.toBe('disabled')
   })
 
   test('an unwritable script directory fails with a CompletionInstallError, rc untouched', () => {

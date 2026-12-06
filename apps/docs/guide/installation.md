@@ -65,9 +65,10 @@ directory to your user `PATH` unless `COSPEC_NO_MODIFY_PATH=1`; open a new
 terminal to pick it up.
 
 `install.sh` is POSIX `sh` and needs `curl` or `wget`, `tar`, and `sha256sum` or
-`shasum`. `install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. On
-Apple silicon, a shell running under Rosetta still gets the native arm64 binary,
-and on Windows on Arm an emulated x64 PowerShell still gets the arm64 one.
+`shasum`. `install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7 (CI
+installs under both). On Apple silicon, a shell running under Rosetta still gets
+the native arm64 binary, and on Windows on Arm an emulated x64 PowerShell still
+gets the arm64 one.
 
 To read the script before running it, download it, inspect it, then run it:
 
@@ -294,9 +295,33 @@ Paths are derived from your home directory, not from `ZDOTDIR` or
 `compinit` lines to `$ZDOTDIR/.zshrc` yourself, pointing at the script's
 directory.
 
-Set `OPENSPEC_NO_AUTO_CONFIG=1` to keep `install` from editing any rc file on
-zsh, bash or PowerShell. It still writes the script and prints the lines to add
-by hand. Fish is unaffected, since it never edits an rc file.
+Set `COSPEC_NO_AUTO_CONFIG=1` to keep `install` from editing any rc file on zsh,
+bash or PowerShell. It still writes the script and prints the lines to add by
+hand. Fish is unaffected, since it never edits an rc file. The
+`OPENSPEC_NO_AUTO_CONFIG` spelling is accepted too and stops the edit on the
+same three shells. OpenSpec's own PowerShell installer does not read it, so
+there cospec protects your profile where OpenSpec would edit it. See
+[Opt-out switches](#opt-out-switches) for what values count.
+
+### Opt-out switches
+
+Three switches turn off a cospec behavior: `NO_UPDATE_CHECK` (the registry
+request of [`version --check`](/reference/commands)), `NO_AUTO_CONFIG` (the rc
+edit above) and `NO_COMPLETIONS` (the completion tip below). Each is accepted as
+`COSPEC_<NAME>` and as `OPENSPEC_<NAME>`, and the two spellings follow two
+rules. Either spelling being on turns the switch on, so a value that leaves one
+off never overrides the other.
+
+- **`OPENSPEC_<NAME>` behaves as it does in OpenSpec 1.17.0**, so an export you
+  already have for OpenSpec behaves unchanged. `OPENSPEC_NO_UPDATE_CHECK` is on
+  for any value that is set, `0` and the empty string included.
+  `OPENSPEC_NO_AUTO_CONFIG` and `OPENSPEC_NO_COMPLETIONS` are on only for
+  exactly `1`: `true`, `yes`, ` 1` and `2` leave them off. One difference:
+  OpenSpec's PowerShell installer ignores `OPENSPEC_NO_AUTO_CONFIG`, and cospec
+  applies it to the PowerShell profile as well, as it always has.
+- **`COSPEC_<NAME>` is on when its value is set, non-empty and not `0`**, for
+  all three. Any such value turns it on, `false` and `no` included, while `0` or
+  an empty value leaves it off.
 
 ### The completion tip
 
@@ -314,7 +339,8 @@ else `~/.config`), so it never repeats, and OpenSpec reads the same flag. It is
 not shown when:
 
 - `CI` is set to anything other than `''`, `false`, `0`, `no` or `off`, or
-  `OPENSPEC_NO_COMPLETIONS` is exactly `1`;
+  `COSPEC_NO_COMPLETIONS` or `OPENSPEC_NO_COMPLETIONS` is on (see
+  [Opt-out switches](#opt-out-switches));
 - the command is `--help`, `help`, `--json`, `completion`, a hidden command, or
   the hidden `__complete`;
 - the run ended in a parse refusal (an unknown option, a missing value or

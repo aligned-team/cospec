@@ -15,6 +15,8 @@
 import { copyFileSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { optOut } from '../opt-out.ts'
+
 export const INSTALL_SHELLS = ['bash', 'zsh', 'fish', 'powershell'] as const
 export type InstallShell = (typeof INSTALL_SHELLS)[number]
 
@@ -490,7 +492,9 @@ export function installCompletion(
   }
 
   const block = TARGETS[shell].rcBlock(scriptPath)
-  const noAutoConfig = ctx.env.OPENSPEC_NO_AUTO_CONFIG === '1'
+  // Every shell cospec wires honours both spellings, PowerShell included, although the binary's
+  // PowerShell installer makes no `NO_AUTO_CONFIG` check: cospec protects more, never less.
+  const noAutoConfig = optOut(ctx.env, 'NO_AUTO_CONFIG')
   const rc: RcOutcome[] = target.rcFiles.map((path): RcOutcome => {
     if (noAutoConfig) return { path, status: 'disabled', block }
     try {

@@ -307,6 +307,24 @@ checked cell by cell against the pinned dist by
 `test/contract/optional-workflow-differential.test.ts`, and must stay green on a
 pin bump.
 
+**Opt-out switches have one reader** — `NO_UPDATE_CHECK`, `NO_AUTO_CONFIG` and
+`NO_COMPLETIONS` are each accepted as `COSPEC_<NAME>` and `OPENSPEC_<NAME>`, and
+only `optOut` in `core/opt-out.ts` reads them, either spelling being on turning
+the switch on. The spellings have two rules: `OPENSPEC_<NAME>` has exactly the
+effect the pinned binary gives the value (`NO_UPDATE_CHECK` on for any defined
+value, `0` and empty included; `NO_AUTO_CONFIG` and `NO_COMPLETIONS` on for
+exactly `1`; one deliberate superset: the binary's PowerShell installer ignores
+`NO_AUTO_CONFIG` and cospec's `install` still honours both spellings there, as
+on every shell it wires, so no switch protects less than before), so a migrating
+user's environment behaves unchanged; `COSPEC_<NAME>` is on when set, non-empty
+and not `0`. Add no second reader or per-switch rule:
+`test/unit/core/opt-out-readers.test.ts` fails on any `src` file that names one
+of the six variables in code outside the `WRAPPED_ENV` writes and the
+`version --check` flag description. The same test runs the three consumers over
+a recording environment and fails any read of a switch key from outside the
+reader, which catches a name built at runtime. Docs state the rules once, on the
+page that owns each switch (`test/unit/docs/opt-out-docs.test.ts`).
+
 **Never bypass hk** — hooks are managed by hk (jdx/hk) via mise. If a hook
 fails, fix the root cause; never use `--no-verify`, `pre-commit`, or raw
 `.git/hooks/` scripts.
