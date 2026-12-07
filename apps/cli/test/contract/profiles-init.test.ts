@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { parse } from 'yaml'
 
 import { adapterFor, commandPath, skillPath } from '../../src/harness/adapters.ts'
+import { releasedBlock } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec, hashTree } from '../fixtures/support.ts'
 import {
   ALL_IDS,
@@ -946,7 +947,9 @@ describe('init: OpenSpec blocks in root-level config files', () => {
     'AGENTS.md',
     'QWEN.md',
   ]
-  const BLOCK = `${START}\nOpenSpec instructions\n${END}\n`
+  // The block 0.23.0 wrote, byte for byte, so it is an unedited release's.
+  const RELEASED = releasedBlock()
+  const BLOCK = `${RELEASED}\n`
 
   const plant =
     (files: Record<string, string>) =>
@@ -1007,8 +1010,8 @@ describe('init: OpenSpec blocks in root-level config files', () => {
   }, 60_000)
 
   test('line endings and blank-line collapsing come out as the binary leaves them', async () => {
-    const crlf = `a\r\n\r\n\r\n\r\n${START}\r\nx\r\n${END}\r\nb\r\n`
-    const lf = `a\n\n\n\n${START}\nx\n${END}\n\n\nb\n`
+    const crlf = `a\r\n\r\n\r\n\r\n${RELEASED.replaceAll('\n', '\r\n')}\r\nb\r\n`
+    const lf = `a\n\n\n\n${RELEASED}\n\n\nb\n`
     const { ours, theirs } = await strippedBoth({ 'QWEN.md': crlf, 'QODER.md': lf })
     expect(ours).toEqual(theirs)
     expect(ours['QWEN.md']).toBe('a\r\n\r\nb\r\n')

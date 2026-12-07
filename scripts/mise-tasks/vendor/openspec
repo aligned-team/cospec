@@ -10,6 +10,11 @@
 # so the redistributed openspec code carries its required copyright/permission
 # notice).
 #
+# It also regenerates the released-output fingerprint table the leftover cleanup judges
+# "unedited release output" by (apps/cli/src/harness/released-fingerprints.ts — the pinned
+# openspec's own arrays, vendored verbatim by released-fingerprints.ts beside this script),
+# and drift-checks it byte for byte.
+#
 # The bundle is one platform-independent JS file produced with
 # `bun build --target=bun --minify` from the pinned openspec's bin entry (via
 # openspec-bundle.ts, which keeps the bundle to one CLI run). It is
@@ -20,8 +25,9 @@
 #
 # Usage:
 #   scripts/mise-tasks/vendor/openspec            regenerate the vendored bundle
-#   scripts/mise-tasks/vendor/openspec --check    fail if the committed bundle
-#                                                  drifts from a fresh build
+#   scripts/mise-tasks/vendor/openspec --check    fail if the committed bundle, notices
+#                                                  or released-output table drift from a
+#                                                  fresh build
 #
 # The bundle is byte-deterministic for a given openspec version + bun version;
 # the `--check` mode rebuilds to a temp file and diffs, mirroring
@@ -38,6 +44,8 @@ CLI_DIR="${ROOT}/apps/cli"
 OUT="${CLI_DIR}/src/vendor/openspec.bundle.js.tpl"
 NOTICES="${CLI_DIR}/THIRD-PARTY-LICENSES.md"
 NOTICES_GEN="${ROOT}/scripts/mise-tasks/vendor/third-party-notices.ts"
+TABLE="${CLI_DIR}/src/harness/released-fingerprints.ts"
+TABLE_GEN="${ROOT}/scripts/mise-tasks/vendor/released-fingerprints.ts"
 
 # Resolve the pinned openspec package dir by path (not $PATH), from apps/cli so
 # the workspace node_modules is on the resolution base.
@@ -75,11 +83,19 @@ if [[ "${CHECK}" == 1 ]]; then
     echo "Run 'mise run vendor:openspec' and commit the result." >&2
     exit 1
   fi
-  echo "vendor:openspec: bundle and third-party notices up to date."
+  bun run "${TABLE_GEN}" "${TMP}/released-fingerprints.ts"
+  if ! cmp -s "${TMP}/released-fingerprints.ts" "${TABLE}"; then
+    echo "vendor:openspec: committed released-fingerprints.ts drifts from the pinned openspec's table." >&2
+    echo "Run 'mise run vendor:openspec' and commit the result." >&2
+    exit 1
+  fi
+  echo "vendor:openspec: bundle, third-party notices and released-output table up to date."
 else
   mkdir -p "$(dirname "${OUT}")"
   build "${OUT}"
   bun run "${NOTICES_GEN}" > "${NOTICES}"
+  bun run "${TABLE_GEN}" "${TABLE}"
   echo "vendor:openspec: wrote ${OUT} ($(wc -c < "${OUT}" | tr -d ' ') bytes)"
   echo "vendor:openspec: wrote ${NOTICES} ($(grep -c '^## ' "${NOTICES}") packages)"
+  echo "vendor:openspec: wrote ${TABLE} ($(wc -l < "${TABLE}" | tr -d ' ') lines)"
 fi

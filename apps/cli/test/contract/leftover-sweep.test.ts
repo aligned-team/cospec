@@ -178,3 +178,41 @@ describe('a marker-less file at a files-type legacy pattern', () => {
     ).toEqual([])
   }, 120_000)
 })
+
+// S14: over the binary's own output with one copy edited, doctor's `opsx-leftover` is what
+// `init --remove-opsx` removes and `opsx-leftover-kept` is the edited copy it keeps.
+describe("doctor and init classify the binary's output with an edited copy alike", () => {
+  test('claude: the edited skill is kept in both, every other file is removable in both', async () => {
+    const upstream = await upstreamProject('claude')
+    const project = upstream.project
+    const wrote = toolFiles(project)
+    const editedRel = '.claude/skills/openspec-propose/SKILL.md'
+    expect(wrote).toContain(editedRel)
+    writeFileSync(
+      join(project, editedRel),
+      `${readFileSync(join(project, editedRel), 'utf8')}\nMine.\n`,
+    )
+    const env = oracleEnv(mkTempRepo())
+
+    const doctor = await cospec(['doctor', '--json'], { cwd: project, env })
+    const findings = (JSON.parse(doctor.stdout) as DoctorJson).findings
+    const named = (check: string): string[] =>
+      findings
+        .filter((f) => f.check === check)
+        .map((f) => /: (\S+?)(?: —|;|$)/.exec(f.message)?.[1] ?? '')
+        .toSorted()
+
+    const run = await cospec(['init', '--harness', 'claude', '--no-gate', '--json'], {
+      cwd: project,
+      env,
+    })
+    expect(run.exitCode).toBe(0)
+    const { opsx } = JSON.parse(run.stdout) as {
+      opsx: { removable: { path: string }[]; kept: { path: string; reason: string }[] }
+    }
+    expect(named('opsx-leftover')).toEqual(opsx.removable.map((r) => r.path).toSorted())
+    expect(named('opsx-leftover-kept')).toEqual(opsx.kept.map((k) => k.path).toSorted())
+    expect(named('opsx-leftover-kept')).toEqual([editedRel])
+    expect(named('opsx-leftover')).toEqual(wrote.filter((f) => f !== editedRel).toSorted())
+  }, 120_000)
+})

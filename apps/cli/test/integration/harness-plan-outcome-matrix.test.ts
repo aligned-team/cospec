@@ -22,6 +22,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll } from '../fixtures/support.ts'
 import {
   CAN_LOCK,
@@ -261,7 +262,7 @@ describe('a plan names what every class of file would do, beside the failure tha
       const p = project()
       await init(p, 'codex')
       const legacy = '.codex/skills/openspec-propose/SKILL.md'
-      write(p.dir, legacy, '---\nname: openspec-propose\n---\nRun `openspec list --json`.\n')
+      write(p.dir, legacy, releasedOpsx('.agents/skills/openspec-propose/SKILL.md'))
       chmodSync(join(p.dir, legacy, '..'), 0o555)
       try {
         await expectPlanned(
@@ -368,7 +369,7 @@ describe('a manifest that already cannot be written is known before any removal'
     write(
       p.dir,
       '.codex/skills/openspec-propose/SKILL.md',
-      '---\nname: openspec-propose\n---\nRun `openspec list --json`.\n',
+      releasedOpsx('.agents/skills/openspec-propose/SKILL.md'),
     )
     return p
   }

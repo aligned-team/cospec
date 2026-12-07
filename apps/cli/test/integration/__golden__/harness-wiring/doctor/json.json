@@ -16,14 +16,14 @@
     {
       "level": "WARNING",
       "check": "opsx-leftover",
-      "message": "leftover openspec (opsx) file: .claude/commands/cospec/opsx-and-dangling.md — two propose commands confuse agents",
+      "message": "leftover openspec (opsx) file: .agents/skills/openspec-propose/SKILL.md — two propose commands confuse agents",
       "remedy": "run `cospec init --remove-opsx` to delete provably openspec-generated files"
     },
     {
       "level": "WARNING",
-      "check": "opsx-leftover",
-      "message": "leftover openspec (opsx) file: .agents/skills/openspec-propose/SKILL.md — two propose commands confuse agents",
-      "remedy": "run `cospec init --remove-opsx` to delete provably openspec-generated files"
+      "check": "opsx-leftover-kept",
+      "message": "edited openspec (opsx) file: .claude/commands/cospec/opsx-and-dangling.md — it differs from every file OpenSpec 0.12.0–1.17.0 generated",
+      "remedy": "move anything worth keeping into the matching cospec skill or command, then delete it by hand (cospec init --remove-opsx keeps it)"
     },
     {
       "level": "WARNING",

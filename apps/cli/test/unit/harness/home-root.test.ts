@@ -1,12 +1,19 @@
 // The home directory a home-relative skills root resolves against, and the containment rule for
 // removing a skill there (tool-matrix design decision 8).
 
-import { describe, expect, test } from 'bun:test'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { resolveContainedPath } from '../../../src/core/managed-files.ts'
-import { resolveHomeDir } from '../../../src/harness/home-root.ts'
+import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from '../../../src/harness/adapters.ts'
+import {
+  hasHomeSkillEvidence,
+  homeSkillsDir,
+  resolveHomeDir,
+} from '../../../src/harness/home-root.ts'
 
 describe('resolveHomeDir', () => {
   test('USERPROFILE wins over HOME', () => {
@@ -55,3 +62,50 @@ describe('resolveContainedPath with an absolute root', () => {
     expect(contain('.claude/skills/x/SKILL.md')).toBe('/project/.claude/skills/x/SKILL.md')
   })
 })
+
+// edit-aware-leftover-cleanup, design U: `init` and `update` ask for evidence before they write
+// anything, so a skill that cannot be read must not be answered for (it would let them write what
+// the scan before edit-aware cleanup never let them write); it propagates, whoever wrote it.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'hasHomeSkillEvidence with a skill it cannot read',
+  () => {
+    const table: readonly HarnessAdapter[] = HARNESS_TABLE
+    const MINIMAX = table.find((r) => r.globalSkillsDir !== undefined)!
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+    let home: string
+    beforeEach(() => {
+      home = realpathSync(mkdtempSync(join(tmpdir(), 'cospec-home-evidence-')))
+      process.env.HOME = home
+      process.env.USERPROFILE = home
+    })
+    afterEach(() => {
+      process.env.HOME = saved.HOME
+      process.env.USERPROFILE = saved.USERPROFILE
+      spawnSync('chmod', ['-R', 'u+rwx', home])
+      rmSync(home, { recursive: true, force: true })
+    })
+    const plant = (name: string): string => {
+      const file = join(homeSkillsDir(MINIMAX)!, name, SKILL_FILE)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `---\nname: ${name}\nmetadata:\n  author: openspec\n---\n`)
+      chmodSync(file, 0o000)
+      return file
+    }
+
+    for (const name of ['openspec-explore', 'cospec-explore']) {
+      test(`${name}: the failure propagates, for either author asked`, () => {
+        plant(name)
+        expect(() => hasHomeSkillEvidence(MINIMAX, ['cospec', 'openspec'])).toThrow(/EACCES/)
+        expect(() => hasHomeSkillEvidence(MINIMAX, ['cospec'])).toThrow(/EACCES/)
+      })
+    }
+
+    test("one of cospec's own skills found first answers before the unreadable one is read", () => {
+      const own = join(homeSkillsDir(MINIMAX)!, 'cospec-explore', SKILL_FILE)
+      mkdirSync(dirname(own), { recursive: true })
+      writeFileSync(own, '---\nname: cospec-explore\nmetadata:\n  author: cospec\n---\n')
+      plant('openspec-explore')
+      expect(hasHomeSkillEvidence(MINIMAX, ['cospec'])).toBe(true)
+    })
+  },
+)

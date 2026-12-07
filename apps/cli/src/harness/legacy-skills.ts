@@ -26,10 +26,11 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  type Stats,
 } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 
+import { IsolatedFailure } from '../core/errno.ts'
 import {
   computeContentHash,
   MANAGED_AUTHOR,
@@ -37,6 +38,9 @@ import {
   type WriteResult,
 } from '../core/managed-files.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from './adapters.ts'
+import { dropLegacyCopy } from './leftover-remove.ts'
+import { legacyMoveFiles } from './legacy-move-files.ts'
+import { isRedundantCopy } from './released-output.ts'
 import {
   OutsideProjectError,
   probeRemove,
@@ -191,41 +195,6 @@ function readManagedMeta(text: string): ManagedMeta {
 // file under the old root stays. The files moved are OpenSpec's, not cospec's: the leftover
 // scan reports them at their new location afterwards, and `--remove-opsx` removes them.
 
-/** Upstream's `WORKFLOW_TO_SKILL_DIR` values: the skill dirs OpenSpec writes. */
-export const OPENSPEC_SKILL_DIRS = [
-  'openspec-explore',
-  'openspec-new-change',
-  'openspec-continue-change',
-  'openspec-apply-change',
-  'openspec-update-change',
-  'openspec-ff-change',
-  'openspec-sync-specs',
-  'openspec-archive-change',
-  'openspec-bulk-archive-change',
-  'openspec-verify-change',
-  'openspec-onboard',
-  'openspec-propose',
-] as const
-
-/** Upstream's `COMMAND_IDS`, index for index the workflow of `OPENSPEC_SKILL_DIRS`. */
-const OPENSPEC_COMMAND_IDS = [
-  'explore',
-  'new',
-  'continue',
-  'apply',
-  'update',
-  'ff',
-  'sync',
-  'archive',
-  'bulk-archive',
-  'verify',
-  'onboard',
-  'propose',
-] as const
-
-/** cospec's command id for an upstream one (cospec spells `sync` as `sync-specs`). */
-const cospecCommandId = (id: string): string => (id === 'sync' ? 'sync-specs' : id)
-
 export type LegacyMoveTiming = 'before-generation' | 'after-generation'
 
 /** One file a legacy-root move handled, repo-relative. */
@@ -233,10 +202,11 @@ export interface LegacyMoveEntry {
   path: string
   /**
    * `moved` to `to`; `removed` because `to` already held the same file; `preserved-modified`
-   * because `to` holds a different one (both kept); `declined` when `update`'s question was
-   * answered no.
+   * because `to` holds a different one (both kept); `preserved-linked` because `to` holds the
+   * same bytes but is a link, or the same file through a hard link (both kept: the binary drops
+   * the copy there); `declined` when `update`'s question was answered no.
    */
-  outcome: 'moved' | 'removed' | 'preserved-modified' | 'declined'
+  outcome: 'moved' | 'removed' | 'preserved-modified' | 'preserved-linked' | 'declined'
   to: string
 }
 
@@ -253,6 +223,8 @@ export interface LegacyToolMove {
   commandFiles: number
   /** OpenSpec files left under the legacy root because the destination differs. */
   keptInPlace: number
+  /** OpenSpec files left under the legacy root because the destination is a link (cospec's own). */
+  linkedInPlace: number
   declined: boolean
   entries: LegacyMoveEntry[]
 }
@@ -261,6 +233,11 @@ export interface LegacyMoveOptions {
   timing: LegacyMoveTiming
   /** Restrict to these rows. Absent: every row, and when applying only roots needing no consent. */
   toolIds?: readonly string[]
+  /**
+   * Only the roots that need consent: the ones an applying call without `toolIds` skips. A run
+   * that made that call first passes it, so no root is handled, or reported, twice.
+   */
+  consentOnly?: boolean
   dryRun: boolean
   /**
    * After generation: the repo-relative paths this run rendered. A legacy file moves only once
@@ -290,6 +267,7 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
       if ((legacy.timing ?? 'before-generation') !== opts.timing) continue
       if (legacy.root === row.skillsDir) continue
       if (!opts.dryRun && opts.toolIds === undefined && legacy.needsConsent) continue
+      if (opts.consentOnly === true && !legacy.needsConsent) continue
       const legacyAbs = join(cwd, legacy.root)
       if (!existsSync(legacyAbs)) continue
       if (!withinProject(cwd, legacyAbs) || !withinProject(cwd, join(cwd, row.skillsDir))) {
@@ -307,16 +285,16 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
         skillDirs: 0,
         commandFiles: 0,
         keptInPlace: 0,
+        linkedInPlace: 0,
         declined: false,
         entries: [],
       }
       const after = opts.timing === 'after-generation'
-      for (const dirName of OPENSPEC_SKILL_DIRS) {
-        const replacement = `${row.skillsDir}/skills/${dirName.replace(/^openspec-/, 'cospec-')}/${SKILL_FILE}`
-        if (after && !(opts.emitted?.has(replacement) ?? false)) continue
+      for (const file of legacyMoveFiles(row, legacy.root)) {
+        if (after && !(opts.emitted?.has(file.replacement) ?? false)) continue
         const entry = moveOne(cwd, {
-          from: `${legacy.root}/skills/${dirName}/${SKILL_FILE}`,
-          to: `${row.skillsDir}/skills/${dirName}/${SKILL_FILE}`,
+          from: file.from,
+          to: file.to,
           dryRun: opts.dryRun,
           probe: opts.probe,
           onFailure: opts.onFailure,
@@ -324,22 +302,8 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
         if (entry === undefined) continue
         move.entries.push(entry)
         if (entry.outcome === 'preserved-modified') move.keptInPlace++
-        else move.skillDirs++
-      }
-      for (const [upstreamPath, cospecPath] of commandPaths(row)) {
-        const legacyPath = swapRoot(upstreamPath, row.skillsDir, legacy.root)
-        if (legacyPath === undefined) continue
-        if (after && !(opts.emitted?.has(cospecPath) ?? false)) continue
-        const entry = moveOne(cwd, {
-          from: legacyPath,
-          to: upstreamPath,
-          dryRun: opts.dryRun,
-          probe: opts.probe,
-          onFailure: opts.onFailure,
-        })
-        if (entry === undefined) continue
-        move.entries.push(entry)
-        if (entry.outcome === 'preserved-modified') move.keptInPlace++
+        else if (entry.outcome === 'preserved-linked') move.linkedInPlace++
+        else if (file.kind === 'skill') move.skillDirs++
         else move.commandFiles++
       }
       if (!opts.dryRun) {
@@ -396,9 +360,7 @@ export function consentLegacyMoves(
         out.push({
           ...found,
           declined: true,
-          entries: found.entries.map((e) =>
-            e.outcome === 'preserved-modified' ? e : { ...e, outcome: 'declined' },
-          ),
+          entries: found.entries.map((e) => (isKeptInPlace(e) ? e : { ...e, outcome: 'declined' })),
         })
         continue
       }
@@ -436,8 +398,23 @@ export function legacyMoveLines(moves: readonly LegacyToolMove[], check: boolean
           `the ${m.from}/ copy once you have kept anything you customized.`,
       )
     }
+    if (m.linkedInPlace > 0) {
+      const n = m.linkedInPlace
+      lines.push(
+        n === 1
+          ? `Left 1 file in ${m.from}/ whose copy in ${m.to}/ is a link, so it was not deleted. ` +
+              `Check where the link leads, then delete the ${m.from}/ copy by hand.`
+          : `Left ${n} files in ${m.from}/ whose copies in ${m.to}/ are links, so they were not ` +
+              `deleted. Check where each link leads, then delete the ${m.from}/ copies by hand.`,
+      )
+    }
   }
   return lines
+}
+
+/** Whether a move left the legacy copy where it was, beside a copy that differs or is a link. */
+export function isKeptInPlace(e: LegacyMoveEntry): boolean {
+  return e.outcome === 'preserved-modified' || e.outcome === 'preserved-linked'
 }
 
 /** The `--json` `migration` entries for legacy-root moves. */
@@ -464,28 +441,6 @@ function consentNotice(m: LegacyToolMove): string {
   return m.consentNotice ?? `${m.from}/ is the former location for this tool; ${m.to}/ is current.`
 }
 
-/**
- * Each upstream command path for a row (`opsx` for `cospec` in its file template, upstream's
- * command ids) beside the cospec path that replaces it.
- */
-function commandPaths(row: HarnessAdapter): [string, string][] {
-  const c = row.commands
-  if (c === undefined) return []
-  const upstreamFile = c.file.replace(/^cospec/, 'opsx')
-  return OPENSPEC_COMMAND_IDS.map((id) => [
-    `${c.dir}/${upstreamFile.replace('{command}', id)}${c.extension}`,
-    `${c.dir}/${c.file.replace('{command}', cospecCommandId(id))}${c.extension}`,
-  ])
-}
-
-/** Upstream's `legacyCommandPath`: undefined when the path does not start at the tool root. */
-function swapRoot(path: string, currentRoot: string, legacyRoot: string): string | undefined {
-  const segments = path.split('/')
-  if (segments[0] !== currentRoot) return undefined
-  segments[0] = legacyRoot
-  return segments.join('/')
-}
-
 function moveOne(
   cwd: string,
   file: { from: string; to: string; dryRun: boolean; probe?: boolean; onFailure?: OnFailure },
@@ -502,25 +457,49 @@ function moveOne(
   if (samePath(source, destination)) return undefined
   let outcome: LegacyMoveEntry['outcome'] = 'moved'
   if (existsSync(destination)) {
-    outcome = equivalent(source, destination) ? 'removed' : 'preserved-modified'
+    // The same bytes behind a link at `to`, or `to` the same file through a hard link: the deleter
+    // never drops a copy then (design R2), so a plan says the copy stays, as the run will.
+    outcome = !equivalent(source, destination)
+      ? 'preserved-modified'
+      : linkedReplacement(source, destination)
+        ? 'preserved-linked'
+        : 'removed'
   }
+  if (outcome === 'preserved-linked') return { path: file.from, outcome, to: file.to }
   if (outcome !== 'preserved-modified') {
-    const done = tryFile(file.from, file.onFailure, () => {
-      if (file.dryRun) {
-        if (!file.probe) return
-        probeRemove(source)
-        if (outcome === 'moved') probeWrite(destination)
-        return
+    if (!file.dryRun && outcome === 'removed') {
+      // OpenSpec's copy, redundant beside the one at `to`: the one deleter of another tool's files
+      // re-reads and re-proves both right before it deletes, so a copy edited since is kept.
+      const dropped = dropLegacyCopy(cwd, file.from, file.to)
+      // Gone since the check: nothing was moved or dropped, so there is nothing to report.
+      if (dropped.outcome === 'gone') return undefined
+      if (dropped.outcome === 'kept') {
+        const kept = linkedReplacement(source, destination)
+          ? 'preserved-linked'
+          : 'preserved-modified'
+        return { path: file.from, outcome: kept, to: file.to }
       }
-      // The file moves, never the directory around it: a user's file beside it stays.
-      if (outcome === 'removed') rmSync(source)
-      else {
+      if (dropped.outcome === 'failed') {
+        const failure = new IsolatedFailure(dropped.error)
+        if (file.onFailure === undefined) throw failure
+        file.onFailure(file.from, failure)
+        return undefined
+      }
+    } else {
+      const done = tryFile(file.from, file.onFailure, () => {
+        if (file.dryRun) {
+          if (!file.probe) return
+          probeRemove(source)
+          if (outcome === 'moved') probeWrite(destination)
+          return
+        }
+        // The file moves, never the directory around it: a user's file beside it stays.
         mkdirSync(dirname(destination), { recursive: true })
         renameSync(source, destination)
-      }
-    })
-    // A plan still says the file would move; its failure is recorded beside it.
-    if (!done && !file.dryRun) return undefined
+      })
+      // A plan still says the file would move; its failure is recorded beside it.
+      if (!done && !file.dryRun) return undefined
+    }
     if (!file.dryRun) {
       const dir = dirname(file.from)
       tryFile(dir, file.onFailure, () => rmdirIfEmpty(dirname(source)))
@@ -529,101 +508,31 @@ function moveOne(
   return { path: file.from, outcome, to: file.to }
 }
 
+/**
+ * Whether the copy at `destination` is a link, or `source` itself under another name (a hard link):
+ * either way `dropLegacyCopy` keeps `source`. A destination that is gone is neither.
+ */
+function linkedReplacement(source: string, destination: string): boolean {
+  let to: Stats
+  try {
+    to = lstatSync(destination)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    throw error
+  }
+  if (to.isSymbolicLink()) return true
+  const from = lstatSync(source)
+  return from.dev === to.dev && from.ino === to.ino
+}
+
 /** Upstream's `classifyManagedFile` equality: the same bytes, or the same generated skill. */
 function equivalent(source: string, destination: string): boolean {
-  const a = readFileSync(source, 'utf8')
-  const b = readFileSync(destination, 'utf8')
-  if (a === b) return true
-  return (
-    basename(source) === SKILL_FILE &&
-    basename(destination) === SKILL_FILE &&
-    legacySkillEquivalent(a, b)
-  )
-}
-
-const GENERATED_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
-
-/** Upstream's `normalizeGeneratedSkill`: line endings, BOM and a generated version. */
-function normalizeGeneratedSkill(content: string): string {
-  const normalized = content.replace(/^﻿/, '').replace(/\r\n/g, '\n')
-  const frontmatter = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(normalized)?.[0]
-  if (frontmatter === undefined) return normalized
-  const versionLine = /^([ \t]*generatedBy:[ \t]*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'#]+))[ \t]*$/m
-  const fm = frontmatter.replace(
-    versionLine,
-    (line, prefix: string, dq?: string, sq?: string, bare?: string) => {
-      const version = dq ?? sq ?? bare
-      return version !== undefined && GENERATED_VERSION.test(version)
-        ? `${prefix}"<generated-version>"`
-        : line
-    },
-  )
-  return fm + normalized.slice(frontmatter.length)
-}
-
-const OPENSPEC_SKILL_NAME_SET = new Set<string>(OPENSPEC_SKILL_DIRS)
-
-/** Upstream's `isLegacyCodexSkillEquivalentToCurrent`. */
-function legacySkillEquivalent(legacy: string, current: string): boolean {
-  const l = normalizeGeneratedSkill(legacy)
-  const c = normalizeGeneratedSkill(current)
-  const asLegacyRefs = c.replace(
-    /\$(openspec-[a-z0-9-]+) \(Codex\) or \/\1 \(other agents\)/g,
-    (match, name: string) => (OPENSPEC_SKILL_NAME_SET.has(name) ? `$${name}` : match),
-  )
-  return l === c || l === asLegacyRefs
+  return isRedundantCopy(source, readFileSync(source), destination, readFileSync(destination))
 }
 
 /** Two paths naming one file once symlinks resolve (`ln -s .devin .windsurf`). */
 function samePath(a: string, b: string): boolean {
   if (!existsSync(a) || !existsSync(b)) return false
   return realpathSync.native(a) === realpathSync.native(b)
-}
-
-// --- global prompts (upstream `LEGACY_GLOBAL_SLASH_COMMAND_PATHS`, design decision 13) -----
-
-/** An OpenSpec prompt outside the project, and the cospec skill that replaces it. */
-export interface GlobalPromptLeftover {
-  /** Absolute. */
-  path: string
-  /** Repo-relative path of the replacement skill; the prompt goes only once it was emitted. */
-  replacement: string
-}
-
-/**
- * Upstream's allowlisted global prompts for each selected row that has them: the twelve
- * `opsx-<workflow>.md` names in the resolved prompts dir, nothing else there. The names and
- * the directory are upstream's rule; content is not read.
- */
-export function findGlobalPromptLeftovers(
-  harnesses: readonly string[],
-  opts: { env?: NodeJS.ProcessEnv; table?: readonly HarnessAdapter[] } = {},
-): GlobalPromptLeftover[] {
-  const table: readonly HarnessAdapter[] = opts.table ?? HARNESS_TABLE
-  const out: GlobalPromptLeftover[] = []
-  for (const row of table) {
-    const prompts = row.legacyGlobalPrompts
-    if (prompts === undefined || row.skillsDir === undefined || !harnesses.includes(row.id)) {
-      continue
-    }
-    const dir = globalPromptDir(prompts, opts.env ?? process.env)
-    for (const [i, id] of OPENSPEC_COMMAND_IDS.entries()) {
-      const path = join(dir, `opsx-${id}.md`)
-      if (!existsSync(path) || !lstatSync(path).isFile()) continue
-      const skillDir = OPENSPEC_SKILL_DIRS[i]!.replace(/^openspec-/, 'cospec-')
-      out.push({ path, replacement: `${row.skillsDir}/skills/${skillDir}/${SKILL_FILE}` })
-    }
-  }
-  return out
-}
-
-/** Upstream's `getCodexPromptDir`, generalised over the row's variable and fallback. */
-function globalPromptDir(
-  prompts: { readonly env: string; readonly fallback: string },
-  env: NodeJS.ProcessEnv,
-): string {
-  const fromEnv = env[prompts.env]?.trim()
-  const home = fromEnv === undefined || fromEnv === '' ? join(homedir(), prompts.fallback) : fromEnv
-  return join(resolve(home), 'prompts')
 }

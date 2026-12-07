@@ -26,11 +26,24 @@ const ISOLATED_WRITE_ERRNOS: ReadonlySet<string> = new Set([
 const STAGING_SUFFIX = /\.cospec-tmp-\d+-\d+|\.tmp-\d+-\d+-[0-9a-z]+/g
 
 /**
+ * A failure whose isolated message was already decided where it arose (the one deleter of another
+ * tool's files answers with a message, not the errno that caused it). Handed to a failure
+ * recorder it is recorded as it says; with no recorder it propagates as an ordinary error.
+ */
+export class IsolatedFailure extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'IsolatedFailure'
+  }
+}
+
+/**
  * The message of a permission or path-type errno failure (tool-matrix design decision 10),
  * naming the generated file rather than the staging file a write went through; undefined
  * for every other error, which the caller must rethrow.
  */
 export function isolatedWriteFailure(error: unknown): string | undefined {
+  if (error instanceof IsolatedFailure) return error.message
   const message = errnoMessage(error)
   if (message === undefined) return undefined
   const { code, syscall } = error as NodeJS.ErrnoException

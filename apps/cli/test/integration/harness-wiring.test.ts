@@ -24,6 +24,7 @@ import {
 import { dirname, join } from 'node:path'
 
 import { computeContentHash } from '../../src/core/managed-files.ts'
+import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec, mkTempRepo, writeFiles } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -282,11 +283,12 @@ describe('doctor findings', () => {
 
     writeFiles(root, {
       // Opsx leftover under the shared `.agents/skills/` root (openspec-authored).
-      '.agents/skills/openspec-propose/SKILL.md':
-        '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: 1.13.1\n---\n\nOpenspec body.\n',
-      // Opsx leftover under `.claude/`, carrying a dangling `/cospec:` reference too.
-      '.claude/commands/cospec/opsx-and-dangling.md':
-        '---\nname: "OPSX: Old Propose"\n---\n\nSee /cospec:not-a-real-workflow for details.\n',
+      '.agents/skills/openspec-propose/SKILL.md': releasedOpsx(
+        '.agents/skills/openspec-propose/SKILL.md',
+      ),
+      // An edited opsx command under `.claude/`: the pinned binary's own `/opsx:propose` with a
+      // dangling `/cospec:` reference added.
+      '.claude/commands/cospec/opsx-and-dangling.md': `${releasedOpsx('.claude/commands/opsx/propose.md')}\nSee /cospec:not-a-real-workflow for details.\n`,
       // An unreconciled `.cospec-new` sidecar.
       '.claude/skills/cospec-propose/SKILL.md.cospec-new': 'stale sidecar body\n',
     })

@@ -90,16 +90,21 @@ import {
 } from '../harness/adapters.ts'
 import { isCopilotCloudPath } from '../harness/copilot-cloud.ts'
 import { homeSkillsDir } from '../harness/home-root.ts'
-import { findLegacyConfigBlocks } from '../harness/legacy-config-blocks.ts'
+import {
+  classifyLeftovers,
+  homeSkillLeftovers,
+  type KeptLeftover,
+  type Leftover,
+} from '../harness/leftover-classify.ts'
 import { residualWorkflowMarker } from '../harness/optional-workflow.ts'
+import { RECOGNIZED_RANGE } from '../harness/released-output.ts'
 import { readWorkflowManifest } from '../harness/render.ts'
-import { isLoopRefusal, isRefusal, walkProjectFiles } from '../harness/scan-walk.ts'
+import { isLoopRefusal, isRefusal, scanReads, walkProjectFiles } from '../harness/scan-walk.ts'
 import {
   profileWorkflows,
   selectWorkflows,
   type WorkflowSelection,
 } from '../harness/workflow-set.ts'
-import { homeSkillLeftovers, leftoverScanFiles, opsxLeftoverFiles } from './init.ts'
 import { detectHarnesses, generate, installedWorkflowIds } from './update.ts'
 
 type Level = 'ERROR' | 'WARNING' | 'INFO'
@@ -617,6 +622,110 @@ async function checkRuleKeys(
   }
 }
 
+const OPSX_REMEDY = 'run `cospec init --remove-opsx` to delete provably openspec-generated files'
+const KEEP_NOTE = '(cospec init --remove-opsx keeps it)'
+
+/** A leftover `init --remove-opsx` would delete or strip. */
+function removableFinding(l: Leftover): Finding {
+  if (l.kind === 'block') {
+    return {
+      level: 'WARNING',
+      check: 'opsx-leftover',
+      message: `leftover openspec marker block in ${l.path}`,
+      remedy: 'run `cospec init --remove-opsx` to strip the block (the file is kept)',
+    }
+  }
+  return {
+    level: 'WARNING',
+    check: 'opsx-leftover',
+    message: `leftover openspec (opsx) file: ${l.path} — two propose commands confuse agents`,
+    // `init` removes a home file only for a selected harness whose replacement it emits.
+    remedy:
+      l.scope === 'home'
+        ? `run \`cospec init --harness ${l.row} --remove-opsx\` to delete it`
+        : OPSX_REMEDY,
+  }
+}
+
+/** A leftover `init --remove-opsx` keeps: the user deletes it by hand, or decides to keep it. */
+function keptFinding(l: KeptLeftover): Finding {
+  const home = l.scope === 'home' ? '; other projects may still use it' : ''
+  const base = { level: 'WARNING', check: 'opsx-leftover-kept' } as const
+  if (l.reason === 'unreadable') {
+    const what =
+      l.kind === 'block'
+        ? 'whether it holds a leftover openspec marker block'
+        : 'whether it is openspec output'
+    return {
+      ...base,
+      message: `${l.path} cannot be read to tell ${what} (${l.error})${home}`,
+      remedy: `fix its permissions, then re-run \`cospec doctor\` ${KEEP_NOTE}`,
+    }
+  }
+  if (l.kind === 'block') {
+    if (l.reason === 'hard-linked') {
+      return {
+        ...base,
+        message: `leftover openspec marker block in ${l.path}, which has another hard link that may be outside the project`,
+        remedy: `delete the lines from <!-- OPENSPEC:START --> to <!-- OPENSPEC:END --> by hand ${KEEP_NOTE}`,
+      }
+    }
+    if (l.reason === 'markers-share-line') {
+      return {
+        ...base,
+        message: `leftover openspec marker block in ${l.path}`,
+        remedy:
+          'remove the OpenSpec markers by hand; they share a line with other text, so no command edits them',
+      }
+    }
+    return {
+      ...base,
+      message: `edited openspec marker block in ${l.path} — it differs from every block OpenSpec ${RECOGNIZED_RANGE} wrote`,
+      remedy:
+        'move anything worth keeping out of the block, then delete the lines from <!-- OPENSPEC:START --> to <!-- OPENSPEC:END --> by hand',
+    }
+  }
+  switch (l.reason) {
+    case 'link-target':
+      return {
+        ...base,
+        message: `openspec (opsx) file the link ${l.link ?? '<link>'} leads to: ${l.path}`,
+        remedy: `replace that link with a copy of what it leads to first, then delete this one by hand ${KEEP_NOTE}`,
+      }
+    case 'unrecognized-path':
+      return {
+        ...base,
+        message: `openspec (opsx) file at a path no OpenSpec release wrote: ${l.path}${home}`,
+        remedy: `delete it by hand if it is a copy you no longer need ${KEEP_NOTE}`,
+      }
+    case 'skills-kept':
+      return {
+        ...base,
+        message: `openspec target marker ${l.path} describes the kept openspec skills beside it`,
+        remedy: `delete it by hand together with those skills, once you no longer need them ${KEEP_NOTE}`,
+      }
+    case 'not-replaced':
+      return {
+        ...base,
+        message: `leftover openspec (opsx) file: ${l.path} — no cospec file replaces it yet${home}`,
+        remedy: `delete it by hand, or run \`cospec init --harness ${l.row ?? '<id>'} --remove-opsx\` once the cospec skill exists ${KEEP_NOTE}`,
+      }
+    default:
+      return {
+        ...base,
+        message: `edited openspec (opsx) file: ${l.path} — it differs from every file OpenSpec ${RECOGNIZED_RANGE} generated${home}`,
+        remedy: `move anything worth keeping into the matching cospec skill or command, then delete it by hand ${KEEP_NOTE}`,
+      }
+  }
+}
+
+/** Home files, then project files, then root config blocks: the order the findings are listed in. */
+const order = (list: readonly Leftover[]): Leftover[] => [
+  ...list.filter((l) => l.scope === 'home'),
+  ...list.filter((l) => l.scope === 'project' && l.kind === 'file'),
+  ...list.filter((l) => l.scope === 'project' && l.kind === 'block'),
+]
+
 export function checkOpsx(
   cwd: string,
   findings: Finding[],
@@ -624,54 +733,43 @@ export function checkOpsx(
 ): void {
   // A home-scoped row's skills dir sits outside the project; it is read here, never written.
   const homeIds = table.filter((row) => homeSkillsDir(row) !== undefined).map((row) => row.id)
-  for (const h of homeSkillLeftovers(homeIds)) {
-    findings.push({
-      level: 'WARNING',
-      check: 'opsx-leftover',
-      message: `leftover openspec (opsx) file: ${h.path} — two propose commands confuse agents`,
-      remedy: 'run `cospec init --remove-opsx` to delete provably openspec-generated files',
-    })
-  }
-  // Provenance-only, the one predicate init's removal uses (DESIGN §2.1/§6.6): flag a file
-  // only when its own content proves openspec wrote it. Path/name conventions alone are not
-  // provenance — never warn on user-authored files.
-  for (const f of opsxLeftoverFiles(leftoverScanFiles(cwd, table), table)) {
-    findings.push({
-      level: 'WARNING',
-      check: 'opsx-leftover',
-      message: `leftover openspec (opsx) file: ${f.relpath} — two propose commands confuse agents`,
-      remedy: 'run `cospec init --remove-opsx` to delete provably openspec-generated files',
-    })
-  }
-  // The block OpenSpec's earlier versions wrote into a root config file: the same consent
-  // removes it, and the file is kept. One whose markers share a line with other text is
-  // reported but not removable, so its remedy is the hand edit.
-  // A root config file that cannot be read is reported, not a crash, as `init` lists it.
-  const unreadableConfig: { path: string; error: string }[] = []
-  const legacyBlocks = findLegacyConfigBlocks(cwd, unreadableConfig)
-  for (const f of unreadableConfig) {
+  // The remedy for a home skill names its harness, and that run writes the cospec skill that
+  // replaces it, so doctor reads each one as already replaced: it is what the remedy removes.
+  // What it cannot read is reported once, by the classification below, which reads the same files.
+  const emitted = new Set(
+    homeSkillLeftovers(homeIds, table, scanReads(false)).map((h) => h.replacement),
+  )
+  // The same classification `init --remove-opsx` acts on (design 6.3): `opsx-leftover` is what
+  // it would delete or strip, `opsx-leftover-kept` what it keeps, an unreadable candidate the scan
+  // never read before among them. A read the scan made before and fails is an ERROR, not a crash,
+  // as `init` lists it (design U). Codex global prompts are not reported here.
+  const unreadable: { path: string; error: string }[] = []
+  const { removable, kept } = classifyLeftovers(cwd, {
+    homeRows: homeIds,
+    emitted,
+    unreadable,
+    globalPrompts: false,
+    table,
+  })
+  for (const f of unreadable) {
+    // A home skill the drift check already could not read is one finding, not two.
+    const reported = findings.some(
+      (x) => x.check === 'unreadable-file' && x.message.startsWith(`${f.path} cannot be `),
+    )
+    if (reported) continue
     findings.push(
       isRefusal(f.error)
         ? refusedPathFinding(f)
         : {
             level: 'ERROR',
             check: 'unreadable-file',
-            message: `${f.path} cannot be read to look for a leftover openspec marker block (${f.error})`,
+            message: `${f.path} cannot be read to look for a leftover openspec file or marker block (${f.error})`,
             remedy: 'fix the permissions on the file or its directory, then re-run `cospec doctor`',
           },
     )
   }
-  for (const block of legacyBlocks) {
-    const removable = block.stripped !== block.text
-    findings.push({
-      level: 'WARNING',
-      check: 'opsx-leftover',
-      message: `leftover openspec marker block in ${block.relpath}`,
-      remedy: removable
-        ? 'run `cospec init --remove-opsx` to strip the block (the file is kept)'
-        : 'remove the OpenSpec markers by hand; they share a line with other text, so no command edits them',
-    })
-  }
+  for (const l of order(removable)) findings.push(removableFinding(l))
+  for (const l of order(kept) as KeptLeftover[]) findings.push(keptFinding(l))
 }
 
 function checkStaleSidecars(cwd: string, findings: Finding[]): void {

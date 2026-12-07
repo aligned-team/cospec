@@ -30,7 +30,7 @@ const allowed = [
   "'store:Manage registered OpenSpec stores'",
   "complete -c cospec -n __fish_use_subcommand -a view -d 'Show the OpenSpec dashboard'",
   "@{ Name = '--tools'; Description = 'OpenSpec''s spelling of --harness (same values)' }",
-  "@{ Name = '--remove-opsx'; Description = 'Delete provably openspec-generated leftover files' }",
+  "@{ Name = '--remove-opsx'; Description = 'Delete leftover OpenSpec files exactly as a release wrote them; keep edited ones' }",
   "Description = 'Store goal metadata in the change''s .openspec.yaml'",
   "'feedback:File feedback about cospec (--upstream files OpenSpec'\\''s)'",
   '# OPENSPEC:START',

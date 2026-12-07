@@ -1,19 +1,22 @@
 // The pre-opsx OpenSpec block in a project-root config file (workflow-profiles design D9),
 // ported from the pinned binary's `core/legacy-cleanup.js` and `utils/file-system.js`. The
 // binary never deletes such a file: it strips the block and writes the rest back, empty when
-// nothing else was there. `init --remove-opsx` (or `--yes`) does the same; without consent the
-// files are only listed.
+// nothing else was there. `init --remove-opsx` (or `--yes`) does the same, through the one
+// deleter (`leftover-remove.ts`, `stripReleasedBlock`); without consent the files are only
+// listed. This module finds and parses blocks and writes nothing.
 
-import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { isolatedWriteFailure } from '../core/errno.ts'
 import { detectLineEnding } from '../core/lines.ts'
 import {
-  assertInsideProject,
   isInsideNestedCheckout,
   isOutsideProject,
-  LinkLoopError,
+  keepIfUnreadable,
+  recordRead,
+  resolvesInsideProject,
+  type ScanReads,
+  scanReads,
 } from './scan-walk.ts'
 
 /** `LEGACY_CONFIG_FILES`, in the binary's order. */
@@ -28,14 +31,23 @@ export const LEGACY_CONFIG_FILES: readonly string[] = [
   'QWEN.md',
 ]
 
-const MARKERS = { start: '<!-- OPENSPEC:START -->', end: '<!-- OPENSPEC:END -->' }
+/** The two markers that bound the block older releases wrote into a root config file. */
+export const OPENSPEC_MARKERS = {
+  start: '<!-- OPENSPEC:START -->',
+  end: '<!-- OPENSPEC:END -->',
+}
 
 /** `hasOpenSpecMarkers`: both markers present anywhere, inline mentions included. */
 export function hasOpenSpecMarkers(content: string): boolean {
-  return content.includes(MARKERS.start) && content.includes(MARKERS.end)
+  return content.includes(OPENSPEC_MARKERS.start) && content.includes(OPENSPEC_MARKERS.end)
 }
 
-function isMarkerOnOwnLine(content: string, markerIndex: number, markerLength: number): boolean {
+/** Whether only blanks (and a stray CR) share the marker's line. */
+export function isMarkerOnOwnLine(
+  content: string,
+  markerIndex: number,
+  markerLength: number,
+): boolean {
   let left = markerIndex - 1
   while (left >= 0 && content[left] !== '\n') {
     const char = content[left]
@@ -51,7 +63,8 @@ function isMarkerOnOwnLine(content: string, markerIndex: number, markerLength: n
   return true
 }
 
-function findMarkerIndex(content: string, marker: string, fromIndex = 0): number {
+/** The first own-line occurrence of `marker` at or after `fromIndex`, or -1. */
+export function findMarkerIndex(content: string, marker: string, fromIndex = 0): number {
   let current = content.indexOf(marker, fromIndex)
   while (current !== -1) {
     if (isMarkerOnOwnLine(content, current, marker.length)) return current
@@ -67,15 +80,15 @@ function findMarkerIndex(content: string, marker: string, fromIndex = 0): number
  * file's dominant one, so a CRLF file stays CRLF. A file that is only the block becomes empty.
  */
 export function removeMarkerBlock(content: string): string {
-  const startIndex = findMarkerIndex(content, MARKERS.start)
+  const startIndex = findMarkerIndex(content, OPENSPEC_MARKERS.start)
   const endIndex =
     startIndex !== -1
-      ? findMarkerIndex(content, MARKERS.end, startIndex + MARKERS.start.length)
-      : findMarkerIndex(content, MARKERS.end)
+      ? findMarkerIndex(content, OPENSPEC_MARKERS.end, startIndex + OPENSPEC_MARKERS.start.length)
+      : findMarkerIndex(content, OPENSPEC_MARKERS.end)
   if (startIndex === -1 || endIndex === -1 || endIndex <= startIndex) return content
   let lineStart = startIndex
   while (lineStart > 0 && content[lineStart - 1] !== '\n') lineStart--
-  let lineEnd = endIndex + MARKERS.end.length
+  let lineEnd = endIndex + OPENSPEC_MARKERS.end.length
   while (lineEnd < content.length && content[lineEnd] !== '\n') lineEnd++
   if (lineEnd < content.length && content[lineEnd] === '\n') lineEnd++
   // Dominant, not "any CRLF": one stray CRLF in an LF file must not pull it to CRLF.
@@ -93,18 +106,25 @@ export interface LegacyConfigBlock {
   /** What stripping the block leaves; equal to the file's text when no marker stands alone. */
   stripped: string
   text: string
+  /** The file's bytes, `text` being their lenient UTF-8 reading: what decides a released block. */
+  bytes: Uint8Array
 }
 
 /**
  * The root config files holding a legacy block, in the binary's order. A file that is a link
  * leaving the project, or inside a nested checkout, is not this project's to edit and is
- * skipped, as the opsx scan skips it; one that is not a regular file is not read. One that
- * cannot be read for a permission, or is a link loop, is recorded in `unreadable` when the caller
- * passes it, so it is reported rather than hidden; without it, the error propagates.
+ * skipped, as the opsx scan skips it; one that is not a regular file is not read.
+ *
+ * What cannot be read goes to `reads` (design U), by what the scan before edit-aware cleanup did:
+ * a link loop, or a file it could not read, is a listed failure; a file it could not even look at
+ * (another errno from `stat`) is one it ended the run on, so it stops the removals too. A file
+ * that is no link but whose real path cannot be taken (Bun answers `EACCES` for a mode 000 file
+ * on macOS) was skipped as if it were outside: it is the project's, so it is kept as unread.
+ * Without `reads`, a listed failure propagates.
  */
 export function findLegacyConfigBlocks(
   cwd: string,
-  unreadable?: { path: string; error: string }[],
+  reads: ScanReads = scanReads(true),
 ): LegacyConfigBlock[] {
   const cwdReal = realpathSync(cwd)
   const out: LegacyConfigBlock[] = []
@@ -114,60 +134,79 @@ export function findLegacyConfigBlocks(
     try {
       isFile = statSync(abs).isFile()
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ENOENT') continue
-      // A link loop cannot be read either: recorded as the refusal every other loop is, where a
-      // file that cannot be read is recorded; without the list, it propagates as that one does.
-      if (code === 'ELOOP' && unreadable !== undefined) {
-        unreadable.push({ path: relpath, error: new LinkLoopError(relpath).message })
-        continue
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      recordRead(
+        reads,
+        (error as NodeJS.ErrnoException).code === 'ELOOP' ? 'fails' : 'stops',
+        relpath,
+        error,
+      )
+      continue
+    }
+    if (!isFile) continue
+    if (isOutsideProject(cwdReal, abs)) {
+      if (resolvesInsideProject(cwd, abs) && !isInsideNestedCheckout(cwd, cwdReal, abs)) {
+        keepIfUnreadable(reads, relpath, abs)
       }
-      throw error
-    }
-    if (!isFile || isOutsideProject(cwdReal, abs) || isInsideNestedCheckout(cwd, cwdReal, abs)) {
       continue
     }
-    let text: string
+    if (isInsideNestedCheckout(cwd, cwdReal, abs)) continue
+    let bytes: Buffer
     try {
-      text = readFileSync(abs, 'utf8')
+      bytes = readFileSync(abs)
     } catch (error) {
-      const message = unreadable === undefined ? undefined : isolatedWriteFailure(error)
-      if (message === undefined) throw error
-      unreadable?.push({ path: relpath, error: message })
+      recordRead(reads, 'fails', relpath, error)
       continue
     }
-    if (hasOpenSpecMarkers(text)) out.push({ relpath, text, stripped: removeMarkerBlock(text) })
+    const text = bytes.toString('utf8')
+    if (hasOpenSpecMarkers(text)) {
+      out.push({ relpath, text, bytes, stripped: removeMarkerBlock(text) })
+    }
   }
   return out
 }
 
-/**
- * Writes each file back without its block, never deleting one (an empty result is written
- * empty). A file whose markers are only inline mentions comes back byte-identical and is left
- * unwritten; the returned list names the files whose content changed. The path is checked
- * again right before its write: one that now resolves outside the project, or whose write
- * fails, is left as it is and handed to `onFailure`, which records a refusal or a permission or
- * path-type failure and rethrows anything else, as the binary collects each cleanup error and
- * carries on. Without a callback the error propagates.
- */
-export function stripLegacyConfigBlocks(
-  cwd: string,
-  blocks: readonly LegacyConfigBlock[],
-  onFailure?: (relpath: string, error: unknown) => void,
-): string[] {
-  const changed: string[] = []
-  for (const block of blocks) {
-    if (block.stripped === block.text) continue
-    const abs = join(cwd, block.relpath)
-    try {
-      assertInsideProject(cwd, abs)
-      writeFileSync(abs, block.stripped)
-    } catch (error) {
-      if (onFailure === undefined) throw error
-      onFailure(block.relpath, error)
-      continue
-    }
-    changed.push(block.relpath)
+/** `op`'s answer, or undefined when an errno keeps it from looking; any other error propagates. */
+function probe<T>(op: () => T): T | undefined {
+  try {
+    return op()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === undefined) throw error
+    return undefined
   }
-  return changed
+}
+
+/** One file's names among some root config files, and the hard links it has. */
+export interface ConfigFileNames {
+  names: string[]
+  /** How many of the names are hard links of the file, not symbolic links to it (at least 1). */
+  links: number
+  /** How many hard links the file has; undefined when it cannot be looked at. */
+  nlink: bigint | undefined
+}
+
+/**
+ * `relpaths` (root config files) grouped by the file they name (`CLAUDE.md -> AGENTS.md`, or two
+ * hard links of one file), in first-seen order. A name an errno keeps from being looked at stands
+ * alone; any other error propagates. A file with more hard links than `links` has a name
+ * elsewhere, possibly outside the project, that the real path of these names cannot show.
+ */
+export function configFileNames(cwd: string, relpaths: readonly string[]): ConfigFileNames[] {
+  const groups = new Map<string, { names: string[]; nlink: bigint | undefined }>()
+  for (const relpath of relpaths) {
+    const stat = probe(() => statSync(join(cwd, relpath), { bigint: true }))
+    const key = stat === undefined ? `name:${relpath}` : `file:${stat.dev}:${stat.ino}`
+    const group = groups.get(key) ?? { names: [], nlink: stat?.nlink }
+    group.names.push(relpath)
+    groups.set(key, group)
+  }
+  return [...groups.values()].map(({ names, nlink }) => ({
+    names,
+    nlink,
+    links: Math.max(
+      1,
+      names.filter((name) => probe(() => lstatSync(join(cwd, name)).isSymbolicLink()) === false)
+        .length,
+    ),
+  }))
 }

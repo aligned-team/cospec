@@ -50,7 +50,14 @@ local formatterIgnoredGlobs = List(
   // harness-adapter-table (R8): committed raw golden files (see bunfig.toml's
   // matching `[fmt] ignorePatterns` entry) — renderHarnessFiles's own output is
   // their formatting authority, not bun fmt.
-  "**/__golden__/**"
+  "**/__golden__/**",
+  // Released-output corpus: byte-exact release output (matching bunfig.toml entry).
+  "apps/cli/test/fixtures/released-output/**",
+  "apps/cli/test/fixtures/released-corpus/**",
+  // The vanilla-openspec leftover skills and commands: the pinned binary's own init output.
+  "apps/cli/test/fixtures/vanilla-openspec/.agents/**",
+  "apps/cli/test/fixtures/vanilla-openspec/.claude/**",
+  "apps/cli/test/fixtures/released-opsx/**"
 )
 
 local agentGlobs = List(".agents/shared.md", "CLAUDE.md", "AGENTS.md")

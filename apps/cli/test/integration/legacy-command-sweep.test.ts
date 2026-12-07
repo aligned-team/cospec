@@ -9,6 +9,9 @@ import { dirname, join } from 'node:path'
 
 import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { HARNESS_NAMES } from '../../src/harness/adapters.ts'
+import { isReleasedPath } from '../../src/harness/released-output.ts'
+import { newSandbox, pinnedInit, readTree } from '../contract/support/released-projects.ts'
+import { corpusHomeFile, tryCorpusFile } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -28,11 +31,54 @@ const { LEGACY_SLASH_COMMAND_PATHS } = (await import(
 /** Upstream's entries, every one of which belongs to a row. */
 const ENTRIES = Object.entries(LEGACY_SLASH_COMMAND_PATHS)
 
+// A file at the exact name OpenSpec used, carrying its markers but not a name it wrote there: the
+// user's (the decoy of the folder test).
 const MARKED = '<!-- OPENSPEC:START -->\nOpenSpec instructions\n<!-- OPENSPEC:END -->\n'
-// What every opsx-era command the pinned binary writes carries, whatever its wrapper.
-const ROOT_GUARD = 'Run `openspec list --json` and read `root`.\n'
 
 const USER_TEXT = '# My notes\n\nNot OpenSpec.\n'
+
+// The pinned binary's own `init` output for the tools whose opsx-era commands sit at the entries
+// below, run once. Its bytes are what a release wrote (the pinned release is recognised).
+const pinned = await (async () => {
+  const sandbox = newSandbox()
+  await pinnedInit(sandbox, 'kilocode,opencode,qwen')
+  return readTree(sandbox.project)
+})()
+
+const pinnedText = (rel: string): string | undefined => pinned.get(rel)?.toString('utf8')
+
+/**
+ * Real release bytes for a leftover at `rel`, never a hand-written file:
+ * - the 0.23.0 tree's own file when it holds one at that path;
+ * - the pinned binary's output for an opsx-era command: Kilo Code's from `.kilo/command/`, where
+ *   it now writes, OpenCode's from `commands/`, and Qwen's Markdown command, copied to the
+ *   `.kilocode/workflows/`, `command/` and `.toml` names earlier releases gave them;
+ * - where no capture of the exact file is kept, the bytes of a real file of the same kind: a Cline
+ *   flat rule from its workflow, a Qwen Markdown command from a Markdown one, a Kiro prompt from
+ *   the Copilot `.prompt.md` one, Codex's prompt from the 0.23.0 HOME.
+ */
+function releasedBytes(rel: string): string {
+  const name = rel.split('/').at(-1)!
+  const found = ((): string | undefined => {
+    if (rel.startsWith('.kilocode/workflows/opsx-')) return pinnedText(`.kilo/command/${name}`)
+    if (rel.startsWith('.opencode/command/opsx-')) return pinnedText(`.opencode/commands/${name}`)
+    if (/^\.qwen\/commands\/opsx-.*\.toml$/.test(rel)) {
+      return pinnedText(`.qwen/commands/${name.replace(/\.toml$/, '.md')}`)
+    }
+    const own = tryCorpusFile(rel)
+    if (own !== undefined) return own
+    if (rel.startsWith('.clinerules/openspec-'))
+      return tryCorpusFile(`.clinerules/workflows/${name}`)
+    if (/^\.qwen\/commands\/openspec-.*\.md$/.test(rel)) {
+      return tryCorpusFile(`.cursor/commands/${name}`)
+    }
+    if (rel.startsWith('.kiro/prompts/openspec-')) return tryCorpusFile(`.github/prompts/${name}`)
+    if (rel.startsWith('.codex/prompts/openspec-')) return corpusHomeFile(rel)
+    return undefined
+  })()
+  if (found === undefined) throw new Error(`legacy-command-sweep: no release bytes for ${rel}`)
+  return found
+}
 
 interface Planted {
   /** Files that carry OpenSpec's own content, so a leftover. */
@@ -43,19 +89,27 @@ interface Planted {
   folders: string[]
 }
 
+/** The file a wildcard names, spelled as a release spelled it where one did. */
+function instance(pattern: string): string {
+  const named = pattern.replaceAll('*', 'proposal')
+  const alternate = pattern.replaceAll('*', 'propose')
+  return !isReleasedPath(named) && isReleasedPath(alternate) ? alternate : named
+}
+
 function plantEntries(): Planted {
   const planted: Planted = { leftovers: new Map(), decoys: new Map(), folders: [] }
   for (const [, entry] of ENTRIES) {
     if (entry.type === 'directory') {
       planted.folders.push(entry.path)
       for (const name of entry.managedFileNames) {
-        planted.leftovers.set(`${entry.path}/${name}`, MARKED)
+        const rel = `${entry.path}/${name}`
+        planted.leftovers.set(rel, releasedBytes(rel))
       }
       continue
     }
     for (const pattern of [entry.pattern].flat()) {
-      const content = pattern.includes('/opsx-') ? ROOT_GUARD : MARKED
-      planted.leftovers.set(pattern.replaceAll('*', 'proposal'), content)
+      const rel = instance(pattern)
+      planted.leftovers.set(rel, releasedBytes(rel))
       // An exact-name pattern (Kilo's) has no same-shaped user file to plant beside it.
       if (pattern.includes('*')) planted.decoys.set(pattern.replaceAll('*', 'notes'), USER_TEXT)
     }
@@ -91,12 +145,18 @@ describe('pre-opsx leftovers at every LEGACY_SLASH_COMMAND_PATHS entry that has 
     const expected = [...planted.leftovers.keys()].toSorted()
 
     const doctor = await cospec(['doctor', '--json'], { cwd: dir, env })
-    const findings = (JSON.parse(doctor.stdout) as DoctorJson).findings.filter(
-      (f) => f.check === 'opsx-leftover',
-    )
-    const named = expected.filter((rel) => findings.some((f) => f.message.includes(` ${rel} `)))
-    expect(named).toEqual(expected)
-    expect(findings).toHaveLength(expected.length)
+    const all = (JSON.parse(doctor.stdout) as DoctorJson).findings
+    // Release output at a path a release wrote is what `--remove-opsx` deletes (`opsx-leftover`);
+    // at a legacy name no release wrote it stays (`opsx-leftover-kept`).
+    const pathOf = (message: string): string | undefined => /: (\S+?)(?: —|;|$)/.exec(message)?.[1]
+    const at = (check: string): string[] =>
+      all
+        .filter((f) => f.check === check)
+        .map((f) => pathOf(f.message) ?? '')
+        .toSorted()
+    expect(at('opsx-leftover')).toEqual(expected.filter((rel) => isReleasedPath(rel)))
+    expect(at('opsx-leftover-kept')).toEqual(expected.filter((rel) => !isReleasedPath(rel)))
+    expect(at('opsx-leftover-kept').length).toBeGreaterThan(0)
 
     const run = await cospec(['init', '--harness', 'none', '--no-gate', '--json'], {
       cwd: dir,
@@ -118,7 +178,13 @@ describe('pre-opsx leftovers at every LEGACY_SLASH_COMMAND_PATHS entry that has 
       },
     )
     expect(run.exitCode).toBe(0)
-    for (const rel of planted.leftovers.keys()) expect(existsSync(join(dir, rel))).toBe(false)
+    // A file at a path a release wrote goes. One at a legacy name no release wrote (Kiro's
+    // prompt, Codex's project-level one: the plant borrows real release bytes for them) is still
+    // listed above, but release output at a path where no release put it stays: kept, not deleted.
+    for (const [rel, text] of planted.leftovers) {
+      if (isReleasedPath(rel)) expect(existsSync(join(dir, rel))).toBe(false)
+      else expect(readFileSync(join(dir, rel), 'utf8')).toBe(text)
+    }
     for (const [rel, text] of planted.decoys)
       expect(readFileSync(join(dir, rel), 'utf8')).toBe(text)
     // A folder is removed once nothing is left in it, the empty `.lingma` one included.
@@ -128,7 +194,8 @@ describe('pre-opsx leftovers at every LEGACY_SLASH_COMMAND_PATHS entry that has 
   test('a legacy folder holding a user file keeps the folder and the file', async () => {
     const planted: Planted = { leftovers: new Map(), decoys: new Map(), folders: [] }
     for (const name of ['proposal.md', 'apply.md', 'archive.md']) {
-      planted.leftovers.set(`.claude/commands/openspec/${name}`, MARKED)
+      const rel = `.claude/commands/openspec/${name}`
+      planted.leftovers.set(rel, releasedBytes(rel))
     }
     // Carries the markers but is not a name OpenSpec wrote there, so it is the user's.
     planted.decoys.set('.claude/commands/openspec/mine.md', MARKED)
@@ -151,8 +218,9 @@ describe('pre-opsx leftovers at every LEGACY_SLASH_COMMAND_PATHS entry that has 
 
   test('Cline and Qwen exact-named files: only the marker-carrying ones are leftovers', async () => {
     const planted: Planted = { leftovers: new Map(), decoys: new Map(), folders: [] }
-    planted.leftovers.set('.clinerules/openspec-proposal.md', MARKED)
-    planted.leftovers.set('.qwen/commands/openspec-apply.md', MARKED)
+    for (const rel of ['.clinerules/openspec-proposal.md', '.qwen/commands/openspec-apply.md']) {
+      planted.leftovers.set(rel, releasedBytes(rel))
+    }
     // A legacy name without OpenSpec's markers is the user's own rule, and so is any other file.
     planted.decoys.set('.clinerules/openspec-archive.md', USER_TEXT)
     planted.decoys.set('.clinerules/own-rules.md', USER_TEXT)

@@ -474,65 +474,97 @@ doctor's `stale-harness`, `mixed-versions` and `dangling-ref` checks read only
 the files cospec writes (`<skills-root>/<skill>/SKILL.md` and the table's
 command paths), never a user's own markdown or a nested worktree's copy (those
 reads, `stale-sidecar` and the opsx scan all descend through the one bounded
-walker, `walkProjectFiles` in `harness/scan-walk.ts`); init's opsx leftover
-scan, which doctor's `opsx-leftover` check shares, stays wider because
-upstream's files sit at their own paths (every tool's `legacyCommandPaths`
-included), but its walk stops at the same nested-worktree boundary (a directory
-with its own `.git` entry, scan roots and symlinks resolving into one included),
-never follows a scan root or the shared `.agents/skills` root out of the project
-(by realpath containment, not `lstat`, so a symlink that resolves back inside
-the project is still walked), reports a directory it cannot list through the
-walker's `onUnreadable` callback rather than hiding it, and `removeOpsxFiles`
-re-checks the same containment right before every delete as defense in depth.
-Every generated write and orphan delete goes through the same
-`assertInsideProject` right before it, `init`'s scaffold folders, `config.yaml`,
-gate files and `.claude/settings.json` through `containedWrite` (home-scoped
-files excepted, which `assertNoLinkLoop` still refuses when they loop); a link
-loop is the same `LinkLoopError` refusal in a plan and a run on every path a run
-reads or writes, so a new probe or read treats `ELOOP` as that refusal, never a
-bare errno; there is one containment comparison, in `scan-walk.ts`
-(`resolveTarget`, which refuses a link it cannot resolve instead of stepping up
-past it), so a new check reuses it and never keeps a private copy, and a receipt
-reports what the contained write returned, never what it planned. A failed file
-sets `generate()`'s `cleanupBlocked`, decided before its first removal from its
-own write failures, the manifest (contained and probed there, its folder and the
-file itself, though written after the prune; not at all when its bytes are
-already current, compared through `normalizeEquivalent`; in a plan only when
-`manifestHoldsBack` finds a removal, the migration or a legacy move pending,
-else the plan keeps `main`'s verdict) and `init`'s own setup writes and reads,
-which `init` makes before generating and passes in as `setupFailures`: the run
-then removes nothing, so a new removal step consults it (`init`'s own removals
-read `writeFailed`, which adds a late manifest failure that also sets
-`setupBlocked`), never clean up after a failure, and a new `init` write goes
-through `containedWrite` ahead of `generate()`. A removal, strip, move or read
-that fails, a refused Copilot cloud removal guard included, is recorded through
-`failureRecorder` (an `OnFailure` for the legacy moves) as a failure of its own
-file after that decision and blocks nothing; a new one does the same, never a
-bare errno or a skip with a note. A refused `config.yaml` is skipped, as the
-binary skips it, unless `--language` needs it. A refused Copilot cloud file
-fails the tool for `init` and is a warning for `update`, as for the binary, yet
-drift for `--check`; one whose path loops is a failed file for both, since
-`main` ended every mode there. The legacy moves after generation are per tool
-(`afterGenerationMoves`), as the binary does them, and a write failure no tool
-owns keeps every tool's in place. `update --dry-run` and `--check` probe each
-write, removal and move (`probeWrites`, `probeWrite`/`probeRemove`), so a plan
-lists the failure a permission would cause, and every write and removal goes
-through `attemptPlanned`, so a plan still names the change a refused or
-unwritable file needs and `--check` never passes where `main` failed; a new
-write or removal goes through it too. An up-to-date file is never written or
-probed. Every hash and equivalence compare of a generated file goes through
-`normalizeEquivalent` (BOM and CRLF only), a removal that left an edited file in
-place is `isKeptEdited` (kept and reported, never drift, no sidecar), and the
-pre-opsx `openspec/AGENTS.md` is one directly probed path (`OPSX_AGENTS_FILE`),
-recognised by the released template's opening and reached only through
-`reachesWithoutLink`, never by a scan of `openspec/`. It detects a real OpenCode
-opsx command leftover (`.opencode/commands/`) only by the combination of one of
-the 12 workflow ids the pinned dist ever generates, its description-only
-frontmatter shape, and the `PROJECT_ROOT_GUARD` template's literal lead sentence
-plus its command reference — never a bare `opsx-*` path or a bare command
-substring. Each row's expected output is the pinned OpenSpec binary's own
-`init --tools <id>` capture in `apps/cli/test/fixtures/upstream-init/<id>.json`,
-never cospec's output. After a pin bump, re-take the captures with
+walker, `walkProjectFiles` in `harness/scan-walk.ts`); init's opsx leftover scan
+stays wider because upstream's files sit at their own paths (every tool's
+`legacyCommandPaths` and every path a release wrote included), and `init` and
+doctor share one classification of it (`classifyLeftovers` in
+`harness/leftover-classify.ts`), which doctor reports as `opsx-leftover` (what
+`--remove-opsx` would delete or strip) and `opsx-leftover-kept` (what it keeps,
+with the reason). Its walk stops at the same nested-worktree boundary (a
+directory with its own `.git` entry, scan roots and symlinks resolving into one
+included), never follows a scan root or the shared `.agents/skills` root out of
+the project (by realpath containment, not `lstat`, so a symlink that resolves
+back inside the project is still walked), and never crashes on what it cannot
+read: `recordRead` (`harness/scan-walk.ts`) sorts each failed read by what the
+scan before edit-aware cleanup did with it, so no outcome is worse than that
+floor — a read it made is a listed failure (`init` `Failed:`, doctor
+`unreadable-file`), one it ended the run on also stops the removals it never
+reached, a candidate it never read is kept as `unreadable` (exit 0), and
+anything else it never read is not reported; a new read in the scan takes the
+row of the read it replaces, never a stricter one. The reads before the scan
+(harness detection's `hasHomeSkillEvidence`, a legacy move's compare, doctor's
+harness-markdown walk) are not the scan's and still end the run on a bare errno,
+as before; the `unreadable-managed-files` change owns them. Tests that plant a
+leftover use real release bytes from `test/fixtures/released-leftovers.ts`,
+never a hand-written lookalike: a synthetic file at a leftover path is
+classified as kept (`edited`), not removable. Every removal of another tool's
+file goes through one deleter, `harness/leftover-remove.ts` (`removeLeftover`,
+`stripReleasedBlock` and `stripReleasedBlocks`, which strips two names of one
+file once, `dropLegacyCopy`, `pruneLeftoverDirs`), which re-checks the same
+containment right before each delete as defense in depth and decides from fresh
+bytes it reads itself through a no-follow handle (removable only at a path an
+OpenSpec release wrote and with bytes in the vendored released-output table,
+`harness/released-fingerprints.ts`, which `vendor:openspec` writes and is never
+hand-edited; anything else is kept and listed with a reason, and no flag deletes
+it); a legacy move's equal-drop calls it too, and
+`leftover-delete-sites.test.ts` fails on any other module that unlinks or
+rewrites such a file, whether through `node:fs`, Bun's runtime API (`Bun.write`,
+`Bun.file`, `Bun.$`, `Bun.spawn`, any member but the read-only `Bun.TOML`) or
+the `child_process` module, until the site has a row saying what it does.
+`leftover-cleanup-differential.test.ts` holds cospec to the pinned binary's
+deletions (D1) with exactly one named exemption, `movedThenRegenerated` (an
+edited file the binary moves and regenerates over), each of its four conditions
+proved by a negative control; widening it, or adding another, is the owner's
+decision, never a fix for a failing row. Every generated write and orphan delete
+goes through the same `assertInsideProject` right before it, `init`'s scaffold
+folders, `config.yaml`, gate files and `.claude/settings.json` through
+`containedWrite` (home-scoped files excepted, which `assertNoLinkLoop` still
+refuses when they loop); a link loop is the same `LinkLoopError` refusal in a
+plan and a run on every path a run reads or writes, so a new probe or read
+treats `ELOOP` as that refusal, never a bare errno; there is one containment
+comparison, in `scan-walk.ts` (`resolveTarget`, which refuses a link it cannot
+resolve instead of stepping up past it), so a new check reuses it and never
+keeps a private copy, and a receipt reports what the contained write returned,
+never what it planned. A failed file sets `generate()`'s `cleanupBlocked`,
+decided before its first removal from its own write failures, the manifest
+(contained and probed there, its folder and the file itself, though written
+after the prune; not at all when its bytes are already current, compared through
+`normalizeEquivalent`; in a plan only when `manifestHoldsBack` finds a removal,
+the migration or a legacy move pending, else the plan keeps `main`'s verdict)
+and `init`'s own setup writes and reads, which `init` makes before generating
+and passes in as `setupFailures`: the run then removes nothing, so a new removal
+step consults it (`init`'s own removals read `writeFailed`, which adds a late
+manifest failure that also sets `setupBlocked`), never clean up after a failure,
+and a new `init` write goes through `containedWrite` ahead of `generate()`. A
+removal, strip, move or read that fails, a refused Copilot cloud removal guard
+included, is recorded through `failureRecorder` (an `OnFailure` for the legacy
+moves) as a failure of its own file after that decision and blocks nothing; a
+new one does the same, never a bare errno or a skip with a note. A refused
+`config.yaml` is skipped, as the binary skips it, unless `--language` needs it.
+A refused Copilot cloud file fails the tool for `init` and is a warning for
+`update`, as for the binary, yet drift for `--check`; one whose path loops is a
+failed file for both, since `main` ended every mode there. The legacy moves
+after generation are per tool (`afterGenerationMoves`), as the binary does them,
+and a write failure no tool owns keeps every tool's in place. `update --dry-run`
+and `--check` probe each write, removal and move (`probeWrites`,
+`probeWrite`/`probeRemove`), so a plan lists the failure a permission would
+cause, and every write and removal goes through `attemptPlanned`, so a plan
+still names the change a refused or unwritable file needs and `--check` never
+passes where `main` failed; a new write or removal goes through it too. An
+up-to-date file is never written or probed. Every hash and equivalence compare
+of a generated file goes through `normalizeEquivalent` (BOM and CRLF only), a
+removal that left an edited file in place is `isKeptEdited` (kept and reported,
+never drift, no sidecar), and the pre-opsx `openspec/AGENTS.md` is one directly
+probed path (`OPSX_AGENTS_FILE`), recognised by the released template's opening
+and reached only through `reachesWithoutLink`, never by a scan of `openspec/`.
+It detects a real OpenCode opsx command leftover (`.opencode/commands/`) only by
+the combination of one of the 12 workflow ids the pinned dist ever generates,
+its description-only frontmatter shape, and the `PROJECT_ROOT_GUARD` template's
+literal lead sentence plus its command reference — never a bare `opsx-*` path or
+a bare command substring. Each row's expected output is the pinned OpenSpec
+binary's own `init --tools <id>` capture in
+`apps/cli/test/fixtures/upstream-init/<id>.json`, never cospec's output. After a
+pin bump, re-take the captures with
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/upstream-init-fixtures.test.ts`
 (run in `apps/cli`), then `mise run format:fix`; the regenerator is
 `apps/cli/test/contract/support/upstream-init-capture.ts`. Edit the canon or the
@@ -577,13 +609,19 @@ running the contract suite and re-probing before updating
 (`test/unit/core/engines-floor.test.ts` fails otherwise), and moving the exact
 `tinyglobby`, `picomatch` and `brace-expansion` devDependencies to the versions
 the new pin resolves (`core/glob.ts` ports the binary's glob matching over them;
-`test/contract/glob.test.ts` fails until they agree). Tool pins in `mise.toml`
-are lockfile-backed — bump a version and run `mise run lock` in the same commit.
-`mise.lock` is always what the mise release `mise.toml`'s `min_version` names
-writes, never the mise you have installed: `mise run lock` downloads that
-release (checksum-verified) and runs its `mise lock`, CI runs mise at that same
-release (`.github/actions/setup-mise` reads `min_version`), and
-`mise run lock:check` — CI's "mise lockfile drift gate" and part of
+`test/contract/glob.test.ts` fails until they agree), and refreshing the
+vendored released-output table: `mise run vendor:openspec` regenerates
+`src/harness/released-fingerprints.ts`, then
+`COSPEC_FIXTURE_WRITE=1 bun test test/contract/released-output-coverage.test.ts`
+in `apps/cli` re-takes `released-fingerprints-pinned.ts` and
+`mise run format:fix` formats both; `released-fingerprints-drift.test.ts` and
+`released-fingerprints-pin.test.ts` fail until a pin bump is refreshed. Tool
+pins in `mise.toml` are lockfile-backed — bump a version and run `mise run lock`
+in the same commit. `mise.lock` is always what the mise release `mise.toml`'s
+`min_version` names writes, never the mise you have installed: `mise run lock`
+downloads that release (checksum-verified) and runs its `mise lock`, CI runs
+mise at that same release (`.github/actions/setup-mise` reads `min_version`),
+and `mise run lock:check` — CI's "mise lockfile drift gate" and part of
 `mise run check` — fails otherwise. Bumping `min_version` means `mise run lock`
 again.
 

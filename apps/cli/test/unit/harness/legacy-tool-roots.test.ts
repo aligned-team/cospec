@@ -3,7 +3,9 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,16 +16,21 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { isolatedWriteFailure } from '../../../src/core/errno.ts'
 import {
   buildOpencodeCommandFrontmatter,
+  HARNESS_TABLE,
   type HarnessAdapter,
 } from '../../../src/harness/adapters.ts'
+import { legacyMoveFiles } from '../../../src/harness/legacy-move-files.ts'
 import {
   canAskLegacyConsent,
   consentLegacyMoves,
   legacyMoveLines,
   moveLegacyToolRoots,
 } from '../../../src/harness/legacy-skills.ts'
+import { isReleasedPath } from '../../../src/harness/released-output.ts'
+import { releasedOpsx, stampedAs } from '../../fixtures/released-leftovers.ts'
 import { row } from './shared-root-table.ts'
 
 const TABLE: readonly HarnessAdapter[] = [
@@ -59,8 +66,15 @@ const TABLE: readonly HarnessAdapter[] = [
   }),
 ]
 
-const skill = (version: string, body = 'Body.\n'): string =>
-  `---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "${version}"\n---\n\n${body}`
+// The pinned binary's own skill (propose, unless `name` says otherwise), stamped as `version`'s
+// release stamped it; `extra` is an edit appended to it. What a legacy root holds is OpenSpec's
+// real output (`released-leftovers.ts`), so a copy dropped as redundant is one that was released.
+const skill = (version: string, extra = '', name = 'openspec-propose'): string =>
+  `${stampedAs(releasedOpsx(`.claude/skills/${name}/SKILL.md`), version)}${extra}`
+
+const OPSX_APPLY = releasedOpsx('.claude/commands/opsx/apply.md')
+const OPSX_PROPOSE = releasedOpsx('.claude/commands/opsx/propose.md')
+const OPSX_EXPLORE = releasedOpsx('.claude/commands/opsx/explore.md')
 
 let dir: string
 beforeEach(() => {
@@ -81,7 +95,7 @@ const read = (rel: string): string => readFileSync(join(dir, rel), 'utf8')
 describe('moveLegacyToolRoots', () => {
   test('without a tool list, only roots needing no consent move', () => {
     put('.kimi/skills/openspec-propose/SKILL.md', skill('1.13.1'))
-    put('.windsurf/workflows/opsx-apply.md', 'opsx apply\n')
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
     const moves = moveLegacyToolRoots(dir, {
       timing: 'before-generation',
       dryRun: false,
@@ -95,7 +109,7 @@ describe('moveLegacyToolRoots', () => {
 
   test('a dry run reports every root, consent-gated ones included, and moves nothing', () => {
     put('.kimi/skills/openspec-propose/SKILL.md', skill('1.13.1'))
-    put('.windsurf/workflows/opsx-apply.md', 'opsx apply\n')
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
     const moves = moveLegacyToolRoots(dir, {
       timing: 'before-generation',
       dryRun: true,
@@ -161,6 +175,93 @@ describe('moveLegacyToolRoots', () => {
     ])
   })
 
+  // The same bytes at the destination, which is a link: the deleter never drops the copy then
+  // (design R2), so the move reports it kept for that reason, in a plan as in a run, and never
+  // says the two differ. The binary drops it (`removed`), as cospec did before edit-aware cleanup.
+  const FROM = '.kimi/skills/openspec-propose/SKILL.md'
+  const TO = '.kimi-code/skills/openspec-propose/SKILL.md'
+  const LINKED_LINE =
+    'Left 1 file in .kimi/ whose copy in .kimi-code/ is a link, so it was not deleted. ' +
+    'Check where the link leads, then delete the .kimi/ copy by hand.'
+  const linkCases: [string, () => void][] = [
+    [
+      'a symbolic link to an identical file',
+      () => {
+        put('docs/propose.md', skill('1.13.1'))
+        mkdirSync(join(dir, dirname(TO)), { recursive: true })
+        symlinkSync(join(dir, 'docs/propose.md'), join(dir, TO))
+      },
+    ],
+    ['a hard link of the legacy copy', () => linkSync(join(dir, FROM), join(dir, TO))],
+  ]
+  for (const [label, makeLink] of linkCases) {
+    test.skipIf(process.platform === 'win32')(
+      `an identical destination that is ${label} keeps the copy, plan and run alike`,
+      () => {
+        for (const dryRun of [true, false]) {
+          rmSync(join(dir, '.kimi'), { recursive: true, force: true })
+          rmSync(join(dir, '.kimi-code'), { recursive: true, force: true })
+          put(FROM, skill('1.13.1'))
+          mkdirSync(join(dir, dirname(TO)), { recursive: true })
+          makeLink()
+          const moves = moveLegacyToolRoots(dir, {
+            timing: 'before-generation',
+            dryRun,
+            table: TABLE,
+          })
+          expect({ dryRun, entries: moves[0]!.entries }).toEqual({
+            dryRun,
+            entries: [{ path: FROM, outcome: 'preserved-linked', to: TO }],
+          })
+          expect([moves[0]!.keptInPlace, moves[0]!.linkedInPlace]).toEqual([0, 1])
+          expect(legacyMoveLines(moves, dryRun)).toEqual([LINKED_LINE])
+          expect(read(FROM)).toBe(skill('1.13.1'))
+          expect(read(TO)).toBe(skill('1.13.1'))
+        }
+      },
+    )
+  }
+
+  test.skipIf(process.platform === 'win32')(
+    'a destination link that leads back to the legacy copy moves nothing and keeps it',
+    () => {
+      put(FROM, skill('1.13.1'))
+      mkdirSync(join(dir, dirname(TO)), { recursive: true })
+      symlinkSync(join(dir, FROM), join(dir, TO))
+      for (const dryRun of [true, false]) {
+        const moves = moveLegacyToolRoots(dir, {
+          timing: 'before-generation',
+          dryRun,
+          table: TABLE,
+        })
+        expect({ dryRun, moves }).toEqual({ dryRun, moves: [] })
+        expect(read(FROM)).toBe(skill('1.13.1'))
+        expect(read(TO)).toBe(skill('1.13.1'))
+      }
+    },
+  )
+
+  test('two links in one root are counted together', () => {
+    const moves = [
+      {
+        toolId: 'kimi',
+        from: '.kimi',
+        to: '.kimi-code',
+        needsConsent: false,
+        skillDirs: 0,
+        commandFiles: 0,
+        keptInPlace: 0,
+        linkedInPlace: 2,
+        declined: false,
+        entries: [],
+      },
+    ]
+    expect(legacyMoveLines(moves, false)).toEqual([
+      'Left 2 files in .kimi/ whose copies in .kimi-code/ are links, so they were not deleted. ' +
+        'Check where each link leads, then delete the .kimi/ copies by hand.',
+    ])
+  })
+
   test('a legacy root symlinked to the current one is never treated as a duplicate', () => {
     put('.kimi-code/skills/openspec-propose/SKILL.md', skill('1.13.1'))
     symlinkSync(join(dir, '.kimi-code'), join(dir, '.kimi'))
@@ -172,9 +273,9 @@ describe('moveLegacyToolRoots', () => {
 
   test('after generation, a file moves only once cospec emitted its replacement', () => {
     put('.agent/skills/openspec-propose/SKILL.md', skill('1.13.1'))
-    put('.agent/skills/openspec-explore/SKILL.md', skill('1.13.1'))
-    put('.agent/workflows/opsx-propose.md', 'propose\n')
-    put('.agent/workflows/opsx-explore.md', 'explore\n')
+    put('.agent/skills/openspec-explore/SKILL.md', skill('1.13.1', '', 'openspec-explore'))
+    put('.agent/workflows/opsx-propose.md', OPSX_PROPOSE)
+    put('.agent/workflows/opsx-explore.md', OPSX_EXPLORE)
     const emitted = new Set([
       '.agents/skills/cospec-propose/SKILL.md',
       '.agents/workflows/cospec-propose.md',
@@ -200,8 +301,37 @@ describe('moveLegacyToolRoots', () => {
     expect(has('.agent/workflows/opsx-explore.md')).toBe(true)
   })
 
+  // `init` applies the roots needing no consent first, whatever is selected, then the selected
+  // tools' roots needing consent. The second call never handles a root the first did, so a copy it
+  // kept is reported once.
+  test('consentOnly: a root needing no consent is left to the call without a tool list', () => {
+    put('.kimi/skills/openspec-propose/SKILL.md', skill('1.13.1', 'Mine.\n'))
+    put('.kimi-code/skills/openspec-propose/SKILL.md', skill('1.13.1'))
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
+    const first = moveLegacyToolRoots(dir, {
+      timing: 'before-generation',
+      dryRun: false,
+      table: TABLE,
+    })
+    expect(first.map((m) => [m.toolId, m.keptInPlace])).toEqual([['kimi', 1]])
+    const second = moveLegacyToolRoots(dir, {
+      timing: 'before-generation',
+      toolIds: ['kimi', 'devin'],
+      consentOnly: true,
+      dryRun: false,
+      table: TABLE,
+    })
+    expect(second.map((m) => [m.toolId, m.commandFiles, m.keptInPlace])).toEqual([['devin', 1, 0]])
+    expect(
+      legacyMoveLines([...first, ...second], false).filter((l) => l.includes('.kimi/')),
+    ).toEqual([
+      'Left 1 file in .kimi/ that differs from the copy in .kimi-code/. Nothing was overwritten — compare the two and delete the .kimi/ copy once you have kept anything you customized.',
+    ])
+    expect(has('.devin/workflows/opsx-apply.md')).toBe(true)
+  })
+
   test('a tool not in the list is left alone', () => {
-    put('.windsurf/workflows/opsx-apply.md', 'opsx apply\n')
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
     expect(
       moveLegacyToolRoots(dir, {
         timing: 'before-generation',
@@ -211,6 +341,73 @@ describe('moveLegacyToolRoots', () => {
       }),
     ).toEqual([])
   })
+})
+
+describe('the equal-drop of a real run goes through the one deleter', () => {
+  const real = (
+    onFailure?: (relpath: string, error: unknown) => void,
+    table = TABLE,
+  ): ReturnType<typeof moveLegacyToolRoots> =>
+    moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun: false, table, onFailure })
+
+  test('an equal copy at a root no release wrote is kept, and reported as kept in place', () => {
+    const table = [
+      row('zed-fork', {
+        skillsDir: '.fork-skills',
+        legacyToolRoots: [{ root: '.fork-old', needsConsent: false }],
+        detectionPaths: ['.fork-skills', '.fork-old'],
+      }),
+    ]
+    put('.fork-old/skills/openspec-propose/SKILL.md', skill('1.13.1'))
+    put('.fork-skills/skills/openspec-propose/SKILL.md', skill('1.13.1'))
+    const [move] = real(undefined, table)
+    expect(move!.entries).toEqual([
+      {
+        path: '.fork-old/skills/openspec-propose/SKILL.md',
+        outcome: 'preserved-modified',
+        to: '.fork-skills/skills/openspec-propose/SKILL.md',
+      },
+    ])
+    expect(move!.keptInPlace).toBe(1)
+    expect(has('.fork-old/skills/openspec-propose/SKILL.md')).toBe(true)
+  })
+
+  test('two copies that differ only in bytes a lenient reading would merge are both kept', () => {
+    const bytes = (tail: number): Buffer =>
+      Buffer.concat([Buffer.from(skill('1.13.1'), 'utf8'), Buffer.from([0xff, tail])])
+    mkdirSync(join(dir, '.kimi/skills/openspec-propose'), { recursive: true })
+    mkdirSync(join(dir, '.kimi-code/skills/openspec-propose'), { recursive: true })
+    writeFileSync(join(dir, '.kimi/skills/openspec-propose/SKILL.md'), bytes(0xfe))
+    writeFileSync(join(dir, '.kimi-code/skills/openspec-propose/SKILL.md'), bytes(0xfd))
+    const [move] = real()
+    expect(move!.entries.map((e) => e.outcome)).toEqual(['preserved-modified'])
+    expect(has('.kimi/skills/openspec-propose/SKILL.md')).toBe(true)
+  })
+
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a copy that cannot be deleted is recorded and stays, and without a recorder it propagates',
+    () => {
+      put('.kimi/skills/openspec-propose/SKILL.md', skill('1.13.1'))
+      put('.kimi-code/skills/openspec-propose/SKILL.md', skill('1.13.1'))
+      const folder = join(dir, '.kimi/skills/openspec-propose')
+      chmodSync(folder, 0o555)
+      try {
+        const recorded: [string, string][] = []
+        const moves = real((relpath, error) => {
+          const message = isolatedWriteFailure(error)
+          if (message === undefined) throw error
+          recorded.push([relpath, message])
+        })
+        expect(recorded.map(([path]) => path)).toEqual(['.kimi/skills/openspec-propose/SKILL.md'])
+        expect(recorded[0]![1]).toContain('EACCES')
+        expect(moves.flatMap((m) => m.entries)).toEqual([])
+        expect(has('.kimi/skills/openspec-propose/SKILL.md')).toBe(true)
+        expect(() => real()).toThrow(/EACCES/)
+      } finally {
+        chmodSync(folder, 0o755)
+      }
+    },
+  )
 })
 
 describe('update consent', () => {
@@ -224,7 +421,7 @@ describe('update consent', () => {
   })
 
   test('"no" leaves .windsurf in place and reports it', () => {
-    put('.windsurf/workflows/opsx-apply.md', 'opsx apply\n')
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
     const asked: string[] = []
     const moves = consentLegacyMoves(dir, {
       interactive: true,
@@ -251,7 +448,7 @@ describe('update consent', () => {
   })
 
   test('without a terminal it moves without asking', () => {
-    put('.windsurf/workflows/opsx-apply.md', 'opsx apply\n')
+    put('.windsurf/workflows/opsx-apply.md', OPSX_APPLY)
     const moves = consentLegacyMoves(dir, {
       interactive: false,
       ask: () => {
@@ -261,5 +458,32 @@ describe('update consent', () => {
     })
     expect(has('.devin/workflows/opsx-apply.md')).toBe(true)
     expect(legacyMoveLines(moves, false)).toEqual(['Migrated 1 command: .windsurf → .devin'])
+  })
+})
+
+// S17: a copy a legacy-root move leaves behind is judged as a leftover at its own path, and its
+// equal-drop deletes it, so every file a move looks at, where it was and where it goes, must be
+// a path a release wrote. Read from the shipped table through the move's own enumeration.
+describe('every file a legacy-root move looks at is a released path', () => {
+  const files = (HARNESS_TABLE as readonly HarnessAdapter[]).flatMap((r) =>
+    (r.legacyToolRoots ?? [])
+      .filter((legacy) => legacy.root !== r.skillsDir)
+      .flatMap((legacy) => legacyMoveFiles(r, legacy.root)),
+  )
+
+  test('its sources and destinations, every row of the shipped table', () => {
+    expect(files.length).toBeGreaterThan(0)
+    expect(files.filter((f) => !isReleasedPath(f.from)).map((f) => f.from)).toEqual([])
+    expect(files.filter((f) => !isReleasedPath(f.to)).map((f) => f.to)).toEqual([])
+  })
+
+  test('the move looks at exactly those files', () => {
+    for (const f of files) put(f.from, 'x\n')
+    const emitted = new Set(files.map((f) => f.replacement))
+    const looked = [
+      ...moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun: true }),
+      ...moveLegacyToolRoots(dir, { timing: 'after-generation', dryRun: true, emitted }),
+    ].flatMap((m) => m.entries.map((e) => e.path))
+    expect(looked.toSorted()).toEqual(files.map((f) => f.from).toSorted())
   })
 })

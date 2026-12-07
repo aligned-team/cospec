@@ -286,9 +286,12 @@ A project previously initialized with `openspec` **1.7.0+** (its vendor-neutral
 `agents` target, or 1.8.0's Codex output, 1.10's `zed`, or 1.11's `antigravity`)
 may already have `openspec-*` skills in this root. The two coexist: cospec owns
 only its `cospec-*` directories and the marker, and `cospec init --remove-opsx`
-still removes only openspec-authored files (frontmatter `author: openspec`),
-plus OpenSpec's ownership marker `.agents/skills/.openspec-target` once no
-`openspec-*` skill is left beside it.
+still removes only openspec-authored files (frontmatter `author: openspec`) that
+are exactly as an OpenSpec release wrote them, plus OpenSpec's ownership marker
+`.agents/skills/.openspec-target` once no `openspec-*` skill is left beside it
+and it holds one of the shared-root tool ids (`codex`, `agents`, `amp`,
+`antigravity`, `gsd` or `zed`). An edited skill stays, and keeps the marker with
+it. See [what is removed and what is kept](#what-remove-opsx-removes-and-keeps).
 
 :::
 
@@ -317,12 +320,36 @@ there. While a legacy file or a pending move remains, `cospec doctor` reports a
 catch it. Every move appears in init's or update's receipt and in the `--json`
 `migration` array.
 
+If the file at the new path holds the same bytes but is a link (a symbolic link,
+or a hard link of the legacy copy), the legacy copy is kept: cospec drops a
+legacy copy only when the copy at the new path is a separate regular file. The
+receipt says
+`Left 1 file in .kimi/ whose copy in .kimi-code/ is a link, so it was not deleted.`,
+`migration` records the outcome `preserved-linked`, and `cospec update --check`
+reports the same line without counting it as drift. Earlier cospec releases
+dropped that copy (`removed`), as OpenSpec still does (see
+[Deliberate differences in the legacy folders](#deliberate-differences-in-the-legacy-folders)).
+
+A link on the new path that leads back to the legacy copy itself moves nothing.
+The link may be the file (`.kimi-code/skills/openspec-explore/SKILL.md`), a
+folder above it (`.kimi-code/skills/openspec-explore` or `.kimi-code/skills`),
+or the new tool root (`.kimi-code`). The tool reads the legacy copy through that
+link, so `cospec init --remove-opsx` keeps it (reason `link-target`, with the
+link named), and keeps the file's name under the new root too when the scan
+lists it, since both names are one file. No folder the link leads to is removed.
+When cospec cannot tell where a link on the new path leads (a link loop, or a
+folder it cannot search), it keeps the legacy copy as `unreadable`.
+
+`cospec init` reports each legacy copy a move kept once: one `Left …` line and
+one `migration` entry, as `cospec update` does. Earlier cospec releases printed
+the line for a `.kimi/` copy twice.
+
 Kilo Code's commands moved from `.kilocode/workflows/` to `.kilo/command/`.
 `cospec update` prunes cospec's own `cospec-<workflow>.md` there as stale.
 OpenSpec's `opsx-<workflow>.md`, `openspec-proposal.md`, `openspec-apply.md` and
 `openspec-archive.md` are reported by `init` and `doctor` and removed by
-`init --remove-opsx`, matched by known file name only, and every other file
-there stays, so a note of your own survives.
+`init --remove-opsx` when they are unedited, matched by known file name only,
+and every other file there stays, so a note of your own survives.
 
 Cline and Qwen Code have the same kind of leftovers, but they are OpenSpec's
 files, so they follow the [opsx leftover](#coexisting-with-openspec-s-own-files)
@@ -331,10 +358,15 @@ three commands straight into the tool's own folder: `openspec-proposal.md`,
 `openspec-apply.md` and `openspec-archive.md` under `.clinerules/` for Cline and
 under `.qwen/commands/` for Qwen Code. `cospec init` and `cospec doctor` report
 those exact-named files when they carry OpenSpec's `<!-- OPENSPEC:START -->`
-markers, and `cospec init --remove-opsx` (or confirming interactively) removes
-them by exact name, never by wildcard. `cospec update` does not touch them, and
-a same-named file without the markers is left alone. Every other file in those
-folders stays — `.clinerules/` also holds your own rules.
+markers, and `cospec init --remove-opsx` removes them by exact name, never by
+wildcard, when they are also exactly as an OpenSpec release wrote them. No
+question is asked: the flag is the consent. `cospec update` does not touch them,
+and a same-named file without the markers, or an edited one, is left alone (the
+edited one is listed). OpenSpec's own cleanup removes a file at these exact
+names even without the markers, so this is a deliberate difference; see
+[How it relates to OpenSpec](/concepts/how-it-relates-to-openspec#cleaning-up-openspec-s-own-files).
+Every other file in those folders stays — `.clinerules/` also holds your own
+rules.
 
 ## The home skills root (minimax-code)
 
@@ -355,8 +387,10 @@ on the machine.
   never write it.
 - **Leftovers.** An OpenSpec-authored skill under that root
   (`metadata.author: openspec`) is listed by its absolute path by `cospec init`
-  and `cospec doctor`. `cospec init --remove-opsx` deletes it, and only once
-  this run has written the cospec skill that replaces it.
+  and `cospec doctor`. `cospec init --remove-opsx` deletes it when it is
+  unedited, and only once this run has written the cospec skill that replaces
+  it. An edited one is kept and listed, and a skill that no cospec skill
+  replaces this run is listed as not replaced; neither is touched.
 
 ::: tip Managed files, not hand-edited ones
 
@@ -633,24 +667,190 @@ OpenSpec's own generated files (frontmatter `author: openspec`, or, for
 OpenCode's description-only command files, one of the 12 ids the pinned dist
 ever generates plus its `PROJECT_ROOT_GUARD` lead sentence and command reference
 in the body) and lists them with a warning rather than silently leaving two
-competing command sets in place; pass `--remove-opsx` (or confirm interactively)
-to clean them up. Files you authored yourself are never touched — including one
-at a lookalike OpenCode path or id, or one whose own prose happens to mention
-the same upstream command; an old pre-opsx command such as
-`.cursor/commands/openspec-*.md` counts as OpenSpec's only when it carries
-OpenSpec's `<!-- OPENSPEC:START -->` markers, so a same-named file without them
-is left alone (OpenSpec's own cleanup would remove it). The pre-opsx
+competing command sets in place. `cospec init` and `cospec update` never delete
+one unasked, apart from the [legacy tool-root moves](#legacy-tool-roots), which
+drop a legacy copy identical to the one already in the new root: pass
+`--remove-opsx` (or `--yes`, for project files) to clean them up. That flag is
+the whole consent; no question is asked, on a terminal or off one.
+
+### What `--remove-opsx` removes and keeps
+
+A file goes only when two independent keys both hold, checked again from the
+file's own bytes right before it is deleted:
+
+1. **Released path.** The file sits at a path an OpenSpec release wrote it to
+   (the pinned OpenSpec lists 1130 of them), so a copy you made under another
+   name is never deleted.
+2. **Released bytes.** The file is, after OpenSpec's own normalisation (one
+   leading BOM, CRLF line endings, and on the `generatedBy` line its version
+   value, quoting and trailing blanks), exactly a file one of OpenSpec's
+   releases generated, `0.12.0–1.17.0` (the `<range>` below). Any other edit
+   keeps it, unless the edited bytes happen to be exactly another release's
+   output (one release's file without the final newline another release wrote it
+   with, say). Output of releases before 0.12.0 is not in the table, so it is
+   kept as `edited`.
+
+A pre-opsx command (`openspec-*.md`, or one under a directory such as
+`.claude/commands/openspec/`) also needs OpenSpec's `<!-- OPENSPEC:START -->`
+and `<!-- OPENSPEC:END -->` markers, which every command those releases wrote
+carries. Everything else is judged the same way: skills and commands of every
+tool, OpenCode's description-only commands, `openspec/AGENTS.md`, the Codex
+global prompts and the minimax-code skills under your home directory (the last
+two only for a selected harness whose cospec skill replaces them this run).
+
+Nothing is deleted for a file that fails either key. It is **kept**, and listed
+under the reason that explains why, in both modes (with `--remove-opsx` the
+header reads `Kept K …`, without it `Found K …; --remove-opsx keeps them`),
+whenever it still carries what marks a file as OpenSpec's: its frontmatter
+(`author: openspec`, or a `name: "OPSX: …"`), its project-root guard, the
+`OPENSPEC` markers, or an OpenCode command's own shape (`openspec/AGENTS.md`:
+the opening every release wrote it with); a root config block and a Codex global
+prompt are always listed. An edited file that carries none of these is left
+alone without a listing, as a file of your own would be: several OpenSpec
+releases wrote commands whose text has none of them (OpenSpec 1.0.0's Codex
+prompts, for one), so an edit of one is not told apart from your own file.
+
+| Reason               | What it means                                                                                                         | What to do                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `edited`             | Its bytes differ from every file OpenSpec `<range>` generated (likely edited, or written by a release before 0.12.0). | Move what you want into a cospec skill, delete it |
+| `unrecognized-path`  | Its bytes are OpenSpec output, but at a path no release wrote it to (likely a copy).                                  | Delete it by hand if you no longer need the copy  |
+| `markers-share-line` | An `OPENSPEC` block's markers share a line with other text, so the block's extent is ambiguous.                       | Remove the block by hand                          |
+| `not-replaced`       | A home-scoped file, and this run wrote no cospec skill to replace it (other projects may still use it).               | Select the harness, or delete it by hand          |
+| `skills-kept`        | The `.agents/skills/.openspec-target` marker, whose `openspec-*` skill is itself kept above.                          | Goes with the skill when you delete it            |
+| `changed-during-run` | The file changed, or became a link, between the scan and the delete.                                                  | Run `cospec init --remove-opsx` again             |
+| `unreadable`         | cospec cannot read it (its permissions, say), so it cannot tell what it is; listed with the error.                    | Fix its permissions, run `cospec init` again      |
+| `hard-linked`        | A root config file with a hard link under another name, which may be outside the project.                             | Remove the block by hand                          |
+| `link-target`        | A legacy copy (under `.kimi/`, `.windsurf/`, `.codex/` or `.agent/`) that a link on its new path leads to.            | Replace the link with a copy, then delete it      |
+
+No flag deletes a kept file, `--force` included: `init --force` and `update`
+never touch a leftover (apart from the
+[legacy tool-root moves](#legacy-tool-roots)), and a kept file is yours to
+delete by hand. An edited `CLAUDE.md`, `AGENTS.md` or other root config file's
+OpenSpec block is left byte-identical and listed; a block exactly as a release
+wrote it is stripped and the file is kept, never deleted. Two names of one file
+(`CLAUDE.md` a link to `AGENTS.md`) are stripped once and both reported
+stripped. A root config file with a hard link under some other name, which may
+be outside the project, is not stripped, since writing it in place changes every
+name: it is kept as `hard-linked` (OpenSpec writes through it).
+
+If every leftover is edited, `--remove-opsx` deletes nothing, prints no
+`Removed` line and still exits `0`. The receipt's `Removed N` is the number of
+files the run actually deleted. After the files go, the folders they sat in are
+removed only when empty, never recursively (a folder that still holds a kept
+file stays). A legacy tool folder itself (`.windsurf/`, `.agent/`, `.codex/` or
+`.kimi/`) goes only when it is empty after a copy a
+[legacy move](#legacy-tool-roots) kept there is deleted. Deleting any other
+leftover under it, such as a pre-opsx command in `.windsurf/workflows/`, removes
+only the file's own emptied folder; OpenSpec's cleanup also leaves `.windsurf/`
+in place there.
+
+What the leftover scan cannot read is never judged or removed, and the scan
+never ends the run on a bare error. A leftover candidate that earlier cospec
+releases never read (one of the newly covered paths below, a home skill folder
+under one of OpenSpec's skill names) or listed by name only (a Codex global
+prompt) is kept as `unreadable`, and the run still exits `0`. A file or folder
+they did read is listed under `Failed:` instead (exit `1`), with or without the
+flag, and `cospec doctor` reports it as an `unreadable-file` error: a skill or
+command under a harness's own folders, the home skills folder or a skill file in
+it, `openspec/AGENTS.md`, a root config file. When it is one of the files or
+folders those releases stopped on (a skill or command file, a root config file
+cospec cannot even look at, the home skills folder or a skill file in it), the
+run removes nothing they never reached either, and says
+`Leftover cleanup skipped`. On macOS, Bun cannot resolve a file or folder of
+mode 000, which those releases took for one outside the project: such a folder
+is passed over, and such a root config file or `openspec/AGENTS.md` is kept as
+`unreadable`. Anything else the scan cannot read, cospec's own skill folders
+among it, is no leftover and not listed.
+
+Some reads come before the leftover scan, and they still end the run on a bare
+error when they fail, as in earlier cospec releases:
+
+- Harness detection, in `init`, `update` and `doctor`, reads OpenSpec's skills
+  in a home skills folder such as `~/.minimax/skills`. One it cannot read ends
+  the run (`cospec: EACCES: permission denied, open '…/SKILL.md'`, exit `1`)
+  unless a cospec skill there is found first. The scan lists such a skill file
+  as above only when the run gets that far.
+- A [legacy tool-root move](#legacy-tool-roots) reads a legacy copy to compare
+  it with the copy at the new path. One it cannot read ends `init` and `update`
+  the same way.
+- On Linux, `cospec doctor` lists the harness folders before its leftover check,
+  so a folder there it cannot list ends `doctor` the same way.
+
+Fix the permissions, then run the command again.
+
+Leftover locations now cover every path an OpenSpec release wrote, including
+ones cospec's own harness rows never write: `.kimi/skills/`, and
+`.windsurf/skills/`, `.windsurf/workflows/` and `.windsurf/commands/opsx/`. A
+copy a [legacy move](#legacy-tool-roots) kept in the old root (it differed from
+the new one) is listed as a leftover too, and `--remove-opsx` deletes it when it
+is unedited; the `Left N file(s) in .kimi/` line counts only copies still on
+disk afterwards.
+
+#### Deliberate differences in the legacy folders
+
+cospec handles OpenSpec's files under `.kimi/`, `.windsurf/`, `.codex/` and
+`.agent/` differently from OpenSpec in four ways, each on purpose:
+
+- OpenSpec's `update` moves `.windsurf/` into `.devin/` and `.kimi/` into
+  `.kimi-code/` and then regenerates its files over what it moved, while cospec
+  never regenerates OpenSpec's files and keeps an edited one byte for byte,
+  listed as `edited`.
+- When the copy at the new path holds the same bytes but is a symbolic or hard
+  link, OpenSpec drops the legacy copy, while cospec keeps it
+  (`preserved-linked`).
+- When a link on the new path (the file, a folder above it, or the tool root)
+  leads back to the legacy copy, OpenSpec keeps the copy but rewrites it through
+  the link with its current file, while cospec leaves its bytes alone and keeps
+  it under `--remove-opsx` too (`link-target`).
+- When its cleanup empties a legacy folder, OpenSpec removes some (`.agent/`)
+  and leaves others (`.windsurf/`), while cospec removes one only when it
+  deleted a copy a legacy move kept there.
+
+A released command that carries none of the provenance a leftover scan used to
+look for (OpenCode 1.x `.opencode/command/opsx-*.md`, or
+`.codex/prompts/opsx-*.md`) is listed and removed under the same consent, as
+long as it is exactly a released file at a released path. Invalid UTF-8 is never
+released, so a file that is not valid UTF-8 is never removed (OpenSpec decodes
+it leniently).
+
+`cospec doctor` reads the same classification and writes nothing: the
+`opsx-leftover` warning lists exactly what `--remove-opsx` would delete or
+strip, and the `opsx-leftover-kept` warning lists what it would keep, with the
+reason and the by-hand remedy. See [Commands](/reference/commands) for the
+`--json` keys.
+
+### Files that stay out of the scan
+
+Files you authored yourself are never touched, including one at a lookalike
+OpenCode path or id, or one whose own prose happens to mention the same upstream
+command. An old pre-opsx command such as `.cursor/commands/openspec-*.md` counts
+as OpenSpec's only when it carries OpenSpec's `<!-- OPENSPEC:START -->` markers,
+so a same-named file without them is left alone. OpenSpec's own cleanup removes
+such a file by name, markers or not, and removes an edited one too under its
+forced cleanup; cospec requires the markers and an unedited file, for every
+pre-opsx command path and not only for Cline's and Qwen Code's. The pre-opsx
 `openspec/AGENTS.md` is listed and removed the same way, when it opens as the
 instructions file OpenSpec's pre-opsx releases (0.2.0 through 0.23.0) wrote
 whole to that path (they never wrapped it in the marker pair) and is a regular
 file reached without a link at any component, so a linked `openspec/` is never
-read for it; an edited copy that keeps the opening is listed too. The scan also
-never descends into a nested git worktree checkout (such as one under
-`.claude/worktrees/`, or a scan directory that is itself an embedded clone or a
-symlink into such a checkout) — that copy of the project is cleaned up by its
-own `cospec init --remove-opsx` — and never follows a symlinked scan root (a
-`.claude` or `.agents/skills` that is itself a symlink to a directory outside
-the project) out of the project either; a directory outside your project is
-never listed or deleted by `--remove-opsx`, however it's reached. See
-[How it relates to OpenSpec](/concepts/how-it-relates-to-openspec) for the
-version pin this wrapping relies on.
+read for it; an edited copy that keeps the opening is listed as edited, and its
+folder is never removed. The scan also never descends into a nested git worktree
+checkout (such as one under `.claude/worktrees/`, or a scan directory that is
+itself an embedded clone or a symlink into such a checkout) — that copy of the
+project is cleaned up by its own `cospec init --remove-opsx` — and never follows
+a symlinked scan root (a `.claude` or `.agents/skills` that is itself a symlink
+to a directory outside the project) out of the project either; a directory
+outside your project is never listed or deleted by `--remove-opsx`, however it's
+reached.
+
+### The released-output table
+
+The set of released files is OpenSpec 1.17.0's own table of fingerprints, copied
+into cospec as a generated module
+(`apps/cli/src/harness/released-fingerprints.ts`) rather than computed at run
+time. A new OpenSpec pin refreshes it with `mise run vendor:openspec`, and the
+build fails until it is refreshed, so the range above only grows when cospec's
+pin does. See
+[How it relates to OpenSpec](/concepts/how-it-relates-to-openspec#cleaning-up-openspec-s-own-files)
+for how this differs from OpenSpec's own cleanup, and for the version pin this
+wrapping relies on.

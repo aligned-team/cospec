@@ -5,11 +5,13 @@ import {
   existsSync,
   lstatSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   statSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import { isolatedWriteFailure } from '../core/errno.ts'
 import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
 
 /**
@@ -132,6 +134,86 @@ export class LinkLoopError extends OutsideProjectError {
   constructor(relpath: string) {
     super(relpath, LOOP_REASON)
     this.name = 'LinkLoopError'
+  }
+}
+
+/** A path a scan could not read, with the message a failure list or a kept entry shows. */
+export interface UnreadablePath {
+  path: string
+  error: string
+}
+
+/**
+ * What one leftover scan could not read (edit-aware-leftover-cleanup design, decision U), sorted by
+ * what the scan before edit-aware cleanup (cospec 0.12.1) did with the same read, so no outcome is
+ * worse than it was: `failed` holds the reads it made too, each listed as a failure; `stopped` says
+ * one of them is a read it ended the run on, so nothing it never reached is removed; `unread` holds
+ * the leftover candidates it never read, or found by name only, each kept and listed. With
+ * `propagate`, a read that would be `failed` throws instead, as it did without a list.
+ */
+export interface ScanReads {
+  readonly propagate: boolean
+  readonly failed: UnreadablePath[]
+  readonly unread: UnreadablePath[]
+  stopped: boolean
+}
+
+export const scanReads = (propagate: boolean): ScanReads => ({
+  propagate,
+  failed: [],
+  unread: [],
+  stopped: false,
+})
+
+/**
+ * How a failed read counts: `fails` and `stops`, a read the earlier scan made (it listed it, or
+ * ended the run on it); `kept`, a leftover candidate it never read or found by name only; `skip`,
+ * anything else it never read.
+ */
+export type ReadOutcome = 'fails' | 'stops' | 'kept' | 'skip'
+
+/**
+ * The message a failed read of `path` is listed under: a permission or path-type errno's, or the
+ * loop refusal for a link loop; undefined for any other error, which the caller rethrows.
+ */
+export function readFailure(path: string, error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ELOOP'
+    ? new LinkLoopError(path).message
+    : isolatedWriteFailure(error)
+}
+
+/**
+ * Records a failed read of `path` in `reads` by `outcome`, under {@link readFailure}'s message.
+ * Any other error propagates, whatever the outcome.
+ */
+export function recordRead(
+  reads: ScanReads,
+  outcome: ReadOutcome,
+  path: string,
+  error: unknown,
+): void {
+  const message = readFailure(path, error)
+  if (message === undefined) throw error
+  if (outcome === 'skip') return
+  if (outcome === 'kept') {
+    reads.unread.push({ path, error: message })
+    return
+  }
+  if (reads.propagate) throw error
+  reads.failed.push({ path, error: message })
+  if (outcome === 'stops') reads.stopped = true
+}
+
+/**
+ * For a file the earlier scan skipped as outside the project only because its real path could not
+ * be taken (Bun answers `EACCES` for a mode 000 file on macOS): one that cannot be read is kept as
+ * unread under `path`; one that can is skipped, as before.
+ */
+export function keepIfUnreadable(reads: ScanReads, path: string, abs: string): void {
+  try {
+    readFileSync(abs)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') recordRead(reads, 'kept', path, error)
   }
 }
 
