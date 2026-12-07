@@ -38,6 +38,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import { relayedReason } from './archive-output.ts'
+import { realPathByName } from './real-path.ts'
 import { assertDiscoveredSpecFile } from './spec-paths.ts'
 
 /** What one scratch run of the wrapped archive printed and exited with. */
@@ -88,7 +89,7 @@ function copiedRoots(openspec: string, changeId: string): CopiedRoot[] {
     ...CONFIG_FILES.filter((f) => existsSync(join(openspec, f))),
     ...['schemas', 'specs'].filter((d) => existsSync(join(openspec, d))),
     join('changes', changeId),
-  ].map((rel) => ({ rel, real: realpathSync(join(openspec, rel)) }))
+  ].map((rel) => ({ rel, real: realPathByName(join(openspec, rel)) }))
 }
 
 function within(parent: string, child: string): boolean {
@@ -143,7 +144,7 @@ function inProjectSpecLink(specsRoot: string, spelledLink: string): string | und
     if (!(error instanceof Error)) throw error
     return undefined
   }
-  return realpathSync(spelledLink)
+  return realPathByName(spelledLink)
 }
 
 /** What a walk of the copied paths found among their links. */
@@ -169,7 +170,7 @@ export function scanLinks(base: string, changeId: string): LinkScan {
   const leaves = (link: string, specsRoot: string | undefined, spelled: string): boolean => {
     let target: string
     try {
-      target = realpathSync(link)
+      target = realPathByName(link)
     } catch (error) {
       // A dangling link cannot be proven to stay inside.
       if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return true
@@ -237,7 +238,7 @@ function copyEntry(
   if (stat.isSymbolicLink()) {
     const target = linked.get(linkKey(src))
     if (target !== undefined) copyFileSync(target, dst)
-    else symlinkSync(relative(dirname(dst), scratchFor(realpathSync(src))), dst)
+    else symlinkSync(relative(dirname(dst), scratchFor(realPathByName(src))), dst)
   } else if (stat.isDirectory()) {
     mkdirSync(dst)
     for (const name of listable(src) ?? [])

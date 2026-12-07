@@ -19,6 +19,7 @@ import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:pat
 import { parse as parseYaml } from 'yaml'
 
 import { openspecPackageDir } from './openspec.ts'
+import { realPathByName } from './real-path.ts'
 import { respellRemedies } from './remedies.ts'
 
 export const METADATA_FILENAME = '.openspec.yaml'
@@ -409,7 +410,7 @@ function schemaCandidateDir(schemasDir: string, name: string): string | undefine
   try {
     const within =
       isPathWithin(resolve(dir), resolve(file)) &&
-      isPathWithin(realpathSync.native(dir), realpathSync.native(file))
+      isPathWithin(realpathSync.native(dir), realPathByName.native(file))
     return within ? dir : undefined
   } catch {
     return undefined

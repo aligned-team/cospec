@@ -556,23 +556,43 @@ treats `ELOOP` as that refusal, never a bare errno; there is one containment
 comparison, in `scan-walk.ts` (`resolveTarget`, which refuses a link it cannot
 resolve instead of stepping up past it), so a new check reuses it and never
 keeps a private copy, and a receipt reports what the contained write returned,
-never what it planned. A failed file sets `generate()`'s `cleanupBlocked`,
-decided before its first removal from its own write failures, the manifest
-(contained and probed there, its folder and the file itself, though written
-after the prune; not at all when its bytes are already current, compared through
-`normalizeEquivalent`; in a plan only when `manifestHoldsBack` finds a removal,
-the migration or a legacy move pending, else the plan keeps `main`'s verdict)
-and `init`'s own setup writes and reads, which `init` makes before generating
-and passes in as `setupFailures`: the run then removes nothing, so a new removal
-step consults it (`init`'s own removals read `writeFailed`, which adds a late
-manifest failure that also sets `setupBlocked`), never clean up after a failure,
-and a new `init` write goes through `containedWrite` ahead of `generate()`. A
-removal, strip, move or read that fails, a refused Copilot cloud removal guard
-included, is recorded through `failureRecorder` (an `OnFailure` for the legacy
-moves) as a failure of its own file after that decision and blocks nothing; a
-new one does the same, never a bare errno or a skip with a note. Every read of a
-managed or measured file goes through `core/managed-read.ts` (`readManaged`,
-`listManaged`, `statManaged`, `readEvidence`, `statEvidence`), never a bare
+never what it planned. Every real path of what may be a file, there and anywhere
+under `apps/cli/src`, is taken through `realPathByName` (`core/real-path.ts`):
+Bun on macOS can answer a file with several hard links with another of its names
+while the machine is busy. The helper asks the runtime first and keeps its
+answer unless, on macOS, it is shown not to name the entry the path reaches (the
+entry's name on disk replaces it, the entry found by name, by JavaScript's
+folding, or, for a folding the volume does and JavaScript's lower case does not,
+as the one entry that is the file; where none is found, a folder that cannot be
+listed, holds over 1024 entries or holds two links of the file, an answer naming
+the file itself there is kept beyond ASCII and any other is replaced by the
+path's own spelling); every other system keeps the runtime's call alone, and
+every refusal is the runtime's own. The check is total: nothing it throws
+reaches the caller, and anything that stops it, of any shape, keeps the
+runtime's answer, the floor's exact behaviour. Its `real-path-shapes` test holds
+every answer to the real path the test built, never to one ask of the runtime,
+which the parallel suite's load can make wrong. A real path taken any other way
+is a directory's, listed with its reason in the read-site inventory's
+`DIRECTORY_REAL_PATHS`, which fails on any other, as on an import of anything
+but `realPathByName` from `core/real-path.ts` (`realPathOn('linux')` is the
+runtime's bare call on macOS). A failed file sets `generate()`'s
+`cleanupBlocked`, decided before its first removal from its own write failures,
+the manifest (contained and probed there, its folder and the file itself, though
+written after the prune; not at all when its bytes are already current, compared
+through `normalizeEquivalent`; in a plan only when `manifestHoldsBack` finds a
+removal, the migration or a legacy move pending, else the plan keeps `main`'s
+verdict) and `init`'s own setup writes and reads, which `init` makes before
+generating and passes in as `setupFailures`: the run then removes nothing, so a
+new removal step consults it (`init`'s own removals read `writeFailed`, which
+adds a late manifest failure that also sets `setupBlocked`), never clean up
+after a failure, and a new `init` write goes through `containedWrite` ahead of
+`generate()`. A removal, strip, move or read that fails, a refused Copilot cloud
+removal guard included, is recorded through `failureRecorder` (an `OnFailure`
+for the legacy moves) as a failure of its own file after that decision and
+blocks nothing; a new one does the same, never a bare errno or a skip with a
+note. Every read of a managed or measured file goes through
+`core/managed-read.ts` (`readManaged`, `listManaged`, `statManaged`,
+`readEvidence`, `statEvidence`), never a bare
 `readFileSync`/`existsSync`/`readdirSync` whose errno nothing isolates:
 `ENOENT`/`ENOTDIR`/`ELOOP` are absence, `EACCES`/`EPERM`/`EISDIR` are
 `unreadable`, every other errno propagates, unless the read replaced an

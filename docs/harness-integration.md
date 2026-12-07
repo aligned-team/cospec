@@ -176,30 +176,53 @@ operation: `commands/update.ts` `put`/`drop` for the generated files,
 `writeManifest` in `core/managed-files.ts` for the manifest, and
 `containedWrite` in `commands/init.ts` for the scaffold folders, `config.yaml`,
 `.claude/settings.json` and the three gate files. It judges the deepest existing
-ancestor by realpath, so a directory linked outside the project is refused (an
-`OutsideProjectError`, recorded in `failed` with the other isolated failures)
-while a link resolving back inside is followed; home-scoped files are exempt
-from containment but still refused when they loop (`assertNoLinkLoop`, through
-`put`/`drop`'s `refuseLoops`). The walk up passes only a missing path, a path
-below a directory the process may not search, or a real directory or file it may
-not resolve; a link that exists but cannot be resolved (unreadable target,
-dangling) is refused as leaving the project, a link loop is a `LinkLoopError`
-(its own message, still a refusal, `isLoopRefusal`), and any other errno
-propagates. A loop is the same refusal in a plan and a run on every path a run
-reads or writes, never a bare `ELOOP`: a manifest that loops is not up to date
-(`manifestUpToDate`) and is refused by its containment check; a Copilot cloud
-path that loops fails its path guard with the loop message and, because `main`
-ended every mode there, is a failed file for `update` too (`cloudLoop`: it
-blocks cleanup and holds every move); a loop at the shared root's marker is no
-ownership signal (`isProjectPath`), so the marker's write refuses it; a root
-config file that loops is recorded in `unreadable` as one that cannot be read
-is. `doctor` reports a refused path as a `refused-path` ERROR, a WARNING for a
-Copilot cloud file that links out (as `update` only warns), and a root config
-file it cannot read as an `unreadable-file` ERROR. What `containedWrite` returns
-is what the receipt and `--json` report: a refused file is never a merged
-permission, a written schema or a gate file written. `reachesWithoutLink` is the
-binary's own component-by-component link test, used for the one
-`openspec/AGENTS.md` probe.
+ancestor by realpath (`realPathByName` in `core/real-path.ts`, the one way
+cospec takes the real path of what may be a file: Bun on macOS can answer a file
+with several hard links with another of its names while the machine is busy with
+file-system work, the name the kernel cached last. The helper asks the runtime
+first, with the call the site made before, and keeps its answer unless it is
+shown wrong. On macOS, for a file of several links, the links at the end of the
+path are followed by hand to the folder the path leads into, a relative link's
+text walked one name at a time as the kernel walks it, and an answer that does
+not name, in that folder and not through a link to it, the entry on disk the
+path opens there is replaced by that folder's real path joined with the entry's
+name as it is on disk. The entry is the path's name, or one equal to it under
+JavaScript's case and Unicode folding, or else, where the volume folds as
+JavaScript's lower case does not (`STRASSE.md` for `straße.md`, `ﬁ` for `fi`),
+the one entry that is the file (device and inode, among at most 1024 entries); a
+folder Bun refuses (mode 111 or 311) is found in its parent the same way. No
+entry is found when the folder cannot be listed, holds more entries, or holds
+two links of the file. Then, when either name is not ASCII, an answer whose name
+in that folder is the file itself is kept, and any other answer is replaced by
+the folder joined with the name as the path spells it, not as it is on disk. On
+every other system, and for a file with one link or a directory, the runtime's
+call is the helper. Every refusal is the runtime's own. The check after the call
+is total: anything it throws, a step it cannot do, and a link on the way the
+process may not read (mode 000, which the kernel follows but `readlink` refuses)
+keep the runtime's answer, right or wrong, as before the helper), so a directory
+linked outside the project is refused (an `OutsideProjectError`, recorded in
+`failed` with the other isolated failures) while a link resolving back inside is
+followed; home-scoped files are exempt from containment but still refused when
+they loop (`assertNoLinkLoop`, through `put`/`drop`'s `refuseLoops`). The walk
+up passes only a missing path, a path below a directory the process may not
+search, or a real directory or file it may not resolve; a link that exists but
+cannot be resolved (unreadable target, dangling) is refused as leaving the
+project, a link loop is a `LinkLoopError` (its own message, still a refusal,
+`isLoopRefusal`), and any other errno propagates. A loop is the same refusal in
+a plan and a run on every path a run reads or writes, never a bare `ELOOP`: a
+manifest that loops is not up to date (`manifestUpToDate`) and is refused by its
+containment check; a Copilot cloud path that loops fails its path guard with the
+loop message and, because `main` ended every mode there, is a failed file for
+`update` too (`cloudLoop`: it blocks cleanup and holds every move); a loop at
+the shared root's marker is no ownership signal (`isProjectPath`), so the
+marker's write refuses it; a root config file that loops is recorded in
+`unreadable` as one that cannot be read is. `doctor` reports a refused path as a
+`refused-path` ERROR, a WARNING for a Copilot cloud file that links out (as
+`update` only warns), and a root config file it cannot read as an
+`unreadable-file` ERROR. What `containedWrite` returns is what the receipt and
+`--json` report: a refused file is never a merged permission, a written schema
+or a gate file written. `reachesWithoutLink` is the binary's own
+component-by-component link test, used for the one `openspec/AGENTS.md` probe.
 
 Cleanup is all-or-nothing per run for every removal, and per tool for the moves
 after generation. `generate()` decides `cleanupBlocked` once, after its writes

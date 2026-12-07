@@ -13,6 +13,8 @@ import { expand } from 'brace-expansion'
 import picomatch from 'picomatch'
 import { globSync } from 'tinyglobby'
 
+import { realPathByName } from './real-path.ts'
+
 const EXTGLOB_RE = /[!*+?@]\([^(]*\)/u
 const BRACE_EXPANSION_SEPARATORS_RE = /,|\.\./u
 const DUPLICATE_SLASH_RE = /(?!^)\/{2,}/gu
@@ -253,10 +255,10 @@ export function isGlobPattern(pattern: string): boolean {
 /** The binary's `FileSystemUtils.canonicalizeExistingPath`. */
 export function canonicalizeExistingPath(targetPath: string): string {
   try {
-    return realpathSync.native(targetPath)
+    return realPathByName.native(targetPath)
   } catch {
     try {
-      return realpathSync(targetPath)
+      return realPathByName(targetPath)
     } catch {
       return resolve(targetPath)
     }
@@ -278,7 +280,7 @@ function canonicalizePotentialPath(targetPath: string): string {
       // lstat distinguishes a missing path from a dangling symlink, which
       // realpath reports as ENOENT either way.
       lstatSync(existingPath)
-      return resolve(realpathSync.native(existingPath), ...missingSegments)
+      return resolve(realPathByName.native(existingPath), ...missingSegments)
     } catch (err) {
       if (errorCode(err) !== 'ENOENT') throw err
       let dangling = false

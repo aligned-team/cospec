@@ -45,6 +45,7 @@ import {
   readManagedBytes,
   statEvidence,
 } from '../core/managed-read.ts'
+import { realPathByName } from '../core/real-path.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from './adapters.ts'
 import { removalProof } from './leftover-classify.ts'
 import { dropLegacyCopy } from './leftover-remove.ts'
@@ -752,7 +753,7 @@ function samePath(a: string, b: string): boolean {
  */
 function realPathOf(abs: string, hops = 0): string {
   try {
-    return realpathSync.native(abs)
+    return realPathByName.native(abs)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if ((code !== 'EACCES' && code !== 'EPERM') || hops > 40) throw error
