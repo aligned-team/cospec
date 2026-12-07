@@ -21,7 +21,10 @@ import {
   isOutsideProject,
   isRefusal,
   LinkLoopError,
+  loopSentence,
   OutsideProjectError,
+  type Placement,
+  placementOf,
   probeRemove,
   probeWrite,
   resolvesInsideProject,
@@ -427,3 +430,38 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     })
   },
 )
+
+// A note can tell a loop from a path out of the project (codex-link-self-delete): `placementOf`
+// answers what `resolvesInsideProject` answers, with the loop told apart.
+describe.skipIf(process.platform === 'win32')('placementOf', () => {
+  let dir: string
+  let outside: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cospec-placement-'))
+    outside = mkdtempSync(join(tmpdir(), 'cospec-placement-out-'))
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  test('inside, outside, a loop, a dangling link, and a missing tail', () => {
+    mkdirSync(join(dir, 'a'))
+    symlinkSync(outside, join(dir, 'out'))
+    symlinkSync('loop', join(dir, 'loop'))
+    symlinkSync('nowhere', join(dir, 'dangling'))
+    const cases: [string, Placement][] = [
+      ['a/new/file.md', 'inside'],
+      ['out/file.md', 'outside'],
+      ['loop/file.md', 'loop'],
+      ['loop', 'loop'],
+      ['dangling/file.md', 'outside'],
+    ]
+    for (const [rel, placed] of cases) {
+      expect({ rel, placed: placementOf(dir, join(dir, rel)) }).toEqual({ rel, placed })
+      expect(resolvesInsideProject(dir, join(dir, rel))).toBe(placed === 'inside')
+    }
+    expect(loopSentence('loop')).toBe('loop is, or runs through, a link loop')
+    expect(new LinkLoopError('loop').message).toBe(`refused: ${loopSentence('loop')}`)
+  })
+})

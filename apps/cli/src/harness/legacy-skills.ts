@@ -27,6 +27,7 @@ import {
   rmdirSync,
   rmSync,
   type Stats,
+  statSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
@@ -45,11 +46,15 @@ import {
   statEvidence,
 } from '../core/managed-read.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from './adapters.ts'
+import { removalProof } from './leftover-classify.ts'
 import { dropLegacyCopy } from './leftover-remove.ts'
 import { legacyMoveFiles } from './legacy-move-files.ts'
 import { isRedundantCopy } from './released-output.ts'
 import {
-  OutsideProjectError,
+  assertInsideProject,
+  loopSentence,
+  type Placement,
+  placementOf,
   probeRemove,
   probeWrite,
   resolvesInsideProject as withinProject,
@@ -142,6 +147,11 @@ export function migrateLegacySkills(
     if (!entry.isDirectory() || !entry.name.startsWith('cospec-')) continue
     const relpath = `${LEGACY_CODEX_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`
     const abspath = join(cwd, relpath)
+    const replacement = `${SHARED_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`
+    // The copy is its replacement under another name (a link at the skill's folder or its
+    // `SKILL.md`, on either side, or a hard link): removing it would remove the skill this run
+    // wrote. It is no legacy copy, so it is neither removed nor reported.
+    if (sameFile(abspath, join(cwd, replacement))) continue
     // The gate was `existsSync`, which answered every failure with "not there". A copy its own
     // folder (or `.codex/skills`) hides is neither there nor absent: it is not measured, removes
     // nothing and fails nothing (design D13). A copy that is there and cannot be read stays and is
@@ -165,7 +175,6 @@ export function migrateLegacySkills(
     // dropped). Never delete without a replacement; report it so the user is
     // told the file is still sitting in a legacy location.
     // The same when the replacement was rendered but is not on disk and current after this run.
-    const replacement = `${SHARED_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`
     if (!emitted.has(replacement) || !(opts.current?.has(replacement) ?? true)) {
       out.push({ path: relpath, outcome: 'preserved-modified', noReplacement: true })
       continue
@@ -178,8 +187,8 @@ export function migrateLegacySkills(
       const planOnly = opts.dryRun && opts.onFailure === undefined
       const removed = tryFile(relpath, opts.onFailure, () => {
         // Checked right before the delete, also in a plan: a file that resolves outside the
-        // project (through a linked `.codex/skills`, say) is refused, never deleted.
-        if (!planOnly && !withinProject(cwd, abspath)) throw new OutsideProjectError(relpath)
+        // project (through a linked `.codex/skills`, say), or loops, is refused, never deleted.
+        if (!planOnly) assertInsideProject(cwd, abspath)
         if (!opts.dryRun) rmSync(abspath)
         else if (opts.probe) probeRemove(abspath)
       })
@@ -211,9 +220,14 @@ function renderedSharedSkills(emitted: ReadonlySet<string>): boolean {
   return false
 }
 
+/**
+ * Removes the folder at `abspath` when it is empty. A link is no folder to remove, wherever it
+ * leads: it stays, and so does what it leads to.
+ */
 function rmdirIfEmpty(abspath: string): void {
   if (!existsSync(abspath)) return
   if (readdirSync(abspath).length > 0) return
+  if (lstatSync(abspath).isSymbolicLink()) return
   rmdirSync(abspath)
 }
 
@@ -272,6 +286,13 @@ export interface LegacyToolMove {
   keptInPlace: number
   /** OpenSpec files left under the legacy root because the destination is a link (cospec's own). */
   linkedInPlace: number
+  /**
+   * The files counted in `keptInPlace` that are, read this run, unedited output of an OpenSpec
+   * release at a path a release wrote. Only those the leftover classification also lists as
+   * removable ({@link withRemovableReleased}) are what `cospec init --remove-opsx` deletes. Not in
+   * `--json`.
+   */
+  released: string[]
   declined: boolean
   entries: LegacyMoveEntry[]
 }
@@ -333,9 +354,14 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
         continue
       }
       if (rootStat.state === 'absent') continue
-      if (!withinProject(cwd, legacyAbs) || !withinProject(cwd, join(cwd, row.skillsDir))) {
+      const skipped = skipReason(
+        cwd,
+        [legacy.root, row.skillsDir],
+        'the directory resolves outside this project',
+      )
+      if (skipped !== undefined) {
         process.stderr.write(
-          `cospec: skipping legacy ${legacy.root}/ migration because the directory resolves outside this project\n`,
+          `cospec: skipping legacy ${legacy.root}/ migration because ${skipped}\n`,
         )
         continue
       }
@@ -349,13 +375,14 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
         commandFiles: 0,
         keptInPlace: 0,
         linkedInPlace: 0,
+        released: [],
         declined: false,
         entries: [],
       }
       const after = opts.timing === 'after-generation'
       for (const file of legacyMoveFiles(row, legacy.root)) {
         if (after && !(opts.emitted?.has(file.replacement) ?? false)) continue
-        const entry = moveOne(cwd, {
+        const moved = moveOne(cwd, {
           from: file.from,
           to: file.to,
           dryRun: opts.dryRun,
@@ -363,8 +390,10 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
           onFailure: opts.onFailure,
           reads: opts.reads,
         })
-        if (entry === undefined) continue
+        if (moved === undefined) continue
+        const { entry } = moved
         move.entries.push(entry)
+        if (moved.released) move.released.push(entry.path)
         if (entry.outcome === 'preserved-modified') move.keptInPlace++
         else if (entry.outcome === 'preserved-linked') move.linkedInPlace++
         else if (file.kind === 'skill') move.skillDirs++
@@ -462,10 +491,16 @@ export function legacyMoveLines(moves: readonly LegacyToolMove[], check: boolean
     }
     if (m.keptInPlace > 0) {
       const n = m.keptInPlace
-      lines.push(
+      const left =
         `Left ${n} file${n === 1 ? '' : 's'} in ${m.from}/ that differ${n === 1 ? 's' : ''} ` +
-          `from the copy in ${m.to}/. Nothing was overwritten — compare the two and delete ` +
-          `the ${m.from}/ copy once you have kept anything you customized.`,
+        `from the copy in ${m.to}/.`
+      // Release output, every one: nothing of the user's is in them to compare or keep.
+      lines.push(
+        m.released.length === n
+          ? `${left} ${n === 1 ? 'It is an unedited file' : 'They are unedited files'} from an ` +
+              `older OpenSpec release: cospec init --remove-opsx deletes ${n === 1 ? 'it' : 'them'}.`
+          : `${left} Nothing was overwritten — compare the two and delete ` +
+              `the ${m.from}/ copy once you have kept anything you customized.`,
       )
     }
     if (m.linkedInPlace > 0) {
@@ -480,6 +515,19 @@ export function legacyMoveLines(moves: readonly LegacyToolMove[], check: boolean
     }
   }
   return lines
+}
+
+/**
+ * `moves` with each `released` list cut to the paths in `removable`: the project files the
+ * leftover classification lets `cospec init --remove-opsx` delete ({@link removableProjectFiles}
+ * in `leftover-classify.ts`). A kept copy the scan does not list as removable, one reached through
+ * a link say, keeps the compare line, since `--remove-opsx` never deletes it.
+ */
+export function withRemovableReleased(
+  moves: readonly LegacyToolMove[],
+  removable: ReadonlySet<string>,
+): LegacyToolMove[] {
+  return moves.map((m) => ({ ...m, released: m.released.filter((path) => removable.has(path)) }))
 }
 
 /** Whether a move left the legacy copy where it was, beside a copy that differs or is a link. */
@@ -511,6 +559,15 @@ function consentNotice(m: LegacyToolMove): string {
   return m.consentNotice ?? `${m.from}/ is the former location for this tool; ${m.to}/ is current.`
 }
 
+/**
+ * What one file's move did, and, for a copy kept because it differs, whether that copy is unedited
+ * release output at a path a release wrote (the deleter's own proof, {@link removalProof}).
+ */
+interface MoveResult {
+  entry: LegacyMoveEntry
+  released: boolean
+}
+
 function moveOne(
   cwd: string,
   file: {
@@ -521,7 +578,7 @@ function moveOne(
     onFailure?: OnFailure
     reads?: ReadFailures
   },
-): LegacyMoveEntry | undefined {
+): MoveResult | undefined {
   const source = join(cwd, file.from)
   // The gate was `existsSync`: a source a directory nothing may search hides was "not there", so
   // nothing moved. It still moves nothing, and is told as not measured (design D13).
@@ -532,10 +589,9 @@ function moveOne(
   }
   if (sourceStat.state === 'absent') return undefined
   const destination = join(cwd, file.to)
-  if (!withinProject(cwd, source) || !withinProject(cwd, destination)) {
-    process.stderr.write(
-      `cospec: skipping legacy ${file.from} migration because it resolves outside this project\n`,
-    )
+  const skipped = skipReason(cwd, [file.from, file.to], 'it resolves outside this project')
+  if (skipped !== undefined) {
+    process.stderr.write(`cospec: skipping legacy ${file.from} migration because ${skipped}\n`)
     return undefined
   }
   // One file under two names (a link at `to` that leads back to the copy) moves nothing, as before:
@@ -549,6 +605,7 @@ function moveOne(
   // write to a hidden path is the failure it always was).
   const destinationExists = statEvidence(cwd, destination).state === 'stat'
   let outcome: LegacyMoveEntry['outcome'] = 'moved'
+  let sourceBytes: Uint8Array | undefined
   if (destinationExists) {
     const sourceRead = readManagedBytes(source)
     const destinationRead = readManagedBytes(destination)
@@ -562,6 +619,7 @@ function moveOne(
       return undefined
     }
     if (sourceRead.state !== 'bytes') return undefined
+    sourceBytes = sourceRead.bytes
     // The same bytes behind a link at `to`, or `to` the same file through a hard link: the deleter
     // never drops a copy then (design R2), so a plan says the copy stays, as the run will.
     outcome =
@@ -572,7 +630,13 @@ function moveOne(
           ? 'preserved-linked'
           : 'removed'
   }
-  if (outcome === 'preserved-linked') return { path: file.from, outcome, to: file.to }
+  const result = (entry: LegacyMoveEntry, released = false): MoveResult => ({ entry, released })
+  if (outcome === 'preserved-linked') return result({ path: file.from, outcome, to: file.to })
+  if (outcome === 'preserved-modified' && sourceBytes !== undefined) {
+    const copy = { scope: 'project', path: file.from, kind: 'file', rule: 'released-file' } as const
+    const released = removalProof(copy, sourceBytes, { emitted: new Set() })
+    return result({ path: file.from, outcome, to: file.to }, released)
+  }
   if (outcome !== 'preserved-modified') {
     if (!file.dryRun && outcome === 'removed') {
       // OpenSpec's copy, redundant beside the one at `to`: the one deleter of another tool's files
@@ -584,7 +648,7 @@ function moveOne(
         const kept = linkedReplacement(source, destination)
           ? 'preserved-linked'
           : 'preserved-modified'
-        return { path: file.from, outcome: kept, to: file.to }
+        return result({ path: file.from, outcome: kept, to: file.to })
       }
       if (dropped.outcome === 'failed') {
         const failure = new IsolatedFailure(dropped.error)
@@ -612,7 +676,7 @@ function moveOne(
       tryFile(dir, file.onFailure, () => rmdirIfEmpty(dirname(source)))
     }
   }
-  return { path: file.from, outcome, to: file.to }
+  return result({ path: file.from, outcome, to: file.to })
 }
 
 /**
@@ -631,6 +695,47 @@ function linkedReplacement(source: string, destination: string): boolean {
   if (to.isSymbolicLink()) return true
   const from = lstatSync(source)
   return from.dev === to.dev && from.ino === to.ino
+}
+
+/**
+ * Why a move of `relpaths` (project-relative, asked in order, as the floor asked whether each
+ * resolves inside the project) is skipped: the note's reason for the first that does not resolve
+ * inside, or undefined when all do. A loop is named as one; anything else keeps `outside`.
+ */
+function skipReason(cwd: string, relpaths: readonly string[], outside: string): string | undefined {
+  for (const relpath of relpaths) {
+    const placed: Placement = placementOf(cwd, join(cwd, relpath))
+    if (placed === 'loop') return loopSentence(relpath)
+    if (placed === 'outside') return outside
+  }
+  return undefined
+}
+
+/**
+ * Whether `a` and `b` name one file: the same real path once links resolve ({@link samePath}), or
+ * one file under two names through a hard link.
+ */
+export function sameFile(a: string, b: string): boolean {
+  if (samePath(a, b)) return true
+  const id = fileIdentity(a)
+  return id !== undefined && id === fileIdentity(b)
+}
+
+/**
+ * The device and inode `abs` resolves to, links followed: two paths with the same identity are one
+ * file. Undefined when the system cannot say (any errno: not there, below a file, a loop, a
+ * permission, a name too long): nothing is then known to be the same file as it, and the caller
+ * goes on to the read it always made, which decides the errno as before. Only a failure that is
+ * not an errno propagates.
+ */
+export function fileIdentity(abs: string): string | undefined {
+  try {
+    const stats = statSync(abs, { bigint: true })
+    return `${stats.dev}:${stats.ino}`
+  } catch (error) {
+    if (typeof (error as NodeJS.ErrnoException).code === 'string') return undefined
+    throw error
+  }
 }
 
 /** Two paths naming one file once symlinks resolve (`ln -s .devin .windsurf`). */

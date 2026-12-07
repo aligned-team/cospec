@@ -1016,6 +1016,18 @@ export function classifyLeftovers(cwd: string, opts: ClassifyOptions): Classific
   return out
 }
 
+/**
+ * The project files a classification lets `cospec init --remove-opsx` delete: its removable
+ * project files, none while a failed read stops the project's removals. A file the scan never
+ * lists (one reached through a link) is not among them.
+ */
+export function removableProjectFiles(c: Classification): Set<string> {
+  if (c.stopped.project) return new Set()
+  return new Set(
+    c.removable.filter((l) => l.scope === 'project' && l.kind === 'file').map((l) => l.path),
+  )
+}
+
 const pathOf = (entry: ScannedFile | UnreadablePath): string =>
   'relpath' in entry ? entry.relpath : entry.path
 

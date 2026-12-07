@@ -12,6 +12,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -227,10 +228,10 @@ describe('legacy tool roots move on init', () => {
     expect(readFileSync(dest, 'utf8')).toBe('# customised\n')
     expect(readFileSync(join(repo.dir, '.windsurf/workflows/opsx-apply.md'), 'utf8')).toBe(legacy)
     expect(run.stdout).toContain('Migrated 12 skills and 11 commands: .windsurf → .devin\n')
+    // OpenSpec's own file, unedited: `init --remove-opsx` deletes it (change codex-link-self-delete).
     expect(run.stdout).toContain(
-      'Left 1 file in .windsurf/ that differs from the copy in .devin/. Nothing was ' +
-        'overwritten — compare the two and delete the .windsurf/ copy once you have kept ' +
-        'anything you customized.\n',
+      'Left 1 file in .windsurf/ that differs from the copy in .devin/. It is an unedited file ' +
+        'from an older OpenSpec release: cospec init --remove-opsx deletes it.\n',
     )
   }, 120_000)
 
@@ -399,20 +400,207 @@ describe('a legacy copy the move kept is a leftover at a released path (R2)', ()
     expect(text.stdout).toContain(LEFT)
   }, 120_000)
 
-  test('update --check and --dry-run say what they said before: the copy is reported, nothing is written', async () => {
+  // An unedited release copy is reported as one that `init --remove-opsx` deletes (change
+  // codex-link-self-delete); an edited one keeps the compare-and-delete advice.
+  const RELEASED = `${LEFT} It is an unedited file from an older OpenSpec release: cospec init --remove-opsx deletes it.\n`
+  const COMPARE = `${LEFT} Nothing was overwritten — compare the two and delete the .kimi/ copy once you have kept anything you customized.\n`
+
+  test('update --check and --dry-run report the copy and write nothing; the line points at --remove-opsx', async () => {
     const repo = await keptCopy()
     const before = files(repo.dir)
 
     const check = await cospec(['update', '--check'], { cwd: repo.dir, env: repo.env })
     expect(check.exitCode).toBe(0)
     expect(check.stdout).toContain('cospec update --check: no drift\n')
-    expect(check.stdout).toContain(
-      `${LEFT} Nothing was overwritten — compare the two and delete the .kimi/ copy once you have kept anything you customized.\n`,
-    )
+    expect(check.stdout).toContain(RELEASED)
     const dry = await cospec(['update', '--dry-run'], { cwd: repo.dir, env: repo.env })
     expect(dry.exitCode).toBe(0)
     expect(dry.stdout).toContain('No changes: managed files are up to date.\n')
     expect(files(repo.dir)).toEqual(before)
+  }, 120_000)
+
+  test('update says what init --remove-opsx then does: the copy goes, the user file stays', async () => {
+    const repo = await keptCopy()
+    const up = await cospec(['update'], { cwd: repo.dir, env: repo.env })
+    expect(up.exitCode).toBe(0)
+    expect(up.stdout).toContain(RELEASED)
+    const json = await cospec(['update', '--json'], { cwd: repo.dir, env: repo.env })
+    const doc = JSON.parse(json.stdout) as { migration: unknown[] }
+    expect(doc.migration).toContainEqual({ path: COPY, outcome: 'preserved-modified', to: DEST })
+    const clean = await cospec(['init', '--remove-opsx'], { cwd: repo.dir, env: repo.env })
+    expect(clean.exitCode).toBe(0)
+    expect(existsSync(join(repo.dir, COPY))).toBe(false)
+    expect(readFileSync(join(repo.dir, DEST), 'utf8')).toBe('# customised\n')
+  }, 120_000)
+
+  test('init without consent points at --remove-opsx; with consent the copy goes and no line is left', async () => {
+    const repo = await keptCopy()
+    const text = await run(repo)
+    expect(text.stdout).toContain(RELEASED)
+    const again = await run(repo, '--remove-opsx')
+    expect(again.stdout).not.toContain(LEFT)
+  }, 120_000)
+
+  test('an edited copy keeps the compare line in update and init', async () => {
+    const repo = await keptCopy(true)
+    const check = await cospec(['update', '--check'], { cwd: repo.dir, env: repo.env })
+    expect(check.stdout).toContain(COMPARE)
+    expect((await run(repo)).stdout).toContain(COMPARE)
+    expect((await run(repo, '--remove-opsx')).stdout).toContain(COMPARE)
+  }, 120_000)
+
+  // The line names `--remove-opsx` only for a copy the leftover scan lists as removable. A copy
+  // reached through a link is one it never lists, so `--remove-opsx` never deletes it, and its line
+  // keeps the compare advice, in update and init, human and `--json` alike.
+  const LINKED: [string, (dir: string) => void][] = [
+    [
+      'the copy is a link',
+      (dir) => {
+        renameSync(join(dir, COPY), join(dir, 'real.md'))
+        symlinkSync('../../../real.md', join(dir, COPY))
+      },
+    ],
+    [
+      'its skill folder is a link',
+      (dir) => {
+        renameSync(join(dir, dirname(COPY)), join(dir, 'realdir'))
+        symlinkSync('../../realdir', join(dir, dirname(COPY)))
+      },
+    ],
+  ]
+  for (const [what, link] of LINKED) {
+    test.skipIf(process.platform === 'win32')(
+      `${what}: the compare line stays, and --remove-opsx keeps the copy`,
+      async () => {
+        const repo = await keptCopy()
+        link(repo.dir)
+        const bytes = readFileSync(join(repo.dir, COPY))
+        const up = await cospec(['update'], { cwd: repo.dir, env: repo.env })
+        expect(up.exitCode).toBe(0)
+        expect(up.stdout).toContain(COMPARE)
+        const upJson = await cospec(['update', '--json'], { cwd: repo.dir, env: repo.env })
+        expect(JSON.parse(upJson.stdout).migration).toContainEqual({
+          path: COPY,
+          outcome: 'preserved-modified',
+          to: DEST,
+        })
+        expect((await run(repo)).stdout).toContain(COMPARE)
+        const json = JSON.parse((await run(repo, '--json')).stdout) as RunDoc
+        expect(json.migration).toContainEqual({
+          path: COPY,
+          outcome: 'preserved-modified',
+          to: DEST,
+        })
+        expect(json.opsx.removable.map((r) => r.path)).not.toContain(COPY)
+        const clean = await run(repo, '--remove-opsx')
+        expect(clean.exitCode).toBe(0)
+        expect(clean.stdout).toContain(COMPARE)
+        expect(readFileSync(join(repo.dir, COPY))).toEqual(bytes)
+      },
+      120_000,
+    )
+  }
+
+  // A store pointer repo: `cospec init` refuses it or installs integrations only, and neither
+  // removes a project leftover, so `update` keeps the compare line there too.
+  test('in a store pointer repo update keeps the compare line', async () => {
+    const repo = await keptCopy()
+    rmSync(join(repo.dir, 'openspec/specs'), { recursive: true, force: true })
+    rmSync(join(repo.dir, 'openspec/changes'), { recursive: true, force: true })
+    const config = join(repo.dir, 'openspec/config.yaml')
+    writeFileSync(config, `${readFileSync(config, 'utf8')}store: elsewhere\n`)
+    const up = await cospec(['update'], { cwd: repo.dir, env: repo.env })
+    expect(up.exitCode).toBe(0)
+    expect(up.stdout).toContain(COMPARE)
+  }, 120_000)
+})
+
+// A legacy copy whose new path runs through a link loop is kept, and every report says it is a
+// loop: never "resolves outside this project", never "Fix their permissions" (change
+// codex-link-self-delete).
+describe.skipIf(process.platform === 'win32')('a legacy copy behind a looping new path', () => {
+  const COPY = '.agent/skills/openspec-explore/SKILL.md'
+  const LOOP = '.agents/skills/openspec-explore/SKILL.md is, or runs through, a link loop'
+  const NOTE = `cospec: skipping legacy ${COPY} migration because ${LOOP}\n`
+  const CLOSING = 'Replace the looping link, then run cospec init again to check them.'
+
+  /** OpenSpec's antigravity install, its explore skill also under `.agent`, the new one a loop. */
+  async function loopTree(): Promise<Repo> {
+    const upstream = await upstreamInit('antigravity')
+    const repo = freshRepo()
+    cpSync(upstream, repo.dir, { recursive: true })
+    mkdirSync(join(repo.dir, '.agent/skills'), { recursive: true })
+    cpSync(
+      join(upstream, '.agents/skills/openspec-explore'),
+      join(repo.dir, '.agent/skills/openspec-explore'),
+      { recursive: true },
+    )
+    rmSync(join(repo.dir, '.agents/skills/openspec-explore'), { recursive: true })
+    symlinkSync('openspec-explore', join(repo.dir, '.agents/skills/openspec-explore'))
+    return repo
+  }
+  const init = (repo: Repo, ...flags: string[]) =>
+    cospec(['init', '--harness', 'antigravity', '--no-gate', ...flags], {
+      cwd: repo.dir,
+      env: repo.env,
+    })
+
+  test('init --remove-opsx lists it as a loop and says what to do', async () => {
+    const repo = await loopTree()
+    const bytes = readFileSync(join(repo.dir, COPY))
+    const out = await init(repo, '--remove-opsx')
+    expect(out.exitCode).toBe(0)
+    expect(out.stdout).toContain(
+      `\nKept 1 openspec (opsx) file(s) that run through a link loop:\n  ${COPY}  refused: ${LOOP}\n${CLOSING}\n`,
+    )
+    expect(out.stdout).not.toContain('Fix their permissions')
+    expect(out.stderr).toBe(NOTE)
+    expect(readFileSync(join(repo.dir, COPY))).toEqual(bytes)
+  }, 120_000)
+
+  test('init without consent lists it as a loop too', async () => {
+    const repo = await loopTree()
+    const out = await init(repo)
+    expect(out.exitCode).toBe(0)
+    expect(out.stdout).toContain(
+      `\nFound 1 openspec (opsx) file(s) that run through a link loop; --remove-opsx keeps them:\n  ${COPY}  refused: ${LOOP}\n${CLOSING}\n`,
+    )
+    expect(out.stdout).not.toContain('Fix their permissions')
+  }, 120_000)
+
+  test('init --json is unchanged: kept as unreadable, the error names the loop', async () => {
+    const repo = await loopTree()
+    const out = await init(repo, '--remove-opsx', '--json')
+    expect(out.exitCode).toBe(0)
+    const doc = JSON.parse(out.stdout) as { opsx: { kept: Record<string, unknown>[] } }
+    expect(doc.opsx.kept).toContainEqual({
+      path: COPY,
+      scope: 'project',
+      kind: 'file',
+      reason: 'unreadable',
+      error: `refused: ${LOOP}`,
+    })
+    expect(out.stderr).toBe(NOTE)
+  }, 120_000)
+
+  test('update and doctor say it loops', async () => {
+    const repo = await loopTree()
+    expect((await init(repo)).exitCode).toBe(0)
+    const up = await cospec(['update'], { cwd: repo.dir, env: repo.env })
+    expect(up.exitCode).toBe(0)
+    expect(up.stderr).toBe(NOTE)
+    const doctor = await cospec(['doctor', '--json'], { cwd: repo.dir, env: repo.env })
+    const findings = JSON.parse(doctor.stdout).findings as {
+      check: string
+      message: string
+      remedy: string
+    }[]
+    const kept = findings.filter(
+      (f) => f.check === 'opsx-leftover-kept' && f.message.startsWith(COPY),
+    )
+    expect(kept.map((f) => f.remedy)).toEqual([
+      'replace the looping link, then re-run `cospec doctor` (cospec init --remove-opsx keeps it)',
+    ])
   }, 120_000)
 })
 
@@ -867,5 +1055,59 @@ describe('Codex global prompts', () => {
     expect(run.exitCode).toBe(0)
     expect(homeEntries(JSON.parse(run.stdout) as InitDoc)).toEqual([])
     expect(existsSync(join(prompts, 'opsx-apply.md'))).toBe(true)
+  }, 120_000)
+})
+
+// Kilo Code's commands moved from `.kilocode/workflows/` to `.kilo/command/`. An earlier cospec wrote
+// its `cospec-<workflow>.md` there and recorded each one in its manifest, as set up here from what
+// cospec writes now: `update` removes the recorded ones it no longer generates, and keeps and lists
+// one that was edited since. A file there the manifest does not record stays, even one named
+// `cospec-<workflow>.md`.
+describe('Kilo Code commands an earlier cospec wrote under .kilocode/workflows', () => {
+  test('update removes the recorded ones and keeps the rest', async () => {
+    const repo = freshRepo()
+    const init = await cospec(['init', '--harness', 'kilocode', '--no-gate'], {
+      cwd: repo.dir,
+      env: repo.env,
+    })
+    expect(init.exitCode).toBe(0)
+    const manifestFile = join(repo.dir, 'openspec/.cospec-manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as {
+      files: Record<string, string>
+    }
+    const old = join(repo.dir, '.kilocode/workflows')
+    mkdirSync(old, { recursive: true })
+    const names = readdirSync(join(repo.dir, '.kilo/command')).filter((n) =>
+      n.startsWith('cospec-'),
+    )
+    expect(names).toContain('cospec-propose.md')
+    expect(names).toContain('cospec-apply.md')
+    for (const name of names) {
+      writeFileSync(join(old, name), readFileSync(join(repo.dir, '.kilo/command', name)))
+      // A copy put there by hand: no record, so not cospec's to remove.
+      if (name === 'cospec-propose.md') continue
+      manifest.files[`.kilocode/workflows/${name}`] = manifest.files[`.kilo/command/${name}`]!
+    }
+    writeFileSync(join(old, 'cospec-apply.md'), 'My own apply steps.\n', { flag: 'a' })
+    writeFileSync(join(old, 'notes.md'), '# My notes\n')
+    writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
+
+    const up = await cospec(['update'], { cwd: repo.dir, env: repo.env })
+    expect(up.exitCode).toBe(0)
+    expect(up.stdout).toContain('  removed  .kilocode/workflows/cospec-explore.md\n')
+    expect(up.stdout).toContain(
+      'Kept 1 edited file(s) cospec no longer generates (nothing was written beside them):\n' +
+        '  .kilocode/workflows/cospec-apply.md\n',
+    )
+    expect(readdirSync(old).toSorted()).toEqual([
+      'cospec-apply.md',
+      'cospec-propose.md',
+      'notes.md',
+    ])
+    const after = JSON.parse(readFileSync(manifestFile, 'utf8')) as {
+      files: Record<string, string>
+    }
+    expect(Object.keys(after.files).filter((k) => k.startsWith('.kilocode/workflows/'))).toEqual([])
+    expect(readdirSync(join(repo.dir, '.kilo/command')).toSorted()).toEqual(names.toSorted())
   }, 120_000)
 })

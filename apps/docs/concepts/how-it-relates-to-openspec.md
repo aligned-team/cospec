@@ -305,13 +305,23 @@ differences from OpenSpec's cleanup are:
 - **Old-release legacy copies.** A copy a legacy-root move kept under any
   [legacy tool root](/guide/harness-setup#legacy-tool-roots) (`.agent/`,
   `.codex/`, `.kimi/` or `.windsurf/`) is a leftover, deleted only under
-  `--remove-opsx`.
+  `--remove-opsx`, where OpenSpec drops an unedited one on its own. When every
+  copy the receipt's `Left N file(s) in <legacy root>/` line counts is unedited
+  and one the leftover scan lists as removable, the line says they are unedited
+  files from an older OpenSpec release and that `cospec init --remove-opsx`
+  deletes them, instead of asking you to compare them by hand.
 - **Strict UTF-8.** A file that is not valid UTF-8 is never recognised as
   released, where OpenSpec decodes it leniently.
 - **Hard links.** OpenSpec strips a root config file's block in place, which
   changes the file under every hard link it has; cospec keeps a file with a hard
   link under another name, which may be outside the project, and lists it as
   `hard-linked`.
+- **One file under two names.** Under delivery `commands`, OpenSpec removes the
+  skills of a tool that writes commands, and when that tool's skills folder is a
+  link to the shared `.agents/skills`, that removes the skills it has just
+  reported up to date for Codex. cospec never removes a file that is one it
+  generated in the same run under another name
+  ([Writes that fail or leave the project](/guide/harness-setup#writes-that-fail-or-leave-the-project)).
 
 ## Named exceptions
 

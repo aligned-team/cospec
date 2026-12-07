@@ -643,17 +643,26 @@ unwritable file needs and `--check` never passes where `main` failed; a new
 write or removal goes through it too. An up-to-date file is never written or
 probed. Every hash and equivalence compare of a generated file goes through
 `normalizeEquivalent` (BOM and CRLF only), a removal that left an edited file in
-place is `isKeptEdited` (kept and reported, never drift, no sidecar), and the
-pre-opsx `openspec/AGENTS.md` is one directly probed path (`OPSX_AGENTS_FILE`),
-recognised by the released template's opening and reached only through
-`reachesWithoutLink`, never by a scan of `openspec/`. It detects a real OpenCode
-opsx command leftover (`.opencode/commands/`) only by the combination of one of
-the 12 workflow ids the pinned dist ever generates, its description-only
-frontmatter shape, and the `PROJECT_ROOT_GUARD` template's literal lead sentence
-plus its command reference — never a bare `opsx-*` path or a bare command
-substring. Each row's expected output is the pinned OpenSpec binary's own
-`init --tools <id>` capture in `apps/cli/test/fixtures/upstream-init/<id>.json`,
-never cospec's output. After a pin bump, re-take the captures with
+place is `isKeptEdited` (kept and reported, never drift, no sidecar), a removal
+of a path cospec no longer generates (the orphan sweep, a manifest record, the
+`.codex/skills` migration) never takes a file that is, through a link or a hard
+link, one the run generated (`isGenerated` in `generate()`, `sameFile` and
+`fileIdentity` in `legacy-skills.ts`), so a new removal step asks the same, a
+prune of an emptied folder leaves a link to a folder in its place
+(`rmdirIfEmpty`, `pruneLeftoverDirs`), a receipt that says `--remove-opsx`
+deletes a kept copy asks the leftover classification itself
+(`removableProjectFiles`), a skipped move's note names a loop as one
+(`placementOf`, `loopSentence`), and the pre-opsx `openspec/AGENTS.md` is one
+directly probed path (`OPSX_AGENTS_FILE`), recognised by the released template's
+opening and reached only through `reachesWithoutLink`, never by a scan of
+`openspec/`. It detects a real OpenCode opsx command leftover
+(`.opencode/commands/`) only by the combination of one of the 12 workflow ids
+the pinned dist ever generates, its description-only frontmatter shape, and the
+`PROJECT_ROOT_GUARD` template's literal lead sentence plus its command reference
+— never a bare `opsx-*` path or a bare command substring. Each row's expected
+output is the pinned OpenSpec binary's own `init --tools <id>` capture in
+`apps/cli/test/fixtures/upstream-init/<id>.json`, never cospec's output. After a
+pin bump, re-take the captures with
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/upstream-init-fixtures.test.ts`
 (run in `apps/cli`), then `mise run format:fix`; the regenerator is
 `apps/cli/test/contract/support/upstream-init-capture.ts`. Edit the canon or the

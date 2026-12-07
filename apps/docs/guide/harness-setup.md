@@ -309,15 +309,32 @@ and `update` move them to the current root:
 
 A move carries OpenSpec's own files — `openspec-<skill>/SKILL.md` skills and
 `opsx-*` commands. If the destination already holds an identical file, the
-legacy copy is dropped; a differing one keeps both and is reported. Directories
-are removed only when empty. cospec's own legacy skills under `.codex/skills`
-follow the managed-file rule: a copy whose body still matches its stamped
-`contentHash` is removed once its replacement exists under `.agents/skills`, and
-a hand-edited copy is **left in place**, reported, and only discarded with
-`--force`. A copy whose skill has no current copy under `.agents/skills` after
-the run (a workflow this cospec no longer has, or a replacement left as it is
-because a directory nothing may search hides what its text depends on) stays
-too, and the receipt says so on its own line,
+legacy copy is dropped; a differing one keeps both and is reported as
+`Left N file(s) in <legacy root>/ that differ from the copy in <new root>/.`
+When every copy that line counts is an unedited file from an OpenSpec release,
+at a path a release wrote, that the leftover scan lists as removable, the line
+goes on
+`It is an unedited file from an older OpenSpec release: cospec init --remove-opsx deletes it.`
+(`They are unedited files …` for several), since `--remove-opsx` deletes exactly
+those. A copy the leftover scan does not list as removable keeps the compare
+line below, since `--remove-opsx` never deletes it: one reached through a link
+below the legacy tool root (the file itself, its skill folder, or `skills/`) is
+such a copy, while a legacy tool root that is itself a link to a folder inside
+the project is not. So does every copy in a store pointer repo, where
+`cospec init` removes no project leftover. Otherwise the line goes on
+`Nothing was overwritten — compare the two and delete the <legacy root>/ copy once you have kept anything you customized.`
+The `--json` `migration` entries are the same either way. Directories are
+removed only when empty. A link to a folder where an emptied folder would be
+removed stays (empty, not empty, missing, or outside the project) and is no
+failure; earlier cospec releases failed the run with `ENOTDIR` there. A link to
+a regular file still fails the run with `ENOTDIR`, as before. cospec's own
+legacy skills under `.codex/skills` follow the managed-file rule: a copy whose
+body still matches its stamped `contentHash` is removed once its replacement
+exists under `.agents/skills`, and a hand-edited copy is **left in place**,
+reported, and only discarded with `--force`. A copy whose skill has no current
+copy under `.agents/skills` after the run (a workflow this cospec no longer has,
+or a replacement left as it is because a directory nothing may search hides what
+its text depends on) stays too, and the receipt says so on its own line,
 `Left N file(s) in .codex/skills that have no current copy in .agents/skills this run — nothing was removed.`,
 never that it differs from a copy there; its `--json` `migration` entry carries
 `noReplacement: true` beside the outcome `preserved-modified`. `.codex/` itself
@@ -325,6 +342,18 @@ is never removed, because the rules file lives there. While a legacy file or a
 pending move remains, `cospec doctor` reports a `legacy-layout` warning and
 `cospec update --check` exits `1`, so CI drift gates catch it. Every move
 appears in init's or update's receipt and in the `--json` `migration` array.
+
+A `.codex/skills` copy that is the same file as its `.agents/skills` replacement
+is not a legacy copy. That covers a link on either side (`.agents/skills` or
+`.agents` a link into `.codex`, or `.codex/skills` or `.codex` a link to the
+`.agents` side), a link at one skill folder or one `SKILL.md`, and a hard link.
+Such a copy is not removed, not reported, and not drift, and `cospec doctor`
+gives it no `legacy-layout` warning. A separate copy still migrates: one beside
+a linked one, and one under a `.codex/skills` that sits inside `.agents/skills`
+(`.agents/skills` a link to `../.codex`). Earlier cospec releases removed the
+"copy", which was the skill the same run had just written: `update` left no
+skills and `update --check` failed on every run. OpenSpec keeps its skills in
+the same shapes.
 
 If the file at the new path holds the same bytes but is a link (a symbolic link,
 or a hard link of the legacy copy), the legacy copy is kept: cospec drops a
@@ -344,14 +373,26 @@ link, so `cospec init --remove-opsx` keeps it (reason `link-target`, with the
 link named), and keeps the file's name under the new root too when the scan
 lists it, since both names are one file. No folder the link leads to is removed.
 When cospec cannot tell where a link on the new path leads (a link loop, or a
-folder it cannot search), it keeps the legacy copy as `unreadable`.
+folder it cannot search), it keeps the legacy copy as `unreadable`. A copy kept
+for a link loop has a receipt group of its own,
+`Kept N openspec (opsx) file(s) that run through a link loop:`, closed by
+`Replace the looping link, then run cospec init again to check them.`, and
+`cospec doctor`'s remedy for it says to replace the looping link; `--json` lists
+it as `unreadable`, its `error` naming the loop. The move itself says on stderr
+`cospec: skipping legacy <path> migration because <path> is, or runs through, a link loop`,
+where earlier cospec releases said the path resolves outside the project. A path
+that does resolve outside the project keeps that note.
 
 `cospec init` reports each legacy copy a move kept once: one `Left …` line and
 one `migration` entry, as `cospec update` does. Earlier cospec releases printed
 the line for a `.kimi/` copy twice.
 
 Kilo Code's commands moved from `.kilocode/workflows/` to `.kilo/command/`.
-`cospec update` prunes cospec's own `cospec-<workflow>.md` there as stale.
+`cospec update` removes each `cospec-<workflow>.md` an earlier cospec wrote
+there, as it removes every file its manifest records and it no longer generates;
+one edited since is kept and listed under
+`Kept N edited file(s) cospec no longer generates`. A file there that the
+manifest does not record stays, even one named `cospec-<workflow>.md`.
 OpenSpec's `opsx-<workflow>.md`, `openspec-proposal.md`, `openspec-apply.md` and
 `openspec-archive.md` are reported by `init` and `doctor` and removed by
 `init --remove-opsx` when they are unedited, matched by known file name only,
@@ -679,6 +720,20 @@ does not count it as drift, and `cospec doctor` mentions it once at INFO. Delete
 it by hand when you no longer need it. Whether a file counts as edited is
 decided by
 [the managed-file protocol](/reference/configuration#the-managed-file-protocol).
+
+:::
+
+::: tip One file under two names
+
+A link can make a path cospec no longer generates and a path it writes this run
+the same file: `.claude/skills` a link to `.agents/skills` under delivery
+`commands`, one tool's command folder a link to another's, a home skills folder
+such as `~/.minimax/skills` a link into the project, or a folder a manifest
+record names that now links to the current one. No removal takes such a file: it
+is what the run wrote, so it is not removed, not reported and not drift, and
+`update --check` says `no drift`. Earlier cospec releases removed it, and
+OpenSpec still removes it under delivery `commands`, with the skills it reports
+up to date.
 
 :::
 

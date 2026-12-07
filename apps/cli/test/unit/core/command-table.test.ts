@@ -31,7 +31,7 @@ import {
   type TableCommandRow,
   takesNextToken,
 } from '../../../src/core/command-table.ts'
-import { GLOBAL_OPTIONS } from '../../../src/core/help-text.ts'
+import { commandHelpText, GLOBAL_OPTIONS } from '../../../src/core/help-text.ts'
 import { HARNESS_NAMES } from '../../../src/harness/adapters.ts'
 
 describe('init --harness values', () => {
@@ -586,6 +586,18 @@ describe('table shape', () => {
     const alias = show.flags.find((f) => f.name === '--requirements-only')!
     expect(alias.description).toMatch(/deprecated alias of --deltas-only/i)
     expect(show.flags.find((f) => f.name === '--requirement')?.short).toBe('-r')
+  })
+
+  // `--yes` is `--remove-opsx` for project files (edit-aware cleanup): an edited file stays, and the
+  // GitHub Copilot cloud question is still asked. The help says no more (codex-link-self-delete).
+  test('init --yes says what it removes and keeps', () => {
+    const yes = commandRow('init')!.flags.find((f) => f.name === '--yes')!
+    expect(yes.description).toBe(
+      'Delete unedited OpenSpec leftovers in the project, as --remove-opsx does; keep edited ones',
+    )
+    expect(commandHelpText(commandRow('init')!)).toContain(
+      '  --yes                  Delete unedited OpenSpec leftovers in the project, as --remove-opsx does; keep edited ones\n',
+    )
   })
 
   test('no shipped table text names bare openspec as a command to run', () => {
