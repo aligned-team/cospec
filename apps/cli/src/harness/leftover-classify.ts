@@ -42,8 +42,8 @@ import {
   OPENSPEC_SKILL_DIRS,
 } from './released-output.ts'
 import {
+  containmentOf,
   isInsideNestedCheckout,
-  isOutsideProject,
   keepIfUnreadable,
   reachesWithoutLink,
   readFailure,
@@ -381,7 +381,9 @@ function probeAgentsFile(cwd: string, out: Map<string, ScannedFile>, reads: Scan
   if (!isFile) return
   const cwdReal = realpathSync(cwd)
   if (isInsideNestedCheckout(cwd, cwdReal, abs)) return
-  if (isOutsideProject(cwdReal, abs)) {
+  // `containmentOf`'s `unreadable` is the real path a permission keeps from being taken (mode 000
+  // on macOS), which the earlier scan read as outside: kept as unread, as that case is.
+  if (containmentOf(cwdReal, abs) !== 'inside') {
     if (resolvesInsideProject(cwd, abs)) keepIfUnreadable(reads, OPENSPEC_AGENTS_FILE, abs)
     return
   }

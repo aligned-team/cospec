@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { run as initRun } from '../../../src/commands/init.ts'
@@ -483,3 +483,136 @@ describe('the opsx leftover scan under .github (the github-copilot row)', () => 
     expect(readFileSync(join(dir, '.github/prompts/release.prompt.md'), 'utf8')).toBe(USER_PROMPT)
   })
 })
+
+const initJson = (d: string, args: string[]) => captureAsync(() => initRun(ctx(d, args, true)))
+
+// A read of a managed or scanned file that fails for a permission or a path type is one file's
+// failure listed by `init`, human and `--json`, and never ends the run or hides the other
+// leftovers (unreadable-managed-files design D4, D8, D10).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'cospec init lists a file it cannot read',
+  () => {
+    let dir: string
+    const restore: (() => void)[] = []
+    beforeEach(() => {
+      dir = makeRepo()
+    })
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+      cleanup(dir)
+    })
+    const put = (rel: string, text: string): void => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true })
+      writeFileSync(join(dir, rel), text)
+    }
+    const lock = (rel: string): void => {
+      chmodSync(join(dir, rel), 0)
+      restore.push(() => {
+        if (existsSync(join(dir, rel))) chmodSync(join(dir, rel), 0o644)
+      })
+    }
+    interface Doc {
+      failed: { path: string; error: string }[]
+      opsx: { found: unknown[]; removed: boolean }
+    }
+
+    // What the leftover scan cannot read is decided by edit-aware-leftover-cleanup's design U: a
+    // candidate the scan before it read and ended the run on is listed and stops the project's
+    // removals; a root config file or `openspec/AGENTS.md` macOS cannot take the real path of (mode
+    // 000) is kept as unreadable, as that scan passed it over, and Linux lists it.
+    const DARWIN = process.platform === 'darwin'
+    const SKILL = '.claude/skills/openspec-explore/SKILL.md'
+    const OTHER_SKILL = '.claude/skills/openspec-propose/SKILL.md'
+    const COMMAND = '.claude/commands/opsx/explore.md'
+    interface KeptDoc {
+      opsx: { kept: { path: string; reason: string; error?: string }[] }
+    }
+
+    test('an unreadable leftover candidate is listed, kept out of opsx.found, and stops the project removals', async () => {
+      put(SKILL, releasedOpsx(SKILL))
+      put(OTHER_SKILL, releasedOpsx(OTHER_SKILL))
+      put(COMMAND, releasedOpsx(COMMAND))
+      lock(SKILL)
+      const json = await initJson(dir, ['--harness', 'claude', '--no-gate', '--remove-opsx'])
+      const doc = JSON.parse(json.out) as Doc
+      expect(json.code).toBe(1)
+      expect(doc.failed.map((f) => f.path)).toEqual([SKILL])
+      expect(doc.failed[0]!.error).toStartWith('EACCES')
+      expect(JSON.stringify(doc.opsx.found)).not.toContain('openspec-explore/SKILL.md')
+      expect(doc.opsx.removed).toBe(false)
+      expect(existsSync(join(dir, OTHER_SKILL))).toBe(true)
+      expect(existsSync(join(dir, COMMAND))).toBe(true)
+      // The scan stopped the removals, not a failed write: the receipt says which.
+      const human = await runInit(dir, ['--harness', 'claude', '--no-gate', '--remove-opsx'])
+      expect(human.out).toContain('Failed:')
+      expect(human.out).toContain('Leftover cleanup skipped')
+      expect(human.out).not.toContain('Cleanup skipped')
+    })
+
+    test('an unreadable openspec/AGENTS.md is kept or listed by platform, and the other leftovers go', async () => {
+      put('openspec/AGENTS.md', '# agents\n')
+      put(COMMAND, releasedOpsx(COMMAND))
+      lock('openspec/AGENTS.md')
+      const { code, out } = await initJson(dir, [
+        '--harness',
+        'claude',
+        '--no-gate',
+        '--remove-opsx',
+      ])
+      const doc = JSON.parse(out) as Doc & KeptDoc
+      expect(code).toBe(DARWIN ? 0 : 1)
+      expect(doc.failed.map((f) => f.path)).toEqual(DARWIN ? [] : ['openspec/AGENTS.md'])
+      expect(doc.opsx.kept.filter((k) => k.path === 'openspec/AGENTS.md')).toEqual(
+        DARWIN
+          ? [
+              expect.objectContaining({
+                reason: 'unreadable',
+                error: expect.stringMatching(/^EACCES/),
+              }),
+            ]
+          : [],
+      )
+      expect(existsSync(join(dir, 'openspec/AGENTS.md'))).toBe(true)
+      expect(existsSync(join(dir, COMMAND))).toBe(false)
+    })
+
+    test('an unreadable CLAUDE.md with an OpenSpec block is kept or listed by platform, never skipped', async () => {
+      put('CLAUDE.md', '<!-- OPENSPEC:START -->\nx\n<!-- OPENSPEC:END -->\n')
+      lock('CLAUDE.md')
+      const { code, out } = await initJson(dir, ['--harness', 'claude', '--no-gate', '--yes'])
+      const doc = JSON.parse(out) as Doc & KeptDoc
+      expect(code).toBe(DARWIN ? 0 : 1)
+      expect(doc.failed.map((f) => f.path)).toEqual(DARWIN ? [] : ['CLAUDE.md'])
+      expect(doc.opsx.kept.filter((k) => k.path === 'CLAUDE.md').map((k) => k.reason)).toEqual(
+        DARWIN ? ['unreadable'] : [],
+      )
+    })
+
+    test('an unreadable mise.toml without a gate flag is a failed setup file', async () => {
+      mkdirSync(join(dir, 'openspec'))
+      put('mise.toml', '[tasks."cospec:check"]\nrun = "true"\n')
+      lock('mise.toml')
+      const { code, out } = await initJson(dir, ['--harness', 'claude', '--yes'])
+      expect(code).toBe(1)
+      expect((JSON.parse(out) as Doc).failed.map((f) => f.path)).toEqual(['mise.toml'])
+    })
+
+    test('a mise.toml that is a directory is a failed setup file too', async () => {
+      mkdirSync(join(dir, 'openspec'))
+      mkdirSync(join(dir, 'mise.toml'))
+      const { code, out } = await initJson(dir, ['--harness', 'claude', '--yes'])
+      expect(code).toBe(1)
+      const failed = (JSON.parse(out) as Doc).failed
+      expect(failed.map((f) => f.path)).toEqual(['mise.toml'])
+      expect(failed[0]!.error).toStartWith('EISDIR')
+    })
+
+    test('a mise.toml that does not parse stays "not adopted", with no failure', async () => {
+      mkdirSync(join(dir, 'openspec'))
+      put('mise.toml', '[tasks\nnot toml')
+      const { code, out } = await initJson(dir, ['--harness', 'claude', '--yes'])
+      expect(code).toBe(0)
+      expect((JSON.parse(out) as Doc).failed).toEqual([])
+    })
+  },
+)

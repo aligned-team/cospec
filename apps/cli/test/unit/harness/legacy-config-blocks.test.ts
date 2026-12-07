@@ -2,7 +2,15 @@
 // binary's own `removeMarkerBlock`, `hasOpenSpecMarkers` and `LEGACY_CONFIG_FILES`.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,6 +23,7 @@ import {
   type LegacyConfigBlock,
   removeMarkerBlock,
 } from '../../../src/harness/legacy-config-blocks.ts'
+import { scanReads } from '../../../src/harness/scan-walk.ts'
 import { releasedBlock } from '../../fixtures/released-leftovers.ts'
 
 const DIST = join(openspecPackageDir(), 'dist')
@@ -148,3 +157,61 @@ describe('findLegacyConfigBlocks and the deleter stripping what it finds', () =>
     expect(findLegacyConfigBlocks(dir).map((b) => b.relpath)).toEqual(['CLAUDE.md'])
   })
 })
+
+// A root config file the scan cannot read is listed, not skipped as "outside the project" on one
+// platform and fatal on the other: a mode-000 file fails `realpath` on macOS and `open` on Linux
+// (unreadable-managed-files design D8).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'findLegacyConfigBlocks with a file it cannot read',
+  () => {
+    const dirs: string[] = []
+    const restore: (() => void)[] = []
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+      for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+    })
+    const project = (): string => {
+      const dir = mkdtempSync(join(tmpdir(), 'cospec-config-blocks-'))
+      dirs.push(dir)
+      return dir
+    }
+
+    test('a mode-000 CLAUDE.md is listed, with the code, and the others are still read', () => {
+      const dir = project()
+      writeFileSync(join(dir, 'CLAUDE.md'), `${S}\nx\n${E}\n`)
+      writeFileSync(join(dir, 'AGENTS.md'), `${S}\nx\n${E}\n`)
+      chmodSync(join(dir, 'CLAUDE.md'), 0)
+      restore.push(() => chmodSync(join(dir, 'CLAUDE.md'), 0o644))
+      const reads = scanReads(false)
+      const found = findLegacyConfigBlocks(dir, reads)
+      expect(found.map((b) => b.relpath)).toEqual(['AGENTS.md'])
+      // Listed either way: a failure where its real path can be taken (Linux), else kept as unread
+      // (macOS), as the scan before edit-aware cleanup did (edit-aware-leftover-cleanup design U).
+      expect(
+        [...reads.failed, ...reads.unread].map((u) => [u.path, u.error.split(':')[0]]),
+      ).toEqual([['CLAUDE.md', 'EACCES']])
+    })
+
+    // A read the scan before edit-aware cleanup made still propagates without a list (Linux, where
+    // the real path can be taken and the read fails); a file it took for outside (macOS, mode 000)
+    // was never read, so it is kept as unread and nothing is thrown.
+    test('without a list to record in, a read the earlier scan made propagates, as it always did', () => {
+      const dir = project()
+      writeFileSync(join(dir, 'CLAUDE.md'), `${S}\nx\n${E}\n`)
+      chmodSync(join(dir, 'CLAUDE.md'), 0)
+      restore.push(() => chmodSync(join(dir, 'CLAUDE.md'), 0o644))
+      if (process.platform === 'darwin') expect(findLegacyConfigBlocks(dir)).toEqual([])
+      else expect(() => findLegacyConfigBlocks(dir)).toThrow(/EACCES/)
+    })
+
+    test('a file outside the project (a link) is still skipped, not listed', () => {
+      const dir = project()
+      const outside = project()
+      writeFileSync(join(outside, 'elsewhere.md'), `${S}\nx\n${E}\n`)
+      symlinkSync(join(outside, 'elsewhere.md'), join(dir, 'CLAUDE.md'))
+      const reads = scanReads(false)
+      expect(findLegacyConfigBlocks(dir, reads)).toEqual([])
+      expect([...reads.failed, ...reads.unread]).toEqual([])
+    })
+  },
+)

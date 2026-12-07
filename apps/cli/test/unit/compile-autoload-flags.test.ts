@@ -893,6 +893,12 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     reason: 'the same consumer script without the preload, as the control: not cospec’s entry',
   },
   {
+    files: { 'apps/cli/test/unit/read-site-inventory.test.ts': 1 },
+    head: "bun new Set(['file', 'Glob'])",
+    reason:
+      'the module name `bun` as a key of the scan’s read-module map, not a program: nothing is spawned',
+  },
+  {
     files: { 'apps/cli/test/unit/json-envelope.test.ts': 1 },
     head: 'bun script',
     reason: 'a probe script the test writes, run without any preload: not cospec’s entry',

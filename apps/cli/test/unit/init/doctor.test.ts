@@ -1,9 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { harnessMarkdownFiles, run as doctorRun } from '../../../src/commands/doctor.ts'
+import {
+  harnessMarkdownFiles,
+  run as doctorRun,
+  UnreadableFiles,
+} from '../../../src/commands/doctor.ts'
 import { run as initRun } from '../../../src/commands/init.ts'
 import { releasedOpsx, stampedAs } from '../../fixtures/released-leftovers.ts'
 import { withEmptyMachineState } from '../../fixtures/support.ts'
@@ -585,3 +597,127 @@ describe('cospec doctor — scans stay inside the project', () => {
     ])
   })
 })
+
+const openspecSkill = (name: string): string =>
+  `---\nname: ${name}\nmetadata:\n  author: openspec\n  generatedBy: "1.15.0"\n---\n\nBody.\n`
+const unreadable = (findings: JsonFinding[], path: string): JsonFinding[] =>
+  findings.filter((f) => f.check === 'unreadable-file' && f.message.includes(path))
+
+// A managed file doctor cannot read is one `unreadable-file` ERROR per path, however many checks
+// read it, with every other finding still printed; a file it could not read is left out of the
+// checks that read its text (unreadable-managed-files design D3, D8).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'cospec doctor with a file it cannot read',
+  () => {
+    let dir: string
+    const restore: (() => void)[] = []
+    beforeEach(async () => {
+      dir = makeRepo()
+      await seed(dir)
+    })
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+      cleanup(dir)
+    })
+    const lock = (rel: string, back = 0o644): void => {
+      chmodSync(join(dir, rel), 0)
+      restore.push(() => chmodSync(join(dir, rel), back))
+    }
+    test('one finding for a file several checks read, and none of the checks that read its text', async () => {
+      const command = '.claude/commands/cospec/explore.md'
+      lock(command)
+      const { code, findings } = await doctorJson(dir)
+      expect(code).toBe(1)
+      expect(unreadable(findings, command)).toHaveLength(1)
+      expect(unreadable(findings, command)[0]!.level).toBe('ERROR')
+      for (const f of findings) {
+        if (['stale-harness', 'dangling-ref', 'mixed-versions'].includes(f.check)) {
+          expect(f.message).not.toContain(command)
+        }
+      }
+    })
+
+    test('the manifest is named by its permission, not as missing or unparseable', async () => {
+      lock('openspec/.cospec-manifest.json')
+      const { code, findings } = await doctorJson(dir)
+      expect(code).toBe(1)
+      expect(unreadable(findings, 'openspec/.cospec-manifest.json')).toHaveLength(1)
+      expect(findings.filter((f) => f.check === 'manifest')).toEqual([])
+    })
+
+    test('a directory where the manifest belongs is still reported as missing or unparseable', async () => {
+      rmSync(join(dir, 'openspec/.cospec-manifest.json'))
+      mkdirSync(join(dir, 'openspec/.cospec-manifest.json'))
+      const { findings } = await doctorJson(dir)
+      expect(findings.filter((f) => f.check === 'manifest')).toHaveLength(1)
+    })
+
+    test('a leftover candidate it cannot read is one finding and the readable leftover is still listed', async () => {
+      mkdirSync(join(dir, '.claude/skills/openspec-explore'), { recursive: true })
+      mkdirSync(join(dir, '.claude/skills/openspec-new-change'), { recursive: true })
+      writeFileSync(
+        join(dir, '.claude/skills/openspec-explore/SKILL.md'),
+        openspecSkill('openspec-explore'),
+      )
+      writeFileSync(
+        join(dir, '.claude/skills/openspec-new-change/SKILL.md'),
+        openspecSkill('openspec-new-change'),
+      )
+      lock('.claude/skills/openspec-explore/SKILL.md')
+      const { findings } = await doctorJson(dir)
+      expect(unreadable(findings, '.claude/skills/openspec-explore/SKILL.md')).toHaveLength(1)
+      // Not release output, so a leftover cospec keeps (edit-aware-leftover-cleanup design C1): it is
+      // still listed beside the one it cannot read.
+      expect(
+        findings.filter(
+          (f) => f.check === 'opsx-leftover-kept' && f.message.includes('openspec-new-change'),
+        ),
+      ).toHaveLength(1)
+    })
+
+    test('a directory a walk cannot list is one finding, and the walks go on', async () => {
+      mkdirSync(join(dir, '.cursor'))
+      chmodSync(join(dir, '.cursor'), 0)
+      restore.push(() => chmodSync(join(dir, '.cursor'), 0o755))
+      const { findings } = await doctorJson(dir)
+      expect(unreadable(findings, '.cursor ')).toHaveLength(1)
+    })
+
+    // The harness-document and stale-sidecar walks, below their roots too: a folder nothing may
+    // list is one finding of its own (macOS skipped it in silence, Linux ended the run).
+    for (const folder of ['.claude/skills/private', 'openspec/changes/private']) {
+      test(`a folder below a walk's root that cannot be listed (${folder}) is one finding`, async () => {
+        mkdirSync(join(dir, folder), { recursive: true })
+        writeFileSync(join(dir, folder, 'SKILL.md.cospec-new'), 'x\n')
+        chmodSync(join(dir, folder), 0)
+        restore.push(() => chmodSync(join(dir, folder), 0o755))
+        const { code, findings } = await doctorJson(dir)
+        expect(code).toBe(1)
+        expect(unreadable(findings, `${folder} `)).toHaveLength(1)
+      })
+    }
+
+    test('a scan root that is a regular file is no finding', async () => {
+      writeFileSync(join(dir, '.cursor'), 'a file\n')
+      const { code, findings } = await doctorJson(dir)
+      expect(code).toBe(0)
+      expect(findings.filter((f) => f.check === 'unreadable-file')).toEqual([])
+    })
+
+    test('harnessMarkdownFiles leaves an unreadable file out and records it once', () => {
+      lock('.claude/commands/cospec/explore.md')
+      const sink = new UnreadableFiles()
+      const files = harnessMarkdownFiles(dir, undefined, sink)
+      expect(files.map((f) => f.relpath)).not.toContain('.claude/commands/cospec/explore.md')
+      expect(files.length).toBeGreaterThan(0)
+      sink.note('.claude/commands/cospec/explore.md', 'a later reason')
+      expect(sink.findings()).toHaveLength(1)
+      expect(sink.findings()[0]!.message).toContain('EACCES')
+    })
+
+    test('without a sink the error propagates, as it always did', () => {
+      lock('.claude/commands/cospec/explore.md')
+      expect(() => harnessMarkdownFiles(dir)).toThrow(/EACCES/)
+    })
+  },
+)

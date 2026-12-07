@@ -25,6 +25,7 @@ import { readGlobalProfile } from '../core/global-profile.ts'
 import { languageDirective, languageRefusal, normalizeLanguage } from '../core/init-language.ts'
 import { askLine, isInteractive } from '../core/interactive.ts'
 import { isKeptEdited, type WriteResult } from '../core/managed-files.ts'
+import { ReadFailures, readManaged } from '../core/managed-read.ts'
 import { initPointerCheck, RootSelectionError } from '../core/root.ts'
 import {
   adapterFor,
@@ -116,6 +117,9 @@ import {
   keptLines,
   migrationLines,
   movesAnything,
+  notMeasuredLines,
+  setupReadsBlocked,
+  withUnmeasured,
 } from './update.ts'
 
 // --- repo state -------------------------------------------------------------
@@ -134,12 +138,19 @@ function detectState(cwd: string): RepoState {
  * keep an adopted gate synced without requiring `--gate` on every call; a repo
  * that never adopted the gate must stay opt-in (never auto-enabled on re-init).
  */
-function gateAlreadyPresent(cwd: string): boolean {
-  const misePath = join(cwd, 'mise.toml')
-  if (!existsSync(misePath)) return false
+function gateAlreadyPresent(cwd: string, reads?: ReadFailures): boolean {
+  // The one read that decides whether an adopted gate is kept in sync: a `mise.toml` that cannot
+  // be read (a permission, a directory) is a failed setup file, never a silent "not adopted".
+  // TOML that does not parse stays not adopted.
+  const read = readManaged(join(cwd, 'mise.toml'), { existenceTest: true })
+  if (read.state === 'absent') return false
+  if (read.state === 'unreadable') {
+    reads?.add('mise.toml', read.error)
+    return false
+  }
   let parsed: object
   try {
-    parsed = Bun.TOML.parse(readFileSync(misePath, 'utf8'))
+    parsed = Bun.TOML.parse(read.text)
   } catch {
     return false
   }
@@ -212,6 +223,7 @@ function selectHarnesses(
   state: RepoState,
   arg: string | undefined,
   spelling: string,
+  reads?: ReadFailures,
 ): HarnessSelection {
   if (arg !== undefined) {
     const parsed = parseHarnessArg(arg, spelling)
@@ -219,7 +231,7 @@ function selectHarnesses(
   }
   // A bare `.agents/` proves nothing (it commonly holds only an `AGENTS.md` source), and a
   // shared `.agents/skills` tree selects only the row it was written for.
-  const detected = availableHarnesses(cwd) as HarnessName[]
+  const detected = availableHarnesses(cwd, undefined, reads) as HarnessName[]
   if (detected.length > 0) return { harnesses: detected }
   if (state === 'A') {
     return { harnesses: ['claude'], note: 'No harness detected; defaulting to claude.' }
@@ -642,6 +654,10 @@ export async function run(ctx: CommandContext): Promise<number> {
   )
 
   const state = detectState(target)
+  // The files this run could not read while it decided what to write (the gate adoption, the
+  // detection, the shared-root marker, the Copilot decision): listed with the files `generate()`
+  // meets, and a read that decides what a run writes keeps it from removing anything.
+  const preReads = new ReadFailures()
   // A state-A (fresh) repo defaults the gate on; otherwise re-init resyncs an
   // already-adopted gate by default and stays opt-in when none was adopted —
   // see gateAlreadyPresent().
@@ -651,23 +667,44 @@ export async function run(ctx: CommandContext): Promise<number> {
       ? false
       : state === 'A'
         ? true
-        : gateAlreadyPresent(target)
+        : gateAlreadyPresent(target, preReads)
 
   const notGitTree = !existsSync(join(target, '.git'))
 
   // A legacy file that cannot be moved stays where it is and is listed, as the binary leaves it;
   // like any removal that could not be made, it blocks nothing.
   const moveFailed: FailedWrite[] = []
-  const onMoveFailure = failureRecorder(moveFailed)
+  const onMoveFailure = failureRecorder(moveFailed, true)
+  // What a legacy move or the home leftover scan could not measure (design D13): a file a directory
+  // nothing may search hides moves nothing, is no leftover, and is told once as not measured.
+  const unmeasuredReads = new ReadFailures()
   // Upstream's order: roots needing no consent move first, whichever tools are selected,
   // so a renamed tool's files sit where detection and generation look.
+  // Not while a read that decides what the run writes fails (design D4): that belongs to no tool,
+  // so every tool's legacy copies stay, and what would have moved is planned and told as withheld.
+  const holdEarlyMoves = setupReadsBlocked(target, {
+    workflows: workflowSel.installed,
+    delivery: workflowSel.delivery,
+    reads: preReads,
+  })
+  // Held, the plan covers only these roots too: a consent-gated root moves (and is read) only
+  // for a selected tool, below.
   const moves: LegacyToolMove[] = moveLegacyToolRoots(target, {
     timing: 'before-generation',
-    dryRun: false,
+    dryRun: holdEarlyMoves,
+    asApplied: true,
     onFailure: onMoveFailure,
+    reads: unmeasuredReads,
   })
+  const heldMoves: LegacyToolMove[] = holdEarlyMoves ? moves.splice(0) : []
 
-  const selection = selectHarnesses(target, state, harnessArg, flagSpelling(parsed, '--harness'))
+  const selection = selectHarnesses(
+    target,
+    state,
+    harnessArg,
+    flagSpelling(parsed, '--harness'),
+    preReads,
+  )
   if (selection.error !== undefined) {
     process.stderr.write(`cospec: ${selection.error}\n`)
     return 1
@@ -683,6 +720,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     harnessGiven: harnessArg !== undefined,
     json: flags.json,
     terminal: { interactive: isInteractive(), ask: (q) => askLine(`${q} (y/N)`) },
+    reads: preReads,
   })
   if (cloudDecision.ignoredFlag) {
     // `--json` keeps stdout one document; the notice goes to stderr with it.
@@ -702,17 +740,27 @@ export async function run(ctx: CommandContext): Promise<number> {
     }
   }
 
-  // Selecting a renamed tool is consent to leave its former root (`.windsurf`). The roots needing
-  // no consent were handled above, so each kept copy is reported once.
-  moves.push(
-    ...moveLegacyToolRoots(target, {
-      timing: 'before-generation',
-      toolIds: harnesses,
-      consentOnly: true,
-      dryRun: false,
-      onFailure: onMoveFailure,
-    }),
-  )
+  // Selecting a renamed tool is consent to leave its former root (`.windsurf`), unless a read that
+  // decides what the run writes fails, now that the selection and the Copilot decision are read.
+  // The roots needing no consent were handled above, so each kept copy is reported once.
+  const holdSelectedMoves =
+    holdEarlyMoves ||
+    setupReadsBlocked(target, {
+      harnesses,
+      workflows: workflowSel.installed,
+      delivery: workflowSel.delivery,
+      reads: preReads,
+    })
+  const selectedMoves = moveLegacyToolRoots(target, {
+    timing: 'before-generation',
+    toolIds: harnesses,
+    consentOnly: true,
+    dryRun: holdSelectedMoves,
+    onFailure: onMoveFailure,
+    reads: unmeasuredReads,
+  })
+  if (holdSelectedMoves) heldMoves.push(...selectedMoves)
+  else moves.push(...selectedMoves)
 
   // The files of init's own setup are written before generation, so that a refusal of any of
   // them is known when generation decides whether it may remove anything: a run that failed to
@@ -767,7 +815,13 @@ export async function run(ctx: CommandContext): Promise<number> {
   // A selected row may share its skills root with a configured owner; the owner joins the
   // generation so the arbiter keeps its marker (design decision 6). Read before anything is
   // written, as `generate` reads the marker itself.
-  const generated = withSharedRootOwners(target, harnesses, new Set(detectHarnesses(target)))
+  const generated = withSharedRootOwners(
+    target,
+    harnesses,
+    new Set(detectHarnesses(target, undefined, preReads)),
+    undefined,
+    preReads,
+  )
   const generation = generate(target, {
     harnesses: generated as HarnessName[],
     force,
@@ -781,18 +835,20 @@ export async function run(ctx: CommandContext): Promise<number> {
       ...(claudeFailures.has(f) ? { harness: 'claude' } : {}),
     })),
     cloudFailureBlocks: true,
+    readFailures: preReads,
   })
   const { results, failed, migration, skillWriters, cloud } = generation
   failed.push(...setupFailed)
-  const emitted = emittedPaths(results)
+  const emitted = emittedPaths(results, generation.held)
   // After generation, so cospec's replacement exists before a legacy file moves, and for each
   // tool that set up, as the binary does it: a failed tool's stay where they are.
   const after = afterGenerationMoves(target, generation, harnesses, {
     dryRun: false,
     onFailure: onMoveFailure,
+    reads: unmeasuredReads,
   })
   moves.push(...after.moves)
-  failed.push(...moveFailed)
+  failed.push(...moveFailed.filter((m) => !failed.some((f) => f.path === m.path)))
 
   // Only a decision made this run is remembered (a flag or an answered confirm), and only once
   // config.yaml exists, so a later `update`, which never asks, honors it.
@@ -848,8 +904,12 @@ export async function run(ctx: CommandContext): Promise<number> {
   // one that fails (a refusal, a permission or path type) is listed and the rest still go, as the
   // binary's cleanup collects each error and carries on. A removal that is not asked for, or that
   // a failed setup blocks, never reaches it.
+  // A path is listed once, however many steps fail on it (unreadable-managed-files design D3).
+  const recordFailure = (path: string, error: string): void => {
+    if (!failed.some((f) => f.path === path)) failed.push({ path, error })
+  }
   const apply = (leftover: Leftover, result: RemovalOutcome): void => {
-    if (result.outcome === 'failed') failed.push({ path: leftover.path, error: result.error })
+    if (result.outcome === 'failed') recordFailure(leftover.path, result.error)
     status.set(
       leftover,
       result.outcome === 'kept'
@@ -872,7 +932,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   const keptLinks = classification.kept.flatMap((l) => (l.link === undefined ? [] : [l.link]))
   const prune = (removed: readonly Leftover[], opts?: { commandDirs: boolean }): void => {
     for (const dir of pruneLeftoverDirs(target, removed, { ...opts, legacyCopies, keptLinks })) {
-      failed.push({ path: dir.path, error: dir.error })
+      recordFailure(dir.path, dir.error)
     }
   }
   if (opsxRemoved) {
@@ -913,7 +973,8 @@ export async function run(ctx: CommandContext): Promise<number> {
       (l) => stateOf(l) === 'removable' && (l.scope === 'project' ? opsxWanted : removeOpsx),
     ) ||
       generation.withheld.some((r) => r.outcome === 'removed') ||
-      movesAnything(after.withheld))
+      movesAnything(after.withheld) ||
+      movesAnything(heldMoves))
   // The receipt says so when an unreadable path kept this run from removing what it would have.
   const scanSkipped =
     !cleanupBlocked &&
@@ -937,6 +998,19 @@ export async function run(ctx: CommandContext): Promise<number> {
     keptInPlace: stillThere('preserved-modified', m),
     linkedInPlace: stillThere('preserved-linked', m),
   }))
+
+  // What generation could not measure (design D13), unless a failure listed since names it.
+  const notMeasured = withUnmeasured(
+    generation.notMeasured.filter(
+      (u) =>
+        !failed.some(
+          (f) =>
+            f.path === u.path || f.path.startsWith(`${u.path}/`) || u.path.startsWith(`${f.path}/`),
+        ),
+    ),
+    unmeasuredReads,
+    failed,
+  )
 
   if (flags.json) {
     process.stdout.write(
@@ -1004,6 +1078,7 @@ export async function run(ctx: CommandContext): Promise<number> {
           notGitTree,
           files: results,
           failed,
+          ...(notMeasured.length > 0 ? { notMeasured } : {}),
           migration: [...migration, ...legacyMoveEntries(moves)],
         },
         null,
@@ -1019,6 +1094,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     skillWriters,
     results,
     failed,
+    notMeasured,
     migration,
     moves: receiptMoves,
     configWritten,
@@ -1088,6 +1164,8 @@ interface ReceiptData {
   skillWriters: ReadonlySet<string>
   results: WriteResult[]
   failed: FailedWrite[]
+  /** What generation could not measure (design D13), listed under its own heading. */
+  notMeasured: FailedWrite[]
   migration: WriteResult[]
   moves: LegacyToolMove[]
   configWritten: boolean
@@ -1216,6 +1294,10 @@ function printReceipt(target: string, d: ReceiptData): void {
   if (d.failed.length > 0) {
     lines.push('')
     lines.push(...failedLines(d.failed))
+  }
+  if (d.notMeasured.length > 0) {
+    lines.push('')
+    lines.push(...notMeasuredLines(d.notMeasured))
   }
   if (d.cleanupSkipped) {
     lines.push('')

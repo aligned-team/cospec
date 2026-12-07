@@ -223,7 +223,11 @@ githubCopilot:
 - **Malformed values.** A non-boolean `cloudAgent` counts as undecided, and
   cospec warns on stderr. Saving keeps your comments and other keys, and
   replaces a `githubCopilot` that isn't a mapping. A `config.yaml` that doesn't
-  parse is left untouched, with a warning.
+  parse is left untouched, with a warning. One that cannot be read (a
+  permission, a directory in its place) reads as undecided with OpenSpec's own
+  warning, `Warning: could not parse <path> (<error>); ignoring it.`, in
+  `update` and `init`, and the exit code is unchanged; `cospec doctor` reports
+  it once as its `config` ERROR.
 
 The full decision order and what each outcome prints are in
 [GitHub Copilot cloud agent](/guide/harness-setup#github-copilot-cloud-agent-opt-in).

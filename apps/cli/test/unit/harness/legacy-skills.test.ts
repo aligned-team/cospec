@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { computeContentHash } from '../../../src/core/managed-files.ts'
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 import { migrateLegacySkills } from '../../../src/harness/legacy-skills.ts'
 
 const EMITTED = new Set([
@@ -112,7 +121,8 @@ describe('migrateLegacySkills (.codex/skills to .agents/skills)', () => {
   test('never deletes a legacy skill this version no longer renders', () => {
     const relpath = seedLegacy(dir, 'cospec-retired-workflow')
     const results = migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false })
-    expect(results).toEqual([{ path: relpath, outcome: 'preserved-modified' }])
+    // Kept with no replacement: there is no copy in `.agents/skills` it could differ from.
+    expect(results).toEqual([{ path: relpath, outcome: 'preserved-modified', noReplacement: true }])
     expect(existsSync(join(dir, relpath))).toBe(true)
   })
 
@@ -136,5 +146,134 @@ describe('migrateLegacySkills (.codex/skills to .agents/skills)', () => {
       { path: removable, outcome: 'removed' },
     ])
     expect(inventory(join(dir, '.codex'))).toEqual(before)
+  })
+})
+
+// A copy or a directory the migration cannot read stays, is listed against the path that failed,
+// and is never reported as moved, removed or preserved: also when the migration is held back
+// (unreadable-managed-files design D9).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'migrateLegacySkills with a copy it cannot read',
+  () => {
+    let dir: string
+    const restore: (() => void)[] = []
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cospec-legacy-unreadable-'))
+    })
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const lock = (rel: string, back: number): void => {
+      chmodSync(join(dir, rel), 0)
+      restore.push(() => chmodSync(join(dir, rel), back))
+    }
+
+    test('the copy stays, is listed non-blocking, and the others still migrate', () => {
+      const locked = seedLegacy(dir, 'cospec-propose')
+      const other = seedLegacy(dir, 'cospec-apply-change')
+      lock(locked, 0o644)
+      const reads = new ReadFailures()
+      const results = migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, reads })
+      expect(results).toEqual([{ path: other, outcome: 'removed' }])
+      expect(reads.entries().map((e) => [e.path, e.blocks])).toEqual([[locked, false]])
+      expect(existsSync(join(dir, locked))).toBe(true)
+    })
+
+    test('a migration held back (a plan with nowhere to record a removal) still lists it', () => {
+      const locked = seedLegacy(dir, 'cospec-propose')
+      lock(locked, 0o644)
+      const reads = new ReadFailures()
+      expect(migrateLegacySkills(dir, EMITTED, { dryRun: true, force: false, reads })).toEqual([])
+      expect(reads.entries().map((e) => e.path)).toEqual([locked])
+    })
+
+    test('a directory where SKILL.md belongs is listed with EISDIR', () => {
+      seedLegacy(dir, 'cospec-propose')
+      rmSync(join(dir, '.codex/skills/cospec-propose/SKILL.md'))
+      mkdirSync(join(dir, '.codex/skills/cospec-propose/SKILL.md'))
+      const reads = new ReadFailures()
+      migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, reads })
+      expect(reads.entries().map((e) => [e.path, e.error.split(':')[0]])).toEqual([
+        ['.codex/skills/cospec-propose/SKILL.md', 'EISDIR'],
+      ])
+    })
+
+    test('a legacy root that cannot be listed is listed as the root', () => {
+      seedLegacy(dir, 'cospec-propose')
+      lock('.codex/skills', 0o755)
+      const reads = new ReadFailures()
+      expect(migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, reads })).toEqual([])
+      expect(reads.entries().map((e) => e.path)).toEqual(['.codex/skills'])
+    })
+
+    // Design D13: a copy a directory nothing may search hides is neither there nor absent. It is
+    // noted as not measured, never a failure, and nothing is removed because of it.
+    for (const [what, hide, back] of [
+      ['an empty own folder', 'empty', 0o755],
+      ['an own folder holding a copy', 'copy', 0o755],
+    ] as const) {
+      test(`${what} nothing may search is not measured: no failure, no removal`, () => {
+        const other = seedLegacy(dir, 'cospec-apply-change')
+        if (hide === 'copy') seedLegacy(dir, 'cospec-propose')
+        else mkdirSync(join(dir, '.codex/skills/cospec-propose'), { recursive: true })
+        lock('.codex/skills/cospec-propose', back)
+        const reads = new ReadFailures()
+        const results = migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, reads })
+        expect(results).toEqual([{ path: other, outcome: 'removed' }])
+        expect(reads.entries()).toEqual([])
+        expect(reads.unmeasured().map((u) => u.path)).toEqual(['.codex/skills/cospec-propose'])
+        // Without a recorder it is still no failure: the floor's `existsSync` saw nothing there.
+        expect(migrateLegacySkills(dir, EMITTED, { dryRun: true, force: false })).toEqual([])
+      })
+    }
+
+    test('`.codex/skills` hidden by `.codex` is not measured, and nothing migrates', () => {
+      seedLegacy(dir, 'cospec-propose')
+      lock('.codex', 0o755)
+      const reads = new ReadFailures()
+      expect(migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, reads })).toEqual([])
+      expect(reads.entries()).toEqual([])
+      expect(reads.unmeasured().map((u) => u.path)).toEqual(['.codex'])
+    })
+
+    test('without a recorder the error propagates, as it always did', () => {
+      const locked = seedLegacy(dir, 'cospec-propose')
+      lock(locked, 0o644)
+      expect(() => migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false })).toThrow(
+        /EACCES/,
+      )
+    })
+  },
+)
+
+// A copy goes only once its replacement is on disk and current after this run: a held replacement
+// (whose text depends on a workflow the run could not measure) is never written, so its copy stays.
+describe('migrateLegacySkills keeps a copy whose replacement is not current', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cospec-legacy-current-'))
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('a rendered replacement left out of `current` keeps its copy, as one never rendered does', () => {
+    const held = seedLegacy(dir, 'cospec-propose')
+    const other = seedLegacy(dir, 'cospec-apply-change')
+    const current = new Set(['.agents/skills/cospec-apply-change/SKILL.md'])
+    const results = migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false, current })
+    expect(results).toEqual([
+      { path: other, outcome: 'removed' },
+      { path: held, outcome: 'preserved-modified', noReplacement: true },
+    ])
+    expect(existsSync(join(dir, held))).toBe(true)
+    expect(existsSync(join(dir, other))).toBe(false)
+  })
+
+  test('without `current`, every rendered replacement counts, as before', () => {
+    seedLegacy(dir, 'cospec-propose')
+    const results = migrateLegacySkills(dir, EMITTED, { dryRun: true, force: false })
+    expect(results.map((r) => r.outcome)).toEqual(['removed'])
   })
 })

@@ -22,7 +22,7 @@
 // key (core/installation.ts); neither is a finding, so the counts are unchanged.
 
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import {
@@ -47,10 +47,19 @@ import {
 import {
   CURRENT_GENERATED_BY,
   isKeptEdited,
+  MANIFEST_RELPATH,
   readManifest,
   splitFrontmatter,
   type WriteResult,
 } from '../core/managed-files.ts'
+import {
+  classify,
+  ReadFailures,
+  readManaged,
+  statEvidence,
+  statManaged,
+  unsearchableFailure,
+} from '../core/managed-read.ts'
 import {
   OPENSPEC_VERSION_RANGE,
   OpenspecCallError,
@@ -84,12 +93,14 @@ import {
   legacySkillsRoots,
   primaryRoot,
   scanRoots,
+  SKILL_FILE,
   skillPath,
   skillsRoot,
   workflowReferencePattern,
 } from '../harness/adapters.ts'
 import { isCopilotCloudPath } from '../harness/copilot-cloud.ts'
-import { homeSkillsDir } from '../harness/home-root.ts'
+import { type Delivery, shouldGenerateCommands, shouldGenerateSkills } from '../harness/delivery.ts'
+import { homeSkillsDir, resolveHomeDir } from '../harness/home-root.ts'
 import {
   classifyLeftovers,
   homeSkillLeftovers,
@@ -105,7 +116,13 @@ import {
   selectWorkflows,
   type WorkflowSelection,
 } from '../harness/workflow-set.ts'
-import { detectHarnesses, generate, installedWorkflowIds } from './update.ts'
+import {
+  detectHarnesses,
+  generate,
+  installedWorkflowIds,
+  shownPath,
+  workflowPresence,
+} from './update.ts'
 
 type Level = 'ERROR' | 'WARNING' | 'INFO'
 
@@ -140,6 +157,50 @@ const WORKFLOW_SKILL: Record<string, string> = {
 const SKILL_SUFFIX_WORKFLOW: Record<string, string> = Object.fromEntries(
   Object.entries(WORKFLOW_SKILL).map(([id, skill]) => [skill.replace(/^cospec-/, ''), id]),
 )
+
+// --- unreadable files ---------------------------------------------------------
+
+/** Why a check was reading a file, which decides how its `unreadable-file` finding says so. */
+type ReadReason = 'canon' | 'leftover' | 'manifest' | 'read'
+
+/**
+ * Every file this run could not read, once per path however many checks read it (design D3): the
+ * first check to meet a path names the reason. Told as `unreadable-file` ERRORs after every check
+ * has run, so the rest of the report still prints and no check ends the run on a bare errno.
+ */
+export class UnreadableFiles {
+  private readonly byPath = new Map<string, { error: string; reason: ReadReason }>()
+
+  note(path: string, error: string, reason: ReadReason = 'read'): void {
+    if (!this.byPath.has(path)) this.byPath.set(path, { error, reason })
+  }
+
+  /**
+   * Record a walk's unreadable directory by the one rule every read follows (design D1): a
+   * permission failure or a directory where a file belongs is noted, an absence is nothing to
+   * note, and every other error propagates.
+   */
+  noteWalk(path: string, error: unknown, reason: ReadReason = 'read'): void {
+    const read = classify(error)
+    if (read.state === 'unreadable') this.note(path, read.error, reason)
+  }
+
+  findings(): Finding[] {
+    return [...this.byPath].map(([path, { error, reason }]) => ({
+      level: 'ERROR',
+      check: 'unreadable-file',
+      message:
+        reason === 'canon'
+          ? `${path} cannot be checked against canon (${error})`
+          : reason === 'manifest'
+            ? `${path} cannot be read, so the files it tracks cannot be told from files cospec never wrote (${error})`
+            : reason === 'leftover'
+              ? `${path} cannot be read to look for a leftover openspec file or marker block (${error})`
+              : `${path} cannot be read (${error})`,
+      remedy: 'fix the permissions on the file or its directory, then re-run `cospec doctor`',
+    }))
+  }
+}
 
 // --- individual checks ------------------------------------------------------
 
@@ -187,12 +248,48 @@ function reportAbsentWorkflows(
   harnesses: readonly HarnessName[],
   manifest: ReturnType<typeof readManifest>,
   findings: Finding[],
+  unreadable: UnreadableFiles,
+  delivery: Delivery,
 ): void {
-  const all = readWorkflowManifest().workflows.map((w) => w.id)
+  const workflows = readWorkflowManifest().workflows
+  const all = workflows.map((w) => w.id)
   const tracked = manifest?.files ?? {}
+  const home = resolveHomeDir()
   for (const id of harnesses) {
-    const held = installedWorkflowIds(cwd, adapterFor(id), tracked)
-    const absent = all.filter((w) => !held.has(w))
+    const row = adapterFor(id)
+    const presence = workflowPresence(cwd, row, tracked, home)
+    const held = presence.installed
+    const skills = skillsRoot(row)
+    const skillRoot = skills.scope === 'home' ? home : cwd
+    // The surfaces `update` would write a workflow to, under the delivery in force (both when the
+    // delivery writes none for this row, as before a delivery existed).
+    const writesSkills = shouldGenerateSkills(row, delivery)
+    const writesCommands = row.commands !== undefined && shouldGenerateCommands(row, delivery)
+    const both = !writesSkills && !writesCommands
+    // A workflow `update` would install is one this run can see is missing where `update` would
+    // write it (design D13). One whose file stands there unreadable is there; one whose every
+    // such surface a directory nothing may search hides is not measured, and that directory is
+    // told instead, never "would install".
+    const absent = workflows
+      .filter((w) => {
+        if (held.has(w.id) || presence.unreadable.has(w.id)) return false
+        const command = commandPath(row, w.command)
+        const surfaces: [root: string, path: string][] = []
+        if (both || writesSkills) {
+          surfaces.push([skillRoot, join(skillRoot, skills.root, w.skill, SKILL_FILE)])
+        }
+        if (command !== undefined && (both || writesCommands)) {
+          surfaces.push([cwd, join(cwd, command)])
+        }
+        let measured = false
+        for (const [root, path] of surfaces) {
+          const stat = statEvidence(root, path, { show: (dir) => shownPath(cwd, dir) })
+          if (stat.state !== 'unmeasured') measured = true
+          else unreadable.note(stat.dir, stat.error, 'canon')
+        }
+        return measured
+      })
+      .map((w) => w.id)
     if (absent.length === 0 || absent.length === all.length) continue
     findings.push({
       level: 'INFO',
@@ -220,9 +317,17 @@ function refusedPathFinding(f: { path: string; error: string }): Finding {
   }
 }
 
-function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelection): WriteResult[] {
-  const manifest = readManifest(cwd)
-  if (manifest === undefined) {
+function checkDrift(
+  cwd: string,
+  findings: Finding[],
+  selection: WorkflowSelection,
+  unreadable: UnreadableFiles,
+): WriteResult[] {
+  // What detection and the manifest could not read: listed with the files `generate()` meets.
+  const reads = new ReadFailures()
+  const manifest = readManifest(cwd, reads)
+  // An unreadable manifest is told as such, not as "missing or unparseable".
+  if (manifest === undefined && !reads.has(MANIFEST_RELPATH)) {
     findings.push({
       level: 'ERROR',
       check: 'manifest',
@@ -231,19 +336,22 @@ function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelecti
     })
   }
 
-  const harnesses = detectHarnesses(cwd)
+  const harnesses = detectHarnesses(cwd, undefined, reads)
   // Drift is measured against the explicit profile's workflows and delivery plus every workflow
   // a row already holds, so a workflow outside the profile is neither "missing" nor "out of
   // date". With no explicit profile (a repo `init --profile` built from the flag alone, which
   // nothing persists) only what a row holds is measured; a workflow it holds none of is
   // reported once at INFO instead, since `update` would write it.
-  const { results, failed, migration } = generate(cwd, {
+  const { results, failed, migration, held, notMeasured } = generate(cwd, {
     harnesses,
     dryRun: true,
     workflows: selection.installed ?? new Set<string>(),
     delivery: selection.delivery,
+    readFailures: reads,
   })
-  if (selection.installed === undefined) reportAbsentWorkflows(cwd, harnesses, manifest, findings)
+  if (selection.installed === undefined) {
+    reportAbsentWorkflows(cwd, harnesses, manifest, findings, unreadable, selection.delivery)
+  }
   // A dry run writes nothing, so what fails here is a managed file cospec cannot read, or a path
   // it refuses to write or remove: a link that leaves the project, or loops.
   for (const f of failed) {
@@ -251,16 +359,49 @@ function checkDrift(cwd: string, findings: Finding[], selection: WorkflowSelecti
       findings.push(refusedPathFinding(f))
       continue
     }
-    findings.push({
-      level: 'ERROR',
-      check: 'unreadable-file',
-      message: `${f.path} cannot be checked against canon (${f.error})`,
-      remedy: 'fix the permissions on the file or its directory, then re-run `cospec doctor`',
-    })
+    // Canon names this file; a directory above it that nothing may search hides it, so it is
+    // neither missing nor current and the directory is what cannot be checked (a home-scoped
+    // file is listed by its absolute path).
+    const home = isAbsolute(f.path)
+    const blocked = unsearchableFailure(
+      home ? resolveHomeDir() : cwd,
+      home ? f.path : join(cwd, f.path),
+    )
+    if (blocked !== undefined) {
+      unreadable.note(shownPath(cwd, blocked.path), blocked.error, 'canon')
+      continue
+    }
+    unreadable.note(f.path, f.error, f.path === MANIFEST_RELPATH ? 'manifest' : 'canon')
+  }
+  // What the run could not measure is told as the directory that hides it. A held file, whose
+  // text depends on a workflow it could not measure, is neither drift, nor missing, nor current
+  // (design D13): only a directory that hides it too is told.
+  const heldPaths = new Set(held.map((r) => r.path))
+  for (const u of notMeasured) {
+    if (!heldPaths.has(u.path)) unreadable.note(u.path, u.error, 'canon')
+  }
+  for (const r of held) {
+    const home = r.scope === 'home'
+    const blocked = unsearchableFailure(
+      home ? resolveHomeDir() : cwd,
+      home ? r.path : join(cwd, r.path),
+    )
+    if (blocked !== undefined) unreadable.note(shownPath(cwd, blocked.path), blocked.error, 'canon')
   }
   for (const r of results) {
     if (r.outcome === 'unchanged') continue
     if (r.outcome === 'created') {
+      // Canon names this file, and a directory above it that nothing may search hides it: it is
+      // neither missing nor current, so the directory is what cannot be checked.
+      const home = r.scope === 'home'
+      const blocked = unsearchableFailure(
+        home ? resolveHomeDir() : cwd,
+        home ? r.path : join(cwd, r.path),
+      )
+      if (blocked !== undefined) {
+        unreadable.note(shownPath(cwd, blocked.path), blocked.error, 'canon')
+        continue
+      }
       findings.push({
         level: 'ERROR',
         check: 'schema-missing',
@@ -322,13 +463,27 @@ function checkLegacyLayout(migration: WriteResult[], findings: Finding[]): void 
 export function harnessMarkdownFiles(
   cwd: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  unreadable?: UnreadableFiles,
 ): { relpath: string; text: string }[] {
   const out: { relpath: string; text: string }[] = []
-  walkProjectFiles(cwd, scanRoots(table), (relpath) => {
-    if (isHarnessDocument(relpath, table)) {
-      out.push({ relpath, text: readFileSync(join(cwd, relpath), 'utf8') })
-    }
-  })
+  walkProjectFiles(
+    cwd,
+    scanRoots(table),
+    (relpath) => {
+      if (!isHarnessDocument(relpath, table)) return
+      // A file doctor cannot read is told once and left out of the checks that read its text.
+      const read = readManaged(join(cwd, relpath))
+      if (read.state === 'absent') return
+      if (read.state === 'unreadable') {
+        if (unreadable === undefined) throw read.cause
+        unreadable.note(relpath, read.error)
+        return
+      }
+      out.push({ relpath, text: read.text })
+    },
+    undefined,
+    unreadable === undefined ? undefined : (rel, error) => unreadable.noteWalk(rel, error),
+  )
   return out
 }
 
@@ -404,7 +559,22 @@ export function checkDanglingRefs(
   files: { relpath: string; text: string }[],
   findings: Finding[],
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  unreadable?: UnreadableFiles,
 ): void {
+  // Whether a file a reference names is there. A target below a directory nothing may search is
+  // neither there nor missing: it is not a dangling reference, and the directory is what cannot
+  // be read (told once, with the other unreadable files, when the caller keeps a list).
+  const exists = (abspath: string): boolean => {
+    const stat = statManaged(abspath, { existenceTest: true })
+    if (stat.state !== 'unreadable') return stat.state === 'stat'
+    const blocked = unsearchableFailure(cwd, abspath)
+    unreadable?.note(
+      blocked === undefined ? shownPath(cwd, abspath) : shownPath(cwd, blocked.path),
+      stat.error,
+      'read',
+    )
+    return true
+  }
   for (const f of files) {
     // A marker still standing means the file skipped optional-workflow resolution, so it may
     // name a workflow the install does not have; `update` rewrites it from canon.
@@ -438,9 +608,9 @@ export function checkDanglingRefs(
         })
         continue
       }
-      const skillExists = existsSync(join(cwd, skillPath(row, skill)))
+      const skillExists = exists(join(cwd, skillPath(row, skill)))
       const cmdFile = commandPath(row, id)
-      const cmdExists = cmdFile !== undefined && existsSync(join(cwd, cmdFile))
+      const cmdExists = cmdFile !== undefined && exists(join(cwd, cmdFile))
       if (!skillExists && !cmdExists) {
         findings.push({
           level: 'ERROR',
@@ -730,7 +900,10 @@ export function checkOpsx(
   cwd: string,
   findings: Finding[],
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  sink?: UnreadableFiles,
 ): void {
+  // Told with the rest of the run's unreadable files when the caller keeps them, else here.
+  const unreadable = sink ?? new UnreadableFiles()
   // A home-scoped row's skills dir sits outside the project; it is read here, never written.
   const homeIds = table.filter((row) => homeSkillsDir(row) !== undefined).map((row) => row.id)
   // The remedy for a home skill names its harness, and that run writes the cospec skill that
@@ -743,36 +916,26 @@ export function checkOpsx(
   // it would delete or strip, `opsx-leftover-kept` what it keeps, an unreadable candidate the scan
   // never read before among them. A read the scan made before and fails is an ERROR, not a crash,
   // as `init` lists it (design U). Codex global prompts are not reported here.
-  const unreadable: { path: string; error: string }[] = []
+  const scanUnreadable: { path: string; error: string }[] = []
   const { removable, kept } = classifyLeftovers(cwd, {
     homeRows: homeIds,
     emitted,
-    unreadable,
+    unreadable: scanUnreadable,
     globalPrompts: false,
     table,
   })
-  for (const f of unreadable) {
-    // A home skill the drift check already could not read is one finding, not two.
-    const reported = findings.some(
-      (x) => x.check === 'unreadable-file' && x.message.startsWith(`${f.path} cannot be `),
-    )
-    if (reported) continue
-    findings.push(
-      isRefusal(f.error)
-        ? refusedPathFinding(f)
-        : {
-            level: 'ERROR',
-            check: 'unreadable-file',
-            message: `${f.path} cannot be read to look for a leftover openspec file or marker block (${f.error})`,
-            remedy: 'fix the permissions on the file or its directory, then re-run `cospec doctor`',
-          },
-    )
+  // A path another check already could not read (a home skill the drift check met) is one
+  // finding, not two: `UnreadableFiles` keeps the first reason.
+  for (const f of scanUnreadable) {
+    if (isRefusal(f.error)) findings.push(refusedPathFinding(f))
+    else unreadable.note(f.path, f.error, 'leftover')
   }
   for (const l of order(removable)) findings.push(removableFinding(l))
   for (const l of order(kept) as KeptLeftover[]) findings.push(keptFinding(l))
+  if (sink === undefined) findings.push(...unreadable.findings())
 }
 
-function checkStaleSidecars(cwd: string, findings: Finding[]): void {
+function checkStaleSidecars(cwd: string, findings: Finding[], unreadable: UnreadableFiles): void {
   const found = new Set<string>()
   walkProjectFiles(
     cwd,
@@ -781,6 +944,7 @@ function checkStaleSidecars(cwd: string, findings: Finding[]): void {
       if (relpath.endsWith('.cospec-new')) found.add(relpath)
     },
     (name) => name === 'archive',
+    (rel, error) => unreadable.noteWalk(rel, error),
   )
   for (const relpath of found) {
     findings.push({
@@ -1271,17 +1435,20 @@ export async function run(ctx: CommandContext): Promise<number> {
   } else if (initialized) {
     checkOpenspecVersion(findings)
     const profile = selectWorkflows(undefined, settings.global)
-    checkLegacyLayout(checkDrift(base, findings, profile), findings)
-    const mdFiles = harnessMarkdownFiles(base)
+    // Every file a check could not read, told once per path after the checks have run.
+    const unreadable = new UnreadableFiles()
+    checkLegacyLayout(checkDrift(base, findings, profile, unreadable), findings)
+    const mdFiles = harnessMarkdownFiles(base, undefined, unreadable)
     checkStaleness(mdFiles, findings)
-    checkDanglingRefs(base, mdFiles, findings)
+    checkDanglingRefs(base, mdFiles, findings, undefined, unreadable)
     await checkConfig(root, base, findings)
-    checkOpsx(base, findings)
-    checkStaleSidecars(base, findings)
+    checkOpsx(base, findings, undefined, unreadable)
+    checkStaleSidecars(base, findings, unreadable)
     checkChangeSchemas(base, findings)
     checkSchemaVersions(base, findings)
     checkGateHooks(base, findings)
     await checkGlobalProfile(base, findings)
+    findings.push(...unreadable.findings())
   }
 
   // The one failure whose diagnostic depends on a probe (`origin`): cospec's own selection

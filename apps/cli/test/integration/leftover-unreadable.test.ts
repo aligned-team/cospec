@@ -9,14 +9,15 @@
 //   kept and listed as `unreadable`: never removed, exit 0, a doctor WARNING;
 // - anything else that scan never read is nothing: not a doctor finding, not a changed exit code.
 // That scan took a mode 000 file or folder whose real path Bun cannot take (macOS) for outside the
-// project, so the rows that meet one differ by platform exactly as it did. Rows: what cannot be
+// project, so the rows that meet a file differ by platform exactly as it did; a folder a walk
+// cannot list is a listed failure on both (unreadable-managed-files design D8). Rows: what cannot be
 // read and where; columns: `init` with no consent, `--remove-opsx` and `--yes`, each human and
 // `--json`, then `doctor` human and `--json`. The classifier's unit rows
 // (`leftover-classify.test.ts`) add the loop and the not-a-folder shapes.
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { corpusFile, releasedCodexPrompt, releasedOpsx } from '../fixtures/released-leftovers.ts'
@@ -61,11 +62,6 @@ interface Row {
   homeBeside?: boolean
   /** The run's own write fails there, so it exits 1 and removes nothing (a failed setup). */
   writerFails?: boolean
-  /**
-   * `doctor` ends on this bare errno before its leftover check runs, exactly as before this change:
-   * another of its walks (the harness-markdown walk, PR 8's) cannot list the folder. Linux only.
-   */
-  doctorCrash?: 'scandir'
 }
 
 const home = (p: Project, rel: string): string => join(p.env.HOME!, rel)
@@ -105,10 +101,13 @@ const rows: Row[] = [
         file: join(p.dir, '.claude/commands/opsx/apply.md'),
       }
     },
-    outcome: DARWIN ? 'none' : { failed: /^EACCES: permission denied, scandir /, stops: 'none' },
-    // PR 8 (unreadable-managed-files) makes doctor's harness-markdown walk report this folder:
-    // update this row when it lands.
-    doctorCrash: DARWIN ? undefined : 'scandir',
+    // A folder a walk cannot list is a listed failure of that walk on every platform
+    // (unreadable-managed-files design D8): before it, macOS passed the folder over (Bun cannot take
+    // a mode 000 folder's real path, which the scan took for outside) and Linux listed it in `init`
+    // and ended `doctor` on a bare EACCES in the harness-markdown walk.
+    // The syscall differs by platform (Linux lists the folder, macOS cannot take its real path).
+    outcome: { failed: /^EACCES: permission denied, [a-z]+ /, stops: 'none' },
+    doctor: 'ERROR unreadable-file',
   },
   {
     label: 'project · a root config file holding a released block',
@@ -178,7 +177,9 @@ const rows: Row[] = [
     doctor: 'ERROR unreadable-file',
   },
   {
-    // cospec's own home skill is not a leftover candidate: its folder is the writer's to report.
+    // cospec's own home skill is not a leftover candidate: its folder is the writer's to report, and
+    // doctor's comparison with canon tells the folder it cannot search (unreadable-managed-files
+    // design D8, R5-P), the leftover scan nothing.
     label: 'home · the folder of cospec’s own home skill',
     harness: 'minimax-code',
     writerFails: true,
@@ -188,6 +189,7 @@ const rows: Row[] = [
       return { listed, locked: dirname(listed), file: listed }
     },
     outcome: 'none',
+    doctor: 'ERROR unreadable-file',
   },
 ]
 
@@ -206,7 +208,20 @@ interface DoctorDoc {
   findings: { level: string; check: string; message: string }[]
 }
 
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * Whether a line `isHeader` is followed by an indented block (lines that start with two spaces)
+ * holding a line that starts with `entry`. Read line by line: no pattern runs over the output.
+ */
+function listedUnder(stdout: string, isHeader: (line: string) => boolean, entry: string): boolean {
+  const lines = stdout.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (!isHeader(lines[i]!)) continue
+    for (let j = i + 1; j < lines.length && lines[j]!.startsWith('  '); j++) {
+      if (lines[j]!.startsWith(entry)) return true
+    }
+  }
+  return false
+}
 
 describe.skipIf(!CAN_LOCK)('what the leftover scan cannot read: never worse than before', () => {
   for (const row of rows) {
@@ -284,13 +299,15 @@ describe.skipIf(!CAN_LOCK)('what the leftover scan cannot read: never worse than
                   })
                 }
               } else if (typeof outcome === 'object') {
-                const line =
+                const listedLine =
                   'failed' in outcome
-                    ? new RegExp(`^Failed:\\n(?: {2}.*\\n)*? {2}${escape(listed)} {2}`, 'm')
-                    : new RegExp(
-                        `cannot be read.*:\\n(?: {2}.*\\n)*? {2}${escape(listed)} {2}EACCES`,
+                    ? listedUnder(result.stdout, (l) => l === 'Failed:', `  ${listed}  `)
+                    : listedUnder(
+                        result.stdout,
+                        (l) => l.endsWith(':') && l.includes('cannot be read'),
+                        `  ${listed}  EACCES`,
                       )
-                expect({ ...cell, listed: line.test(result.stdout) }).toEqual({
+                expect({ ...cell, listed: listedLine }).toEqual({
                   ...cell,
                   listed: true,
                 })
@@ -306,17 +323,7 @@ describe.skipIf(!CAN_LOCK)('what the leftover scan cannot read: never worse than
             }
           }
 
-          if (row.doctorCrash !== undefined) {
-            // As before this change, whatever the leftover check would report.
-            for (const args of [['doctor'], ['doctor', '--json']]) {
-              const result = await run(p, args)
-              expect({ args, exit: result.exitCode, stderr: result.stderr }).toEqual({
-                args,
-                exit: 1,
-                stderr: `cospec: EACCES: permission denied, ${row.doctorCrash} '${locked}'\n`,
-              })
-            }
-          } else {
+          {
             const report = await run(p, ['doctor'])
             expect(report.stderr).not.toMatch(/^cospec: E[A-Z]+:/m)
             const doctorJson = await run(p, ['doctor', '--json'])
@@ -325,6 +332,15 @@ describe.skipIf(!CAN_LOCK)('what the leftover scan cannot read: never worse than
               .filter((f) => f.message.includes(listed))
               .map((f) => `${f.level} ${f.check}`)
             expect(findings).toEqual(row.doctor === undefined ? [] : [row.doctor])
+            // Every `unreadable-file` ERROR, the leftover scan's too, comes after every other finding
+            // of cospec's own checks (unreadable-managed-files design D3), before OpenSpec's own.
+            const own = (JSON.parse(doctorJson.stdout) as DoctorDoc).findings
+              .filter((f) => !f.check.startsWith('openspec-'))
+              .map((f) => f.check)
+            const first = own.indexOf('unreadable-file')
+            expect(
+              first === -1 ? [] : own.slice(first).filter((c) => c !== 'unreadable-file'),
+            ).toEqual([])
             if (row.doctor?.startsWith('ERROR')) expect(report.exitCode).toBe(1)
             else {
               const errors = (JSON.parse(doctorJson.stdout) as DoctorDoc).findings.filter(
@@ -346,90 +362,220 @@ describe.skipIf(!CAN_LOCK)('what the leftover scan cannot read: never worse than
 })
 
 // ---------------------------------------------------------------------------------------------
-// Two reads that come before the leftover scan still end the run on a bare errno, exactly as
-// before this change (design U, after its table): harness detection reads OpenSpec's home skills
-// (`hasHomeSkillEvidence`), and a legacy-root move reads the legacy copy it compares. The leftover
-// scan never gets to judge these paths. PR 8 (unreadable-managed-files) owns changing both reads:
-// when it lands, these rows change with it. The expected output is what cospec printed before
-// this change for the same tree (exit 1, nothing on stdout, one `cospec: <errno>` line).
+// Three reads come before the leftover scan: harness detection reads OpenSpec's skills in a home
+// skills folder (`hasHomeSkillEvidence`), a legacy-root move reads the legacy copy it compares with
+// the copy at its new path, and doctor's harness-markdown walk lists the folders under the scan
+// roots (the folder row above). Each ended the run on a bare errno before change
+// unreadable-managed-files, so the scan never judged what they met. Each is now reported per file
+// by that change's rules (its design, "Reads before the leftover scan"): a file that is there and
+// cannot be read is a listed failure that blocks nothing, and the leftover scan then decides it as
+// the table above says. No run ends on a bare errno; every cell names its exit code, human and
+// `--json`, each on a fresh project.
 
-/** A run that ends on one bare errno line, as before this change: exit 1, nothing on stdout. */
-async function crashed(p: Project, args: string[], error: string): Promise<void> {
-  const result = await run(p, args)
-  expect({ args, exit: result.exitCode, stdout: result.stdout, stderr: result.stderr }).toEqual({
-    args,
-    exit: 1,
-    stdout: '',
-    stderr: `cospec: ${error}\n`,
-  })
+interface PreScanCell {
+  args: string[]
+  exit: number
+  /** Listed under `Failed:` (`Failures:` for a plan) and in `failed` (`failures`), once. */
+  listed: boolean
+  /** The run removes the project leftover planted beside (only `--remove-opsx` asks). */
+  besideGone?: boolean
+  /** doctor: the `<LEVEL> <check>` findings that name the path. */
+  doctor?: string[]
 }
 
-describe.skipIf(!CAN_LOCK)('reads before the leftover scan: as before this change', () => {
-  test('harness detection: OpenSpec-only home skills, one of them mode 000', async () => {
-    const p = project()
-    // OpenSpec's own skills under minimax-code's home skills dir, as OpenSpec 1.11.0's
-    // `init --tools all` leaves them, and no cospec skill there.
-    for (const name of [
-      'openspec-apply-change',
-      'openspec-archive-change',
-      'openspec-explore',
-      'openspec-propose',
-      'openspec-sync-specs',
-      'openspec-update-change',
-    ]) {
-      write(
-        '/',
-        home(p, `.minimax/skills/${name}/SKILL.md`),
-        releasedOpsx(`.claude/skills/${name}/SKILL.md`),
-      )
-    }
-    const locked = home(p, '.minimax/skills/openspec-apply-change/SKILL.md')
-    const before = sha(locked)
-    chmodSync(locked, 0o000)
-    try {
-      for (const args of [
-        ['init', '--harness', 'minimax-code', '--no-gate'],
-        ['init', '--harness', 'claude', '--no-gate'],
-        ['init', '--harness', 'minimax-code', '--no-gate', '--remove-opsx', '--json'],
-        ['update'],
-        ['doctor'],
-        ['doctor', '--json'],
-      ]) {
-        await crashed(p, args, `EACCES: permission denied, open '${locked}'`)
+async function walkPreScan(
+  label: string,
+  setup: (p: Project) => Promise<{ listed: string; unlock: () => void }>,
+  cells: readonly PreScanCell[],
+  after: (p: Project) => void,
+): Promise<void> {
+  for (const cell of cells) {
+    for (const json of [false, true]) {
+      const p = project()
+      const { listed, unlock } = await setup(p)
+      write(p.dir, BESIDE, BESIDE_BYTES)
+      const id = { label, args: cell.args, json }
+      try {
+        const result = await run(p, [...cell.args, ...(json ? ['--json'] : [])])
+        expect({ ...id, stderr: result.stderr.match(/^cospec: E[A-Z]+:.*$/m)?.[0] }).toEqual({
+          ...id,
+          stderr: undefined,
+        })
+        expect({ ...id, exit: result.exitCode }).toEqual({ ...id, exit: cell.exit })
+        if (cell.besideGone !== undefined) {
+          expect({ ...id, besideGone: !existsSync(join(p.dir, BESIDE)) }).toEqual({
+            ...id,
+            besideGone: cell.besideGone,
+          })
+        }
+        if (cell.args[0] === 'doctor') {
+          if (json) {
+            const findings = (JSON.parse(result.stdout) as DoctorDoc).findings
+              .filter((f) => f.message.includes(listed))
+              .map((f) => `${f.level} ${f.check}`)
+            expect({ ...id, findings }).toEqual({ ...id, findings: cell.doctor ?? [] })
+          } else {
+            expect({ ...id, named: result.stdout.includes(listed) }).toEqual({
+              ...id,
+              named: (cell.doctor ?? []).length > 0,
+            })
+          }
+        } else if (json) {
+          const doc = JSON.parse(result.stdout) as {
+            failed?: { path: string; error: string }[]
+            failures?: { path: string; error: string }[]
+          }
+          const entries = (doc.failed ?? doc.failures ?? []).filter((f) => f.path === listed)
+          expect({ ...id, entries: entries.length }).toEqual({
+            ...id,
+            entries: cell.listed ? 1 : 0,
+          })
+          if (cell.listed) expect(entries[0]!.error).toMatch(/^EACCES: permission denied, open /)
+        } else {
+          // Whether a `Failed:` (or the plan's `Failures:`) block lists the path, read line by line.
+          const lines = result.stdout.split('\n')
+          let inBlock = false
+          let inList = false
+          for (const line of lines) {
+            if (line === 'Failed:' || line === 'Failures:') inBlock = true
+            else if (!line.startsWith('  ')) inBlock = false
+            else if (inBlock && line.startsWith(`  ${listed}  `)) inList = true
+          }
+          expect({ ...id, listed: inList }).toEqual({
+            ...id,
+            listed: cell.listed,
+          })
+          expect({ ...id, skipped: result.stdout.includes('Cleanup skipped') }).toEqual({
+            ...id,
+            skipped: false,
+          })
+        }
+      } finally {
+        unlock()
       }
-    } finally {
-      chmodSync(locked, 0o644)
+      after(p)
     }
-    expect(sha(locked)).toBe(before)
-  }, 240_000)
+  }
+}
+
+describe.skipIf(!CAN_LOCK)('reads before the leftover scan: reported per file', () => {
+  const OPENSPEC_ONLY = [
+    'openspec-apply-change',
+    'openspec-archive-change',
+    'openspec-explore',
+    'openspec-propose',
+    'openspec-sync-specs',
+    'openspec-update-change',
+  ]
+  // OpenSpec's own skills under minimax-code's home skills folder, as OpenSpec 1.11.0's
+  // `init --tools all` leaves them, no cospec skill there, and the first one mode 000.
+  const openspecOnlyHome =
+    (initFirst: boolean) =>
+    async (p: Project): Promise<{ listed: string; unlock: () => void }> => {
+      if (initFirst) {
+        expect((await run(p, ['init', '--harness', 'claude', '--no-gate'])).exitCode).toBe(0)
+      }
+      for (const name of OPENSPEC_ONLY) {
+        write(
+          '/',
+          home(p, `.minimax/skills/${name}/SKILL.md`),
+          releasedOpsx(`.claude/skills/${name}/SKILL.md`),
+        )
+      }
+      const locked = home(p, '.minimax/skills/openspec-apply-change/SKILL.md')
+      chmodSync(locked, 0o000)
+      return { listed: locked, unlock: () => chmodSync(locked, 0o644) }
+    }
+  const untouched = (p: Project): void => {
+    const locked = home(p, '.minimax/skills/openspec-apply-change/SKILL.md')
+    expect(readFileSync(locked, 'utf8')).toBe(
+      releasedOpsx('.claude/skills/openspec-apply-change/SKILL.md'),
+    )
+    // The readable OpenSpec skills are home leftovers; the unreadable one stops their removal
+    // (design U), so none of them goes.
+    for (const name of OPENSPEC_ONLY) {
+      expect(existsSync(home(p, `.minimax/skills/${name}/SKILL.md`))).toBe(true)
+    }
+  }
+
+  test('harness detection: OpenSpec-only home skills, one of them mode 000, in a new project', async () => {
+    await walkPreScan(
+      'detection, new project',
+      openspecOnlyHome(false),
+      [
+        // The row is selected by name, as the binary's existence test selects it; the skill is
+        // listed by the leftover scan, which stops the home removals, and blocks nothing else.
+        { args: ['init', '--harness', 'minimax-code', '--no-gate'], exit: 1, listed: true },
+        {
+          args: ['init', '--harness', 'minimax-code', '--no-gate', '--remove-opsx'],
+          exit: 1,
+          listed: true,
+          besideGone: true,
+        },
+        // Auto-selection reads the skill as OpenSpec's evidence: listed once, and, unlike a cospec
+        // skill, blocking no removal, so the project leftover still goes.
+        {
+          args: ['init', '--no-gate', '--remove-opsx'],
+          exit: 1,
+          listed: true,
+          besideGone: true,
+        },
+        // A harness the run does not select: cospec's detection asks for cospec's skills only, and
+        // an OpenSpec skill it cannot read is no evidence of one, so the run says nothing of it.
+        { args: ['init', '--harness', 'claude', '--no-gate'], exit: 0, listed: false },
+      ],
+      untouched,
+    )
+  }, 480_000)
+
+  test('harness detection: the same home skills beside a project set up for claude', async () => {
+    await walkPreScan(
+      'detection, claude project',
+      openspecOnlyHome(true),
+      [
+        { args: ['update'], exit: 0, listed: false },
+        { args: ['update', '--check'], exit: 0, listed: false },
+        { args: ['update', '--dry-run'], exit: 0, listed: false },
+        // doctor's home leftover scan reads every home row's skills folder (design U): the skill it
+        // cannot read is one ERROR, the readable ones `opsx-leftover` warnings.
+        { args: ['doctor'], exit: 1, listed: true, doctor: ['ERROR unreadable-file'] },
+      ],
+      untouched,
+    )
+  }, 480_000)
 
   test('a legacy-root move: a mode 000 .kimi copy beside its .kimi-code replacement', async () => {
-    const p = project()
-    expect((await run(p, ['init', '--harness', 'kimi', '--no-gate'])).exitCode).toBe(0)
     const copy = '.kimi/skills/openspec-explore/SKILL.md'
     const bytes = releasedOpsx('.claude/skills/openspec-explore/SKILL.md')
-    write(p.dir, copy, bytes)
-    write(p.dir, '.kimi-code/skills/openspec-explore/SKILL.md', bytes)
-    // cospec names the path under the project's real path (`/private/var/…` on macOS).
-    const locked = join(realpathSync(p.dir), copy)
-    chmodSync(locked, 0o000)
-    // Bun cannot take the real path of a mode 000 file on macOS, so the move's same-file check
-    // fails there; elsewhere the read that compares the two copies does.
-    const error = DARWIN
-      ? `EACCES: permission denied, realpath '${locked}'`
-      : `EACCES: permission denied, open '${locked}'`
-    try {
-      for (const args of [
-        ['init', '--harness', 'kimi', '--no-gate'],
-        ['init', '--harness', 'claude', '--no-gate', '--remove-opsx', '--json'],
-        ['update'],
-        ['update', '--check'],
-      ]) {
-        await crashed(p, args, error)
-      }
-    } finally {
-      chmodSync(locked, 0o644)
-    }
-    expect(readFileSync(locked, 'utf8')).toBe(bytes)
-  }, 240_000)
+    await walkPreScan(
+      'legacy-root move',
+      async (p) => {
+        expect((await run(p, ['init', '--harness', 'kimi', '--no-gate'])).exitCode).toBe(0)
+        write(p.dir, copy, bytes)
+        write(p.dir, '.kimi-code/skills/openspec-explore/SKILL.md', bytes)
+        const locked = join(p.dir, copy)
+        chmodSync(locked, 0o000)
+        return { listed: copy, unlock: () => chmodSync(locked, 0o644) }
+      },
+      [
+        // The copy stays and is listed against its own path, blocking nothing (design D9): the
+        // project leftover beside it still goes with `--remove-opsx`. The leftover scan keeps the
+        // copy as `unreadable` (a root the earlier scan never walked).
+        { args: ['init', '--harness', 'kimi', '--no-gate'], exit: 1, listed: true },
+        {
+          args: ['init', '--harness', 'claude', '--no-gate', '--remove-opsx'],
+          exit: 1,
+          listed: true,
+          besideGone: true,
+        },
+        { args: ['update'], exit: 1, listed: true },
+        { args: ['update', '--check'], exit: 1, listed: true },
+        { args: ['update', '--dry-run'], exit: 1, listed: true },
+        // doctor moves nothing: the leftover scan keeps the copy, a WARNING.
+        { args: ['doctor'], exit: 0, listed: false, doctor: ['WARNING opsx-leftover-kept'] },
+      ],
+      // What could not be read is never moved, removed or changed.
+      (p) => expect(readFileSync(join(p.dir, copy), 'utf8')).toBe(bytes),
+    )
+  }, 480_000)
 })

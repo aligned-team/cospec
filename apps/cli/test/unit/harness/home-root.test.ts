@@ -8,6 +8,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { resolveContainedPath } from '../../../src/core/managed-files.ts'
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from '../../../src/harness/adapters.ts'
 import {
   hasHomeSkillEvidence,
@@ -63,9 +64,8 @@ describe('resolveContainedPath with an absolute root', () => {
   })
 })
 
-// edit-aware-leftover-cleanup, design U: `init` and `update` ask for evidence before they write
-// anything, so a skill that cannot be read must not be answered for (it would let them write what
-// the scan before edit-aware cleanup never let them write); it propagates, whoever wrote it.
+// edit-aware-leftover-cleanup, design U, left this read to unreadable-managed-files: a skill
+// detection cannot read no longer ends the run on a bare errno (design D2 there).
 describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'hasHomeSkillEvidence with a skill it cannot read',
   () => {
@@ -92,11 +92,22 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       return file
     }
 
+    // The unreadable skill counts by its name's author (unreadable-managed-files design D2), which
+    // owns this read since it landed: evidence when that author is asked about, recorded by its
+    // absolute path; no evidence and no failure otherwise.
     for (const name of ['openspec-explore', 'cospec-explore']) {
-      test(`${name}: the failure propagates, for either author asked`, () => {
-        plant(name)
-        expect(() => hasHomeSkillEvidence(MINIMAX, ['cospec', 'openspec'])).toThrow(/EACCES/)
-        expect(() => hasHomeSkillEvidence(MINIMAX, ['cospec'])).toThrow(/EACCES/)
+      test(`${name}: evidence for its own author, recorded; nothing for the other`, () => {
+        const file = plant(name)
+        const both = new ReadFailures()
+        expect(hasHomeSkillEvidence(MINIMAX, ['cospec', 'openspec'], both)).toBe(true)
+        expect(both.entries().map((e) => e.path)).toEqual([file])
+        const own = name.startsWith('cospec-') ? 'cospec' : 'openspec'
+        const other = own === 'cospec' ? 'openspec' : 'cospec'
+        const reads = new ReadFailures()
+        expect(hasHomeSkillEvidence(MINIMAX, [other], reads)).toBe(false)
+        expect(reads.entries()).toEqual([])
+        expect(hasHomeSkillEvidence(MINIMAX, [own], reads)).toBe(true)
+        expect(reads.entries().map((e) => e.path)).toEqual([file])
       })
     }
 
@@ -106,6 +117,70 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       writeFileSync(own, '---\nname: cospec-explore\nmetadata:\n  author: cospec\n---\n')
       plant('openspec-explore')
       expect(hasHomeSkillEvidence(MINIMAX, ['cospec'])).toBe(true)
+    })
+  },
+)
+
+// A home-scoped skill this process cannot read is evidence the row is installed (as the binary's
+// existence test would find it) and is listed by its absolute path; an unreadable skill of an
+// author nobody asked about is neither (unreadable-managed-files design D2).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'hasHomeSkillEvidence with a skill it cannot read',
+  () => {
+    const minimax = HARNESS_TABLE.find((r) => r.id === 'minimax-code')!
+    let home: string
+    const saved = process.env.USERPROFILE
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), 'cospec-home-root-'))
+      process.env.USERPROFILE = home
+    })
+    afterEach(() => {
+      if (saved === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = saved
+      rmSync(home, { recursive: true, force: true })
+    })
+    const skill = (name: string, mode: number): string => {
+      const file = join(home, '.minimax/skills', name, 'SKILL.md')
+      mkdirSync(join(file, '..'), { recursive: true })
+      writeFileSync(file, '---\nname: x\nmetadata:\n  author: cospec\n---\nbody\n')
+      chmodSync(file, mode)
+      return file
+    }
+
+    test('the first skill unreadable: evidence, recorded by its absolute path', () => {
+      const file = skill('cospec-propose', 0)
+      const reads = new ReadFailures()
+      expect(hasHomeSkillEvidence(minimax, ['cospec'], reads)).toBe(true)
+      expect(reads.entries().map((e) => [e.path, e.blocks])).toEqual([[file, true]])
+      chmodSync(file, 0o644)
+    })
+
+    test('a later skill unreadable, an earlier one readable and foreign: still evidence', () => {
+      const earlier = skill('cospec-apply-change', 0o644)
+      writeFileSync(earlier, '---\nname: x\nmetadata:\n  author: someone\n---\nbody\n')
+      const file = skill('cospec-verify-change', 0)
+      const reads = new ReadFailures()
+      expect(hasHomeSkillEvidence(minimax, ['cospec'], reads)).toBe(true)
+      expect(reads.entries().map((e) => e.path)).toEqual([file])
+      chmodSync(file, 0o644)
+    })
+
+    test('an unreadable OpenSpec skill is no cospec evidence, and no failure of that read', () => {
+      const file = skill('openspec-explore', 0)
+      const reads = new ReadFailures()
+      expect(hasHomeSkillEvidence(minimax, ['cospec'], reads)).toBe(false)
+      expect(reads.entries()).toEqual([])
+      // Asked about OpenSpec's, it is evidence and is recorded.
+      expect(hasHomeSkillEvidence(minimax, ['openspec'], reads)).toBe(true)
+      expect(reads.entries().map((e) => e.path)).toEqual([file])
+      chmodSync(file, 0o644)
+    })
+
+    test('a directory where the skill belongs is recorded with EISDIR', () => {
+      mkdirSync(join(home, '.minimax/skills/cospec-propose/SKILL.md'), { recursive: true })
+      const reads = new ReadFailures()
+      expect(hasHomeSkillEvidence(minimax, ['cospec'], reads)).toBe(true)
+      expect(reads.entries().map((e) => e.error.split(':')[0])).toEqual(['EISDIR'])
     })
   },
 )

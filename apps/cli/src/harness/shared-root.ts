@@ -1,7 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { errnoMessage } from '../core/errno.ts'
 import { assertPathWithin } from '../core/glob.ts'
+import {
+  nearestUnsearchable,
+  type ReadFailures,
+  readManaged,
+  statManaged,
+} from '../core/managed-read.ts'
 import {
   HARNESS_TABLE,
   type HarnessAdapter,
@@ -59,37 +66,67 @@ function errnoCode(err: unknown): string | undefined {
  * Whether `relpath` stays inside `cwd`, symlinks included. A path that leaves it is no
  * ownership signal (upstream's `assertProjectArtifactPath`), and neither is one that is, or runs
  * through, a link loop (`ELOOP`), which upstream's reads treat as no signal too: the generated
- * write that follows refuses it as a loop. Any other errno failure while proving it is not a
- * containment answer and propagates.
+ * write that follows refuses it as a loop. A path this process may not resolve for a permission
+ * (`EACCES`, `EPERM`) is neither inside nor outside: `unreadable` carries the error, and the
+ * marker's reader lists it. Any other errno failure while proving it is not a containment answer
+ * and propagates.
  */
-function isProjectPath(cwd: string, relpath: string): boolean {
+function projectPath(cwd: string, relpath: string): boolean | { unreadable: unknown } {
   try {
     assertPathWithin(cwd, join(cwd, relpath))
     return true
   } catch (err) {
     const code = errnoCode(err)
+    if (code === 'EACCES' || code === 'EPERM') return { unreadable: err }
     if (code !== undefined && code !== 'ELOOP') throw err
     return false
   }
 }
 
-function projectFileExists(cwd: string, relpath: string): boolean {
-  return isProjectPath(cwd, relpath) && existsSync(join(cwd, relpath))
+function isProjectPath(cwd: string, relpath: string): boolean {
+  return projectPath(cwd, relpath) === true
 }
 
-/** The marker naming a shared root's writer, trimmed; a missing or blank one is no signal. */
-export function readSharedSkillTarget(cwd: string, root: string): string | undefined {
+function projectFileExists(cwd: string, relpath: string): boolean {
+  if (!isProjectPath(cwd, relpath)) return false
+  const stat = statManaged(join(cwd, relpath), { existenceTest: true })
+  return stat.state === 'stat'
+}
+
+/** The answer for a marker that exists but cannot be read: the root's writer is not known. */
+export const UNKNOWN_WRITER: unique symbol = Symbol('unknown shared-root writer')
+
+/**
+ * The marker naming a shared root's writer, trimmed; a missing or blank one is no signal. A
+ * marker that cannot be read for a permission, or sits below a directory nothing may search,
+ * leaves the writer unknown, not absent: it is listed in `reads` (the directory, when that is
+ * what cannot be searched) and the answer is {@link UNKNOWN_WRITER}, so no row is guessed for the
+ * root. A directory, a path under a file and a loop stay no signal: the marker is also a
+ * generated file, which the run's own write then reports.
+ */
+export function readSharedSkillTarget(
+  cwd: string,
+  root: string,
+  reads?: ReadFailures,
+): string | typeof UNKNOWN_WRITER | undefined {
   const relpath = `${root}/${SHARED_TARGET_MARKER}`
-  if (!isProjectPath(cwd, relpath)) return undefined
-  let text: string
-  try {
-    text = readFileSync(join(cwd, relpath), 'utf8')
-  } catch (err) {
-    const code = errnoCode(err)
-    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return undefined
-    throw err
+  const contained = projectPath(cwd, relpath)
+  if (contained === false) return undefined
+  if (contained !== true) {
+    // The directory nothing may search is the failed file when that is what cannot be resolved.
+    reads?.add(
+      nearestUnsearchable(cwd, join(cwd, relpath)) ?? relpath,
+      errnoMessage(contained.unreadable) ?? String(contained.unreadable),
+    )
+    return UNKNOWN_WRITER
   }
-  return text.trim() || undefined
+  const read = readManaged(join(cwd, relpath))
+  if (read.state === 'absent') return undefined
+  if (read.state === 'text') return read.text.trim() || undefined
+  if (errnoCode(read.cause) === 'EISDIR') return undefined
+  // The marker is tracked, so a directory above it nothing may search is the failed file.
+  reads?.add(nearestUnsearchable(cwd, join(cwd, relpath)) ?? relpath, read.error)
+  return UNKNOWN_WRITER
 }
 
 /** Whether `root` already holds one of cospec's skills (upstream's `hasCurrentSkills`). */
@@ -159,6 +196,7 @@ export function resolveSharedSkillWriters(
   cwd: string,
   ids: readonly string[],
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): Set<string> {
   const writers = new Set<string>()
   for (const [root, group] of groupByRoot(ids, table)) {
@@ -166,11 +204,15 @@ export function resolveSharedSkillWriters(
       writers.add(group[0]!.id)
       continue
     }
+    const marker = readSharedSkillTarget(cwd, root, reads)
+    // A marker that cannot be read leaves the root with no writer for this run: guessing one
+    // could rewrite every skill in it for another row (design D6).
+    if (marker === UNKNOWN_WRITER) continue
     const skillsNative = group.filter((r) => r.commands === undefined)
     const pool = skillsNative.length > 0 ? skillsNative : group
     const pick = (id: string | undefined) => pool.find((r) => r.id === id)
     const owner =
-      pick(readSharedSkillTarget(cwd, root)) ??
+      pick(marker) ??
       pick(preMarkerOwner(cwd, table)) ??
       (hasCurrentSkills(cwd, root) ? pick(NEUTRAL_ID) : undefined) ??
       pick(DUAL_SPELLING_ID) ??
@@ -190,6 +232,7 @@ export function reconcileSharedSkillTargets(
   cwd: string,
   ids: readonly string[],
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): string[] {
   const reconciled: string[] = []
   for (const [root, group] of groupByRoot(ids, table)) {
@@ -197,10 +240,13 @@ export function reconcileSharedSkillTargets(
       reconciled.push(group[0]!.id)
       continue
     }
+    const marker = readSharedSkillTarget(cwd, root, reads)
+    // Whose root this is cannot be told from a marker that cannot be read: no row is named.
+    if (marker === UNKNOWN_WRITER) continue
     const pick = (id: string | undefined) => group.find((r) => r.id === id)
     const neutral = pick(NEUTRAL_ID) ?? group[0]!
     const owner =
-      pick(readSharedSkillTarget(cwd, root)) ??
+      pick(marker) ??
       pick(preMarkerOwner(cwd, table)) ??
       (hasCurrentSkills(cwd, root) ? neutral : undefined) ??
       group.find((r) => hasLegacySkills(cwd, r)) ??
@@ -226,6 +272,7 @@ export function isSharedSkillTargetActive(
   cwd: string,
   id: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): boolean {
   const row = table[tableIndex(table, id)]!
   const sharing = rowsSharingRoot(row, table)
@@ -234,6 +281,7 @@ export function isSharedSkillTargetActive(
     cwd,
     sharing.map((r) => r.id),
     table,
+    reads,
   ).includes(id)
 }
 
@@ -246,17 +294,21 @@ export function sharedSkillRootOwner(
   cwd: string,
   id: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): string | undefined {
   const row = table[tableIndex(table, id)]!
   const sharing = rowsSharingRoot(row, table)
   if (sharing.length < 2) return undefined
   const { root } = skillsRoot(row)
-  const signal = readSharedSkillTarget(cwd, root) !== undefined || hasCurrentSkills(cwd, root)
+  const marker = readSharedSkillTarget(cwd, root, reads)
+  if (marker === UNKNOWN_WRITER) return undefined
+  const signal = marker !== undefined || hasCurrentSkills(cwd, root)
   if (!signal) return undefined
   const owner = reconcileSharedSkillTargets(
     cwd,
     sharing.map((r) => r.id),
     table,
+    reads,
   )[0]
   return owner !== undefined && owner !== id ? owner : undefined
 }
@@ -273,11 +325,12 @@ export function withSharedRootOwners(
   ids: readonly string[],
   configured: ReadonlySet<string>,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): string[] {
   const out = [...ids]
   for (const id of ids) {
     if (id === DUAL_SPELLING_ID) continue
-    const owner = sharedSkillRootOwner(cwd, id, table)
+    const owner = sharedSkillRootOwner(cwd, id, table, reads)
     if (owner !== undefined && configured.has(owner) && !out.includes(owner)) out.push(owner)
   }
   return out
@@ -315,18 +368,21 @@ export function sharedTargetMarkers(
 export function availableHarnesses(
   cwd: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): string[] {
+  // An existence probe: a path behind a directory nothing may search is not told from a missing one.
   const exists = (relpath: string): boolean => existsSync(join(cwd, relpath))
   // A home-scoped row is available when its home skills directory holds a skill cospec or
   // OpenSpec wrote, so it is selected in every project on the machine, as upstream's is.
   const available = table.filter(
-    (r) => r.detectionPaths.some(exists) || hasHomeSkillEvidence(r, ['cospec', 'openspec']),
+    (r) => r.detectionPaths.some(exists) || hasHomeSkillEvidence(r, ['cospec', 'openspec'], reads),
   )
   const active = new Set(
     reconcileSharedSkillTargets(
       cwd,
       available.filter((r) => r.skillsDir !== undefined).map((r) => r.id),
       table,
+      reads,
     ),
   )
   const independent = (r: HarnessAdapter): boolean =>

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import {
   assertInsideProject,
   assertNoLinkLoop,
+  containmentOf,
   isInsideNestedCheckout,
   isLoopRefusal,
   isOutsideProject,
@@ -318,3 +319,111 @@ describe('probeWrite and probeRemove — the entry already at the path', () => {
     },
   )
 })
+
+// A path this process may not resolve is unreadable, not "outside the project": the same on every
+// platform (a mode-000 file or directory fails `realpath` on macOS and `open` or `readdir` on
+// Linux), reported by every caller instead of skipped on one and fatal on the other.
+const code = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code
+
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an unresolvable path is unreadable, not outside the project',
+  () => {
+    let dir: string
+    const restore: (() => void)[] = []
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cospec-unreadable-walk-'))
+    })
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const put = (rel: string, text = 'x\n'): void => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true })
+      writeFileSync(join(dir, rel), text)
+    }
+    const lock = (rel: string, back: number): void => {
+      chmodSync(join(dir, rel), 0)
+      restore.push(() => chmodSync(join(dir, rel), back))
+    }
+    test('isOutsideProject throws for a mode-000 file and directory, as containmentOf answers', () => {
+      put('CLAUDE.md')
+      put('d/f.md')
+      lock('CLAUDE.md', 0o644)
+      lock('d', 0o755)
+      const real = realpathSync(dir)
+      for (const rel of ['CLAUDE.md', 'd']) {
+        // Linux resolves a mode-000 path and macOS cannot; the contract is the same either way.
+        const contained = containmentOf(real, join(dir, rel))
+        if (contained === 'inside') continue
+        expect(contained).not.toBe('outside')
+        expect(code((contained as { unreadable: unknown }).unreadable)).toBe('EACCES')
+        expect(() => isOutsideProject(real, join(dir, rel))).toThrow()
+      }
+    })
+
+    test('a missing path, a path under a file and a link loop are still not inside', () => {
+      put('file', 'x')
+      symlinkSync('loop', join(dir, 'loop'))
+      const real = realpathSync(dir)
+      for (const rel of ['missing', 'file/below', 'loop']) {
+        expect(isOutsideProject(real, join(dir, rel))).toBe(true)
+        expect(containmentOf(real, join(dir, rel))).toBe('outside')
+      }
+    })
+
+    test('a root that is a regular file visits nothing and throws nothing', () => {
+      put('.claude', 'a file\n')
+      const seen: string[] = []
+      const unreadable: string[] = []
+      walkProjectFiles(
+        dir,
+        ['.claude'],
+        (r) => seen.push(r),
+        undefined,
+        (rel) => unreadable.push(rel),
+      )
+      expect(seen).toEqual([])
+      expect(unreadable).toEqual([])
+      expect(() => walkProjectFiles(dir, ['.claude'], () => {})).not.toThrow()
+    })
+
+    test('a directory that cannot be listed reaches onUnreadable and the walk goes on', () => {
+      put('.claude/skills/a/SKILL.md')
+      put('.claude/commands/b.md')
+      lock('.claude/skills', 0o755)
+      const seen: string[] = []
+      const unreadable: [string, string | undefined][] = []
+      walkProjectFiles(
+        dir,
+        ['.claude'],
+        (r) => seen.push(r),
+        undefined,
+        (rel, error) => unreadable.push([rel, code(error)]),
+      )
+      expect(seen).toEqual(['.claude/commands/b.md'])
+      expect(unreadable).toEqual([['.claude/skills', 'EACCES']])
+    })
+
+    test('without a callback the error propagates, as it always did', () => {
+      put('.claude/skills/a/SKILL.md')
+      lock('.claude/skills', 0o755)
+      expect(() => walkProjectFiles(dir, ['.claude'], () => {})).toThrow(/EACCES/)
+    })
+
+    test('a root below a directory nobody may search reports that directory, once', () => {
+      put('.agents/skills/a/SKILL.md')
+      lock('.agents', 0o755)
+      const unreadable: string[] = []
+      walkProjectFiles(
+        dir,
+        ['.agents', '.agents/skills'],
+        () => {},
+        undefined,
+        (rel) => unreadable.push(rel),
+      )
+      // `.agents` is itself a root that cannot be listed; `.agents/skills` is reported as the
+      // directory above it that nothing may search, so one directory is named twice at most.
+      expect(new Set(unreadable)).toEqual(new Set(['.agents']))
+    })
+  },
+)

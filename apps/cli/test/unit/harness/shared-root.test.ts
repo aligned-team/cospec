@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 import {
   availableHarnesses,
   isSharedSkillTargetActive,
@@ -13,6 +14,7 @@ import {
   SHARED_TARGET_MARKER,
   sharedSkillRootOwner,
   sharedTargetMarkers,
+  UNKNOWN_WRITER,
   withSharedRootOwners,
 } from '../../../src/harness/shared-root.ts'
 import { row, SHARED_ROOT_TABLE as TABLE } from './shared-root-table.ts'
@@ -301,3 +303,83 @@ describe('sharedSkillRootOwner / withSharedRootOwners — upstream sharedSkillRo
     ])
   })
 })
+
+// A marker that cannot be read leaves the writer of its root unknown: it is listed, the root gets
+// no writer for the run, and no row is guessed (unreadable-managed-files design D6). A marker that
+// is a directory or a loop stays no signal, as the generated write that follows reports it.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an unreadable shared-root marker',
+  () => {
+    const markerPath = `.agents/skills/${SHARED_TARGET_MARKER}`
+    const restore: (() => void)[] = []
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+    })
+    const lockMarker = (): void => {
+      chmodSync(join(dir, markerPath), 0)
+      restore.push(() => chmodSync(join(dir, markerPath), 0o644))
+    }
+
+    test('readSharedSkillTarget answers UNKNOWN_WRITER and lists the marker', () => {
+      mark('agents')
+      lockMarker()
+      const reads = new ReadFailures()
+      expect(readSharedSkillTarget(dir, '.agents/skills', reads)).toBe(UNKNOWN_WRITER)
+      expect(reads.entries().map((e) => [e.path, e.blocks])).toEqual([[markerPath, true]])
+    })
+
+    test('the root gets no writer, however many rows share it', () => {
+      mark('agents')
+      lockMarker()
+      const reads = new ReadFailures()
+      expect([...resolveSharedSkillWriters(dir, ['codex', 'agents'], TABLE, reads)]).toEqual([])
+      expect(reads.entries().map((e) => e.path)).toEqual([markerPath])
+    })
+
+    test('a row alone on its root still writes it: no other row is in doubt', () => {
+      mark('agents')
+      lockMarker()
+      expect([
+        ...resolveSharedSkillWriters(dir, ['antigravity'], TABLE, new ReadFailures()),
+      ]).toEqual(['antigravity'])
+    })
+
+    test('no row is active, reconciled or named the owner from an unreadable marker', () => {
+      mark('codex')
+      currentSkill()
+      lockMarker()
+      const reads = new ReadFailures()
+      expect(reconcileSharedSkillTargets(dir, ['codex', 'agents'], TABLE, reads)).toEqual([])
+      expect(isSharedSkillTargetActive(dir, 'codex', TABLE, reads)).toBe(false)
+      expect(sharedSkillRootOwner(dir, 'agents', TABLE, reads)).toBeUndefined()
+      expect(withSharedRootOwners(dir, ['agents'], new Set(['codex']), TABLE, reads)).toEqual([
+        'agents',
+      ])
+      expect(reads.entries()).toHaveLength(1)
+    })
+
+    test('a directory where the marker belongs stays no signal and is not listed', () => {
+      mkdirSync(join(dir, markerPath), { recursive: true })
+      const reads = new ReadFailures()
+      expect(readSharedSkillTarget(dir, '.agents/skills', reads)).toBeUndefined()
+      expect(reads.entries()).toEqual([])
+    })
+
+    test('a loop stays no signal and is not listed', () => {
+      mkdirSync(join(dir, '.agents/skills'), { recursive: true })
+      symlinkSync(SHARED_TARGET_MARKER, join(dir, markerPath))
+      const reads = new ReadFailures()
+      expect(readSharedSkillTarget(dir, '.agents/skills', reads)).toBeUndefined()
+      expect(reads.entries()).toEqual([])
+    })
+
+    test('a marker below a directory nothing may search lists that directory', () => {
+      mark('codex')
+      chmodSync(join(dir, '.agents'), 0)
+      restore.push(() => chmodSync(join(dir, '.agents'), 0o755))
+      const reads = new ReadFailures()
+      expect(readSharedSkillTarget(dir, '.agents/skills', reads)).toBe(UNKNOWN_WRITER)
+      expect(reads.entries().map((e) => e.path)).toEqual(['.agents'])
+    })
+  },
+)

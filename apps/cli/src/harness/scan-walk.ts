@@ -12,6 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { isolatedWriteFailure } from '../core/errno.ts'
+import { errnoCodeOf, nearestUnsearchable } from '../core/managed-read.ts'
 import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
 
 /**
@@ -25,15 +26,40 @@ import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
  * Checked by realpath containment rather than `lstatSync` so a symlink that happens to
  * resolve back inside the project (harmless) is not needlessly skipped, and so a
  * multi-segment path (`.agents/skills`) is caught regardless of which segment is the link.
+ *
+ * A path that does not exist, sits below a file, or loops does not resolve and is not inside. A
+ * path this process may not resolve for a permission (`EACCES`, `EPERM`: a mode-000 file or
+ * directory fails `realpath` on macOS and not on Linux) is not "outside" either: the error
+ * propagates so each caller reports the path as unreadable, the same on both platforms
+ * ({@link containmentOf}).
  */
 export function isOutsideProject(cwdReal: string, abs: string): boolean {
   let real: string
   try {
     real = realpathSync(abs)
-  } catch {
+  } catch (error) {
+    const code = errnoCodeOf(error)
+    if (code === 'EACCES' || code === 'EPERM') throw error
     return true
   }
   return escapesProject(cwdReal, real)
+}
+
+/** What {@link isOutsideProject} says, with a permission failure answered instead of thrown. */
+export type Containment = 'inside' | 'outside' | { unreadable: unknown }
+
+/**
+ * {@link isOutsideProject} for a caller that records what it cannot read: `unreadable` carries
+ * the permission error when the path cannot be resolved, and every other failure still propagates.
+ */
+export function containmentOf(cwdReal: string, abs: string): Containment {
+  try {
+    return isOutsideProject(cwdReal, abs) ? 'outside' : 'inside'
+  } catch (error) {
+    const code = errnoCodeOf(error)
+    if (code === 'EACCES' || code === 'EPERM') return { unreadable: error }
+    throw error
+  }
 }
 
 /** Whether the real path `real` is not at or under `cwdReal`: the one comparison every containment check makes. */
@@ -195,12 +221,15 @@ export function recordRead(
   const message = readFailure(path, error)
   if (message === undefined) throw error
   if (outcome === 'skip') return
+  // The walk ranges overlap (`.agents` holds `.agents/skills`), so a path is listed once however
+  // many times it is reached (unreadable-managed-files design D3).
+  const listed = (list: UnreadablePath[]): boolean => list.some((u) => u.path === path)
   if (outcome === 'kept') {
-    reads.unread.push({ path, error: message })
+    if (!listed(reads.unread)) reads.unread.push({ path, error: message })
     return
   }
   if (reads.propagate) throw error
-  reads.failed.push({ path, error: message })
+  if (!listed(reads.failed)) reads.failed.push({ path, error: message })
   if (outcome === 'stops') reads.stopped = true
 }
 
@@ -387,9 +416,10 @@ export function isInsideNestedCheckout(cwd: string, cwdReal: string, abs: string
  * - `skipDir` prunes further directories by name.
  *
  * `visit` is called for each regular file with its `/`-joined path relative to `cwd`.
- * A directory whose listing fails is handed to `onUnreadable` with its relative path and the
- * error, and the walk goes on; the callback rethrows what it does not recognise. Without a
- * callback the error propagates.
+ * A directory whose listing fails, and a root or directory this process may not resolve or
+ * search, is handed to `onUnreadable` with its relative path and the error, and the walk goes
+ * on; the callback rethrows what it does not recognise. Without a callback the error
+ * propagates. A root that is a regular file holds nothing and is skipped like an absent one.
  */
 export function walkProjectFiles(
   cwd: string,
@@ -399,18 +429,36 @@ export function walkProjectFiles(
   onUnreadable?: (relpath: string, error: unknown) => void,
 ): void {
   const cwdReal = realpathSync(cwd)
+  const unreadable = (rel: string, error: unknown): void => {
+    if (onUnreadable === undefined) throw error
+    onUnreadable(rel, error)
+  }
   const walk = (rel: string, isRoot: boolean): void => {
     const abs = join(cwd, rel)
-    if (!existsSync(abs)) return
-    if (isOutsideProject(cwdReal, abs)) return
+    if (isRoot) {
+      let isDirectory: boolean
+      try {
+        isDirectory = statSync(abs).isDirectory()
+      } catch (error) {
+        // The gate was `existsSync`: every failure but a permission one is "not there".
+        const code = errnoCodeOf(error)
+        if (code !== 'EACCES' && code !== 'EPERM') return
+        // Below a directory nothing may search: that directory is what is reported, once.
+        return unreadable(nearestUnsearchable(cwd, abs) ?? rel, error)
+      }
+      // A root that is a regular file holds nothing.
+      if (!isDirectory) return
+    }
+    const contained = containmentOf(cwdReal, abs)
+    if (contained === 'outside') return
+    if (contained !== 'inside') return unreadable(rel, contained.unreadable)
     if (isRoot && isInsideNestedCheckout(cwd, cwdReal, abs)) return
     let entries: Dirent[]
     try {
       entries = readdirSync(abs, { withFileTypes: true })
     } catch (error) {
-      if (onUnreadable === undefined) throw error
-      onUnreadable(rel, error)
-      return
+      if (errnoCodeOf(error) === 'ENOENT' || errnoCodeOf(error) === 'ENOTDIR') return
+      return unreadable(rel, error)
     }
     for (const entry of entries) {
       const childRel = `${rel}/${entry.name}`

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { isolatedWriteFailure } from '../../../src/core/errno.ts'
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 import {
   buildOpencodeCommandFrontmatter,
   HARNESS_TABLE,
@@ -487,3 +488,194 @@ describe('every file a legacy-root move looks at is a released path', () => {
     expect(looked.toSorted()).toEqual(files.map((f) => f.from).toSorted())
   })
 })
+
+// The destination decides whether a file is the same, so a source or a destination that cannot be
+// read stays and is listed against its own path, on every platform: never moved or dropped on a
+// guess (unreadable-managed-files design D9). A source with no destination moves without a read.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'moveLegacyToolRoots with a file it cannot read',
+  () => {
+    const restore: (() => void)[] = []
+    afterEach(() => {
+      for (const undo of restore.splice(0).toReversed()) undo()
+    })
+    const lock = (rel: string, back = 0o644): void => {
+      chmodSync(join(dir, rel), 0)
+      // The file may have moved by the time the test ends.
+      restore.push(() => {
+        if (existsSync(join(dir, rel))) chmodSync(join(dir, rel), back)
+      })
+    }
+    const source = '.kimi/skills/openspec-propose/SKILL.md'
+    const destination = '.kimi-code/skills/openspec-propose/SKILL.md'
+    const move = (failures: [string, string][]) =>
+      moveLegacyToolRoots(dir, {
+        timing: 'before-generation',
+        dryRun: false,
+        table: TABLE,
+        onFailure: (path, error) => failures.push([path, (error as NodeJS.ErrnoException).code!]),
+      })
+
+    test('an unreadable source with a destination stays and is listed against the source', () => {
+      put(source, skill('1.13.1'))
+      put(destination, skill('1.13.1'))
+      lock(source)
+      const failures: [string, string][] = []
+      expect(move(failures)).toEqual([])
+      expect(failures).toEqual([[source, 'EACCES']])
+      expect(has(source)).toBe(true)
+      expect(has(destination)).toBe(true)
+    })
+
+    test('an unreadable destination is listed against the destination, and the source stays', () => {
+      put(source, skill('1.13.1'))
+      put(destination, skill('1.13.1'))
+      lock(destination)
+      const failures: [string, string][] = []
+      expect(move(failures)).toEqual([])
+      expect(failures).toEqual([[destination, 'EACCES']])
+      expect(has(source)).toBe(true)
+    })
+
+    test('a directory where the destination belongs is listed with EISDIR', () => {
+      put(source, skill('1.13.1'))
+      mkdirSync(join(dir, destination), { recursive: true })
+      const failures: [string, string][] = []
+      expect(move(failures)).toEqual([])
+      expect(failures).toEqual([[destination, 'EISDIR']])
+      expect(has(source)).toBe(true)
+    })
+
+    test('an unreadable source with no destination moves, as the binary renames it', () => {
+      put(source, skill('1.13.1'))
+      lock(source)
+      const failures: [string, string][] = []
+      const moves = move(failures)
+      expect(failures).toEqual([])
+      expect(moves.map((m) => m.entries.map((e) => e.outcome))).toEqual([['moved']])
+      expect(has(destination)).toBe(true)
+    })
+
+    test('the consent pass reads every root again, and records each file once', () => {
+      put(source, skill('1.13.1'))
+      put(destination, skill('1.13.1'))
+      lock(source)
+      const failures: [string, string][] = []
+      consentLegacyMoves(dir, {
+        interactive: false,
+        ask: () => true,
+        table: TABLE,
+        onFailure: (path, error) => failures.push([path, (error as NodeJS.ErrnoException).code!]),
+      })
+      expect(failures.map(([path]) => path)).toEqual([source])
+    })
+
+    // One file under two names moves nothing, readable or not, on every platform: macOS cannot take
+    // the real path of a mode 000 file, so the same-file check takes the folder's real path instead
+    // of failing (or of reading the file, which would list it).
+    test('a legacy root that links to the current one moves nothing for an unreadable file', () => {
+      put(destination, skill('1.13.1'))
+      symlinkSync(join(dir, '.kimi-code'), join(dir, '.kimi'))
+      lock(destination)
+      for (const dryRun of [true, false]) {
+        const failures: [string, string][] = []
+        const moves = moveLegacyToolRoots(dir, {
+          timing: 'before-generation',
+          dryRun,
+          table: TABLE,
+          onFailure: (path, error) => failures.push([path, (error as NodeJS.ErrnoException).code!]),
+        })
+        expect({ dryRun, moves, failures }).toEqual({ dryRun, moves: [], failures: [] })
+      }
+      chmodSync(join(dir, destination), 0o644)
+      expect(read(destination)).toBe(skill('1.13.1'))
+    })
+
+    test('a destination that links back to an unreadable copy moves nothing and lists nothing', () => {
+      put(source, skill('1.13.1'))
+      mkdirSync(join(dir, dirname(destination)), { recursive: true })
+      symlinkSync(join(dir, source), join(dir, destination))
+      lock(source)
+      const failures: [string, string][] = []
+      const moves = move(failures)
+      // The link cannot be resolved through a file of mode 000 on macOS, so the containment check
+      // passes it over there (a line on stderr); elsewhere the two names are one file. Either way
+      // nothing moves and nothing is read.
+      expect(moves.flatMap((m) => m.entries)).toEqual([])
+      expect(failures).toEqual([])
+      expect(has(source)).toBe(true)
+    })
+
+    // edit-aware-leftover-cleanup's last fix keeps such a copy as a leftover; the move, before it,
+    // must not end on it either (`2a88b9d` ends `init` and `update` on `realpath` on macOS).
+    test('a destination folder that links back to an unreadable copy moves nothing and lists nothing', () => {
+      put(source, skill('1.13.1'))
+      mkdirSync(join(dir, dirname(dirname(destination))), { recursive: true })
+      symlinkSync(join(dir, dirname(source)), join(dir, dirname(destination)))
+      lock(source)
+      for (const dryRun of [true, false]) {
+        const failures: [string, string][] = []
+        const moves = moveLegacyToolRoots(dir, {
+          timing: 'before-generation',
+          dryRun,
+          table: TABLE,
+          onFailure: (path, error) => failures.push([path, (error as NodeJS.ErrnoException).code!]),
+        })
+        expect({ dryRun, entries: moves.flatMap((m) => m.entries), failures }).toEqual({
+          dryRun,
+          entries: [],
+          failures: [],
+        })
+      }
+      chmodSync(join(dir, source), 0o644)
+      expect(read(source)).toBe(skill('1.13.1'))
+    })
+
+    test('without a recorder the error propagates, as it always did', () => {
+      put(source, skill('1.13.1'))
+      put(destination, skill('1.13.1'))
+      lock(source)
+      expect(() =>
+        moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun: false, table: TABLE }),
+      ).toThrow(/EACCES/)
+    })
+
+    // Design D13: a source a directory nothing may search hides was "not there" to the floor's
+    // `existsSync`. It moves nothing, fails nothing, and is noted as not measured, in a plan, a run
+    // and the consent pass alike; the other files still move.
+    for (const [what, hide] of [
+      ['its own folder', '.kimi/skills/openspec-propose'],
+      ['the legacy root', '.kimi'],
+    ] as const) {
+      test(`a source hidden by ${what} is not measured`, () => {
+        put(source, skill('1.13.1'))
+        if (hide !== '.kimi') put('.kimi/skills/openspec-explore/SKILL.md', skill('1.13.1'))
+        lock(hide, 0o755)
+        for (const dryRun of [true, false]) {
+          const failures: [string, string][] = []
+          const reads = new ReadFailures()
+          const moves = moveLegacyToolRoots(dir, {
+            timing: 'before-generation',
+            dryRun,
+            table: TABLE,
+            reads,
+            onFailure: (path, error) =>
+              failures.push([path, (error as NodeJS.ErrnoException).code!]),
+          })
+          // A run still tries to remove the emptied root, and a root it cannot list fails that
+          // cleanup, as the floor's run did (its exit code is the floor's): nothing new.
+          expect(failures).toEqual(hide === '.kimi' && !dryRun ? [['.kimi', 'EACCES']] : [])
+          expect(reads.entries()).toEqual([])
+          expect(reads.unmeasured().map((u) => u.path)).toEqual([hide])
+          expect(moves.flatMap((m) => m.entries.map((e) => e.path))).toEqual(
+            hide === '.kimi' ? [] : ['.kimi/skills/openspec-explore/SKILL.md'],
+          )
+        }
+        expect(has(destination)).toBe(false)
+        const reads = new ReadFailures()
+        consentLegacyMoves(dir, { interactive: false, ask: () => true, table: TABLE, reads })
+        expect(reads.unmeasured().map((u) => u.path)).toEqual([hide])
+      })
+    }
+  },
+)

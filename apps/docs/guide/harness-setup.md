@@ -314,11 +314,17 @@ are removed only when empty. cospec's own legacy skills under `.codex/skills`
 follow the managed-file rule: a copy whose body still matches its stamped
 `contentHash` is removed once its replacement exists under `.agents/skills`, and
 a hand-edited copy is **left in place**, reported, and only discarded with
-`--force`. `.codex/` itself is never removed, because the rules file lives
-there. While a legacy file or a pending move remains, `cospec doctor` reports a
-`legacy-layout` warning and `cospec update --check` exits `1`, so CI drift gates
-catch it. Every move appears in init's or update's receipt and in the `--json`
-`migration` array.
+`--force`. A copy whose skill has no current copy under `.agents/skills` after
+the run (a workflow this cospec no longer has, or a replacement left as it is
+because a directory nothing may search hides what its text depends on) stays
+too, and the receipt says so on its own line,
+`Left N file(s) in .codex/skills that have no current copy in .agents/skills this run — nothing was removed.`,
+never that it differs from a copy there; its `--json` `migration` entry carries
+`noReplacement: true` beside the outcome `preserved-modified`. `.codex/` itself
+is never removed, because the rules file lives there. While a legacy file or a
+pending move remains, `cospec doctor` reports a `legacy-layout` warning and
+`cospec update --check` exits `1`, so CI drift gates catch it. Every move
+appears in init's or update's receipt and in the `--json` `migration` array.
 
 If the file at the new path holds the same bytes but is a link (a symbolic link,
 or a hard link of the legacy copy), the legacy copy is kept: cospec drops a
@@ -481,10 +487,10 @@ runs for each tool that set up, as OpenSpec does it, and is skipped for a tool
 with a failed file, for the `.codex/skills` migration when codex failed or
 `.agents/skills` could not be written, and for every tool when the failed file
 belongs to none (a schema, the manifest, a gate file); the moves that come
-before generation (`.kimi`, `.windsurf`) precede generation and are not
-affected. Only a failure writing a file blocks cleanup: a removal that is itself
-refused (a Copilot cloud file `init` was told to take away included) is listed
-under `Failed:` while the run's other removals and moves proceed, and the
+before generation (`.kimi`, `.windsurf`) precede generation, so no failed write
+affects them. Only a failure writing a file blocks cleanup: a removal that is
+itself refused (a Copilot cloud file `init` was told to take away included) is
+listed under `Failed:` while the run's other removals and moves proceed, and the
 receipt does not say `Cleanup skipped` for it. A refused Copilot cloud-agent
 file fails the GitHub Copilot setup for `init`, as it does for OpenSpec's
 `init`, and is one warning for `update`, as it is for OpenSpec's `update`.
@@ -513,6 +519,153 @@ as it comes: an ACL that denies replacing a file, or a file system that changes
 during the run. When that is the manifest, the removals before it have been
 made; the run lists the manifest under `Failed:`, says `Cleanup stopped`, and
 makes no removal or legacy move that would have followed.
+
+:::
+
+::: warning Files cospec cannot read
+
+A managed file cospec cannot _read_ is one file's failure too, never a run that
+ends on a bare `cospec: EACCES: …` line. A permission failure (`EACCES`,
+`EPERM`) and a directory where the file belongs (`EISDIR`) are failures; a
+directory above the file that nothing may search hides it, which is an outcome
+of its own (below); a file that is not there, and a path under a regular file
+(`ENOTDIR`), are absence, as for OpenSpec; a link loop is the refusal described
+above. A read that `existsSync` used to gate (the file's presence is what
+detection, the installed set, the manifest, a walk's root or the `mise.toml`
+check test for) still answers any other error, such as an over-long link target,
+as "not there", as before; a read nothing gated (the shared-root marker, a root
+config file) still ends the run with the error's own message.
+
+- **`update`, `update --dry-run` and `init`** list the file under `Failed:` and
+  in the `failed` array of `--json` (`failures` for `update --dry-run`) with its
+  path and the reason, still print the rest of the receipt, and exit `1`.
+  OpenSpec fails the whole tool (`✗ Failed: Claude Code (EACCES: …)`) and exits
+  `1` too; cospec names the file. A home-scoped skill is listed by its absolute
+  path.
+- **`update --check` and `update --dry-run`** exit `1` and never say `no drift`
+  (or that managed files are up to date) while a file they could not read is
+  listed under `Failed:`: a file that cannot be read is not verifiably current.
+  That includes a Copilot cloud file, which a real `update` only warns about
+  (below). A path is listed once, however many reads and legacy moves met it.
+- **`cospec doctor`** reports one `unreadable-file` ERROR per path, however many
+  of its checks read it, and still prints every other finding. The
+  `unreadable-file` ERRORs come after the findings of every other cospec check
+  (the leftover checks' `opsx-leftover` findings included, and cospec's own
+  `openspec-version`, `openspec-resolve` and `openspec-global-profile` ones),
+  before the findings folded from OpenSpec's own doctor (`openspec-root`,
+  `openspec-doctor`, `openspec-stderr` and `openspec-<status>-<code>`). A file
+  it could not read is left out of the `stale-harness`, `mixed-versions` and
+  `dangling-ref` checks. A directory its walks cannot list, at a scan root or
+  below one, is one finding for that directory, and a scan root that is a
+  regular file holds nothing. A skill behind a directory nothing may search (a
+  project skill's folder, or one under the home skills directory) is told as
+  that directory, never as a missing file, a dangling reference to it, or a
+  workflow `update` would install. A file whose text depends on whether that
+  workflow is installed is never reported out of date because of it, but what
+  does not depend on it is still reported: such a file that is missing, that you
+  edited, or that matches none of the texts it could have is reported as it
+  would be without the hidden directory (`schema-missing`, or `drift`). Every
+  other finding is the one it would be without the hidden directory.
+- **What cospec cannot see changes nothing it can see.** A file behind a
+  directory nothing may search cannot be told from a missing one, so cospec
+  treats it as neither: it never writes, creates, rewrites or removes anything
+  because of it, in that directory or anywhere else, and every file it can see
+  ends up exactly as it would without that directory. No folder proves what is
+  below it, whatever it is called (`cospec-explore/` or
+  `.claude/commands/cospec/` alike). A write into such a directory fails, as it
+  always did, and `update --check` and `update --dry-run` list that failure and
+  plan nothing for the file. A workflow cospec cannot see is not written in the
+  readable surface either, and a skill or command whose text depends on whether
+  that workflow is installed is left as it is. `update --check` and
+  `update --dry-run` still list such a file with the label it would have without
+  the hidden directory when that label is the same whatever its text would be
+  (it is missing, you edited it, or it matches none of the texts it could have);
+  the file is left as it is all the same. A legacy copy whose replacement is
+  left as it is stays where it is. A file such a directory hides that `update`
+  would remove (the tracked commands, or the orphan files, of a surface you
+  switched away from) is not removed and keeps its manifest record. A legacy
+  copy such a directory hides (a `.codex/skills/cospec-*` copy, an OpenSpec file
+  under a legacy tool root such as `.kimi`) is not moved, not removed and not
+  reported as a leftover. An OpenSpec skill in a home skills directory, or a
+  global OpenSpec prompt, that such a directory hides is a leftover candidate
+  instead:
+  [what the leftover scan cannot read](#what-remove-opsx-removes-and-keeps)
+  decides it, and it is never told as not measured. A hidden folder in a
+  project's skills directory is not a leftover candidate of that kind: it could
+  hold anything, so it is told as not measured whatever its name, an
+  `openspec-*` folder included. These are told once, under
+  `Not measured (left as they are):` and in a `notMeasured` array of `--json`
+  (inside the plan for `--dry-run`), present only when there is something to
+  tell. That is not a failure: it blocks no cleanup and changes the exit code of
+  no `update`, `update --check` or `update --dry-run` run, so `update --check`
+  still says `no drift` beside it, unless a file left as it is would have
+  changed, which `--check` counts as drift. One scan is the exception: a
+  directory below a scan root (`.claude/`, `.codex/`, `.agents/skills`, ...)
+  that cannot be listed is a failure of `init`'s leftover scan, listed under
+  `Failed:` with `init` exiting `1`, as `doctor` reports it as an
+  `unreadable-file` ERROR.
+- **Detection counts an unreadable file as present**: a cospec skill, command or
+  home-scoped skill that cannot be read still selects its harness and is listed,
+  so the failure is reported rather than a "no drift" about a harness cospec
+  could not see. An OpenSpec skill in a home skills folder that cannot be read
+  counts only for `init`'s choice of harnesses, by its name, and blocks no
+  removal
+  ([what the leftover scan cannot read](#what-remove-opsx-removes-and-keeps)). A
+  path behind a directory nothing may search is no evidence: an unsearchable
+  `.claude/` or `~/.minimax/skills` selects nothing, as for OpenSpec, and
+  `update` says nothing about it (`doctor` still lists a project directory its
+  walks cannot list). One the manifest names (`.gemini/` for its tracked
+  commands, the Codex rules file's folder) is listed under `Not measured`.
+
+A read counts for cleanup by what it was for. A read that decides what a run
+writes or keeps (detection, the installed set, the shared-root marker, the
+manifest, the file being measured, `mise.toml` when `init` decides whether a
+gate was adopted) counts as a failed write: that run removes nothing, the
+receipt says `Cleanup skipped`, and the failure belongs to no tool, so every
+tool's legacy copies stay, those that move before generation (`.kimi` to
+`.kimi-code`, `.windsurf` to `.devin`) included: `update` and `init` check
+first, and a move they hold is not made, never shown as done, and the receipt
+says `Cleanup skipped` for it. `init` holds `.windsurf` only when `devin` is
+selected, the one case it would move it, and does not read it otherwise. A read
+that only decides whether one file is removed or moved (an orphan, a
+`.codex/skills` copy, a legacy-root file) is listed under `Failed:`, leaves that
+file where it is, and blocks nothing. What the leftover scan cannot read (a
+leftover candidate, a root config file with an OpenSpec block,
+`openspec/AGENTS.md`, a home-scoped OpenSpec skill) is told as
+[Coexisting with OpenSpec's own files](#what-remove-opsx-removes-and-keeps)
+says.
+
+Four files have a rule of their own:
+
+- **An unreadable manifest** (`openspec/.cospec-manifest.json`) is one failed
+  file. Without it a tracked file cannot be told from one cospec never wrote, so
+  `update` measures none of them (no `preserved-foreign` outcome, no
+  `.cospec-new` sidecar), does not rewrite the manifest and removes nothing;
+  `doctor` names its permission instead of calling it missing or unparseable. A
+  directory where the manifest belongs stays the failure of its write, as above.
+- **An unreadable shared-root marker** (`.agents/skills/.cospec-target`) leaves
+  its root without a writer for the run: cospec lists it, renders no skills
+  there, writes no marker and removes nothing, rather than guess which row owns
+  the root (OpenSpec reads it as no signal and picks the next owner). A marker
+  that is a directory or a loop stays no signal.
+- **An unreadable Copilot cloud file when the files are taken away** (the config
+  opts out, or github-copilot is not configured) stays, keeps its manifest
+  record and is told: `update` prints OpenSpec's one warning,
+  `Warning: failed to sync Copilot cloud agent files: <error>`, and exits `0` (a
+  plan fails instead, above), `init` lists it under `Failed:` and exits `1`, and
+  `doctor` reports it once. The next run, with the permission back, removes it.
+  When only one of the two cloud files cannot be read, the other is still
+  removed, since it can be proven cospec's; OpenSpec stops at the first one it
+  cannot read and keeps the rest. When the `.github/workflows` directory itself
+  cannot be searched, nothing is removed, the readable agent file included.
+- **An unreadable `openspec/config.yaml`** is ignored with OpenSpec's own
+  sentence, `Warning: could not parse <path> (<error>); ignoring it.`, by
+  `update` and `init`, and the exit code is unchanged.
+
+An OpenSpec file under a legacy tool root (`.kimi`, `.agent`, `.windsurf`,
+`.codex`) that cannot be compared with the copy it would move to stays and is
+listed with its errno and the run exits `1`; OpenSpec calls it a file that
+differs and exits `0`.
 
 :::
 
@@ -757,25 +910,30 @@ it, `openspec/AGENTS.md`, a root config file. When it is one of the files or
 folders those releases stopped on (a skill or command file, a root config file
 cospec cannot even look at, the home skills folder or a skill file in it), the
 run removes nothing they never reached either, and says
-`Leftover cleanup skipped`. On macOS, Bun cannot resolve a file or folder of
-mode 000, which those releases took for one outside the project: such a folder
-is passed over, and such a root config file or `openspec/AGENTS.md` is kept as
-`unreadable`. Anything else the scan cannot read, cospec's own skill folders
-among it, is no leftover and not listed.
+`Leftover cleanup skipped`. On macOS, Bun cannot resolve a file of mode 000,
+which those releases took for one outside the project: such a root config file
+or `openspec/AGENTS.md` is kept as `unreadable`. A folder of mode 000 under a
+folder the scan walks is listed under `Failed:` on macOS as on Linux
+([Files cospec cannot read](#writes-that-fail-or-leave-the-project)). Anything
+else the scan cannot read, cospec's own skill folders among it, is no leftover
+and not listed.
 
-Some reads come before the leftover scan, and they still end the run on a bare
-error when they fail, as in earlier cospec releases:
+The reads that come before the leftover scan never end the run on a bare error
+either; earlier releases ended it on each:
 
-- Harness detection, in `init`, `update` and `doctor`, reads OpenSpec's skills
-  in a home skills folder such as `~/.minimax/skills`. One it cannot read ends
-  the run (`cospec: EACCES: permission denied, open '…/SKILL.md'`, exit `1`)
-  unless a cospec skill there is found first. The scan lists such a skill file
-  as above only when the run gets that far.
-- A [legacy tool-root move](#legacy-tool-roots) reads a legacy copy to compare
-  it with the copy at the new path. One it cannot read ends `init` and `update`
-  the same way.
-- On Linux, `cospec doctor` lists the harness folders before its leftover check,
-  so a folder there it cannot list ends `doctor` the same way.
+- **Harness detection** reads OpenSpec's skills in a home skills folder such as
+  `~/.minimax/skills`. One that cannot be read selects its harness for `init` by
+  its name alone, is listed once under `Failed:` and blocks no removal; the
+  leftover scan then keeps the other home leftovers, as above. It is no sign of
+  a cospec skill, so `update`, its `--check` and `--dry-run` plans, and an
+  `init` for another harness say nothing about it, and `cospec doctor` reports
+  it once as an `unreadable-file` error.
+- **A [legacy tool-root move](#legacy-tool-roots)** reads a legacy copy to
+  compare it with the copy at the new path. One that cannot be read stays where
+  it is and is listed under `Failed:`, the run exits `1`, and nothing else is
+  held back.
+- **`cospec doctor`'s walk of the harness folders** reports a folder it cannot
+  list as one `unreadable-file` error, on macOS and Linux alike.
 
 Fix the permissions, then run the command again.
 

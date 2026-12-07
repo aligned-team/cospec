@@ -92,7 +92,7 @@ const BUN_GLOBAL = /(?<![\w$.])Bun(?![\w$])|(?<![\w$])globalThis\s*\.\s*Bun(?![\
 const GLOBAL_THIS = /(?<![\w$.])globalThis(?![\w$])/g
 const GLOBAL_THIS_BUN = /^\s*\.\s*Bun(?![\w$])/
 const BUILTIN_MODULE = /(?<![\w$])getBuiltinModule(?![\w$])/g
-const BUN_MEMBER = /^\s*\??\.\s*([\w$]+)|^\s*(?:\?\.)?\s*\[\s*["'`]([^"'`]+)["'`]\s*\]/
+const BUN_MEMBER = /^\s*\??\.\s*([\w$]+)|^\s*(?:\?\.\s*)?\[\s*["'`]([^"'`]+)["'`]\s*\]/
 
 /** Removals (and the copy) whose `recursive` option reaches a folder's contents. */
 const RECURSIVE_CAPABLE = new Set(['rm', 'rmSync', 'rmdir', 'rmdirSync', 'cp', 'cpSync'])
@@ -543,9 +543,10 @@ describe('one deleter of another tool’s files', () => {
     }
   })
 
-  // `doctor` imports three functions from `update.ts`, and `update.ts` is where a real run moves
+  // `doctor` imports five functions from `update.ts`, and `update.ts` is where a real run moves
   // legacy files through the deleter. The reachability is therefore exactly this: doctor reaches
-  // the deleter through no other module, takes from `update.ts` only the three names below, and
+  // the deleter through no other module, takes from `update.ts` only the five names below (none of
+  // them mentions a mover: `shownPath` names a path, `workflowPresence` reads), and
   // `update.ts` makes its moves from `run` and `afterGenerationMoves` alone, which doctor does
   // not import.
   test('doctor reaches the deleter only through update.ts, by names that never move or delete', () => {
@@ -556,6 +557,8 @@ describe('one deleter of another tool’s files', () => {
       'detectHarnesses',
       'generate',
       'installedWorkflowIds',
+      'shownPath',
+      'workflowPresence',
     ])
     expect(importedNames(doctor, './init.ts')).toEqual([])
     expect(
