@@ -695,8 +695,9 @@ A pre-opsx command (`openspec-*.md`, or one under a directory such as
 and `<!-- OPENSPEC:END -->` markers, which every command those releases wrote
 carries. Everything else is judged the same way: skills and commands of every
 tool, OpenCode's description-only commands, `openspec/AGENTS.md`, the Codex
-global prompts and the minimax-code skills under your home directory (the last
-two only for a selected harness whose cospec skill replaces them this run).
+global prompts (`$CODEX_HOME/prompts`, default `~/.codex/prompts`) and the
+minimax-code skills under your home directory (the last two only for a selected
+harness whose cospec skill replaces them this run).
 
 Nothing is deleted for a file that fails either key. It is **kept**, and listed
 under the reason that explains why, in both modes (with `--remove-opsx` the

@@ -138,15 +138,23 @@ blocked state, and they are not copied into implementation files. A conflict
 with the built-in instruction, an explicit user choice or a CLI-controlled value
 keeps the controlling value and is reported.
 
-::: tip `--allow-soft` only waives **soft** blockers. Hard blockers have no
-override — the change they name has to actually land first. :::
+::: tip
 
-::: tip `--skip-specs` on `apply` A spec-bearing type can legitimately have no
-deltas on a given run — pass `--skip-specs` on `cospec apply` as a one-shot
-equivalent of persisting `skip_specs: true` in `.openspec.yaml` (see
+`--allow-soft` only waives **soft** blockers. Hard blockers have no override —
+the change they name has to actually land first.
+
+:::
+
+::: tip `--skip-specs` on `apply`
+
+A spec-bearing type can legitimately have no deltas on a given run — pass
+`--skip-specs` on `cospec apply` as a one-shot equivalent of persisting
+`skip_specs: true` in `.openspec.yaml` (see
 [Configuration](/reference/configuration)). Precedence is the CLI flag first,
 then the persisted marker, then the structural default that a spec-bearing type
-must show deltas. :::
+must show deltas.
+
+:::
 
 ## `cospec archive <change> [--skip-specs] [--force-incomplete] [--no-validate] [--json]`
 
@@ -204,8 +212,9 @@ override:
   `## REMOVED Requirements` carries no `MODIFIED` op at all, so this gate never
   applies to it.
 
-  ::: warning The `Scenario removed: <reason>` escape hatch is retired As of
-  openspec 1.8.0, any `MODIFIED` block that omits a living scenario is a
+  ::: warning The `Scenario removed: <reason>` escape hatch is retired
+
+  As of openspec 1.8.0, any `MODIFIED` block that omits a living scenario is a
   validate ERROR and its archive aborts on one —
   `current spec contains scenario(s) not present in the modified block … Aborted. No files were changed.`,
   exit `1` — with no special handling for cospec's note, so the note can no
@@ -219,7 +228,9 @@ override:
   `Requirement present in both ADDED and REMOVED`. cospec's own gate still fires
   first, under its own rule id, and stays the sole defence on openspec
   1.0.0–1.7.x inside the accepted `>=1.0.0 <2.0.0` range — 1.8.0+ runs its own
-  overlapping check, making cospec's gate defence-in-depth from there on. :::
+  overlapping check, making cospec's gate defence-in-depth from there on.
+
+  :::
 
 **`--no-validate` skips revalidation only**
 
@@ -418,10 +429,13 @@ line above; if a spec disappears with **no** marker present, that's an invariant
 breach, not a legitimate retirement, and cospec reports it as such rather than
 accepting it quietly.
 
-::: warning Why filesystem checks, not exit codes The wrapped `openspec` binary
-is trusted for its output, never for its exit code alone — it can abort or
-silently thin a spec while still reporting success. Every gate above that
-touches the filesystem re-checks the actual state on disk before reporting `0`.
+::: warning Why filesystem checks, not exit codes
+
+The wrapped `openspec` binary is trusted for its output, never for its exit code
+alone — it can abort or silently thin a spec while still reporting success.
+Every gate above that touches the filesystem re-checks the actual state on disk
+before reporting `0`.
+
 :::
 
 ## Blocker sync outside archive

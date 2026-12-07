@@ -96,7 +96,9 @@ current archive:
   an error, just surfaced, since checking a box by hand ahead of an archive is
   allowed.
 - **FORMAT** — a dependency line that doesn't match the expected checkbox
-  grammar. Reported as an error. :::
+  grammar. Reported as an error.
+
+:::
 
 `cospec sync-blockers --check` reports without writing and exits non-zero if
 anything needs attention; the default (no `--check`) fixes what it safely can —

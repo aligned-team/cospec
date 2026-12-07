@@ -75,13 +75,16 @@ or no bulk scope is refused with OpenSpec's message and fix (`Error: …` /
 `Fix: …` on stderr, or one `invalid_validation_report_request` document), exit
 `1`.
 
-::: tip Which families run for a change Every change always runs `meta`,
-`proposal`, `blockers`, and `tasks`. Whether `verification`, `design`, `deltas`,
-and `archive` run depends on what the change's type declares — see
-[Types & artifacts](/concepts/types-and-artifacts) for the full per-type matrix.
-`openspec validate` is never invoked for a change whose type has no specs
-artifact, since its hardcoded no-deltas rule would false-error on a change that
-was never supposed to have any. :::
+::: tip Which families run for a change
+
+Every change always runs `meta`, `proposal`, `blockers`, and `tasks`. Whether
+`verification`, `design`, `deltas`, and `archive` run depends on what the
+change's type declares — see [Types & artifacts](/concepts/types-and-artifacts)
+for the full per-type matrix. `openspec validate` is never invoked for a change
+whose type has no specs artifact, since its hardcoded no-deltas rule would
+false-error on a change that was never supposed to have any.
+
+:::
 
 ## Levels
 
@@ -350,12 +353,15 @@ archive reads.
 | `archive/rebuilt-spec-invalid`  | E     | the spec the archive would write fails the validation OpenSpec's archive runs on it before writing anything (`Validation errors in rebuilt spec`). cospec rebuilds it exactly as the archive does — the living spec (or, for a new capability, the skeleton the archive writes, with the delta's own `## Purpose` when it carries one) with the delta applied: RENAMED rewrites a header in place, REMOVED drops a block, MODIFIED replaces one, ADDED appends; the preamble above the first requirement, and everything outside `## Requirements`, kept as written — then runs OpenSpec's main-spec validation over the result, on the verbatim view. That reader takes every header under `## Requirements` as a requirement, so this fires on living content the delta never touches: a `### Notes` or a loose `#### Scenario:` above the first requirement, a heading inside a comment (`<!--` on its own line), a surviving requirement with no scenario (none, a header with no steps, or one only inside a code fence), a commented-out draft requirement, a skipped `###` header that splits a surviving requirement, a `#` heading that takes a requirement's scenarios, a `### Requirement:` with no statement under it, no `## Purpose` text, a `### Requirements` heading the reader takes for the section, and a delta that removes the last requirement. The message names the header and its living-spec line (or, for a block this delta writes, its delta line). A defect in a block the delta writes is the delta rules' — `deltas/requirement-shape`, `archive/split-requirement` — and this rule drops a delta line only where one of those reported that line — both read a block written inside an HTML comment as the archive does, so such a block is theirs, as a visible one is. Never fires when a rule above already refused the delta (the archive stops there first). The marker counts only where OpenSpec's archive honours it: the whole `.openspec.yaml` must be valid change metadata (a `YYYY-MM-DD` `created`, a non-empty `goal`, `affected_areas` a list of non-empty strings, an `initiative` of exactly a kebab-case `store` and `id`) and its `schema:` one OpenSpec lists and loads; a marker it cannot honour counts as none, and the finding for an emptied spec ends `retire_capabilities is set but cannot be honored (<reason>)`, the reason OpenSpec's archive quotes. Under an honoured `retire_capabilities: true` the archive deletes the spec instead of writing it only on its own decision: "no requirements" is the rebuilt spec's only ERROR, at whatever level the header read as the Requirements section sits; no requirement block survives; this change removed one; and nothing in the spec sits outside what a retirement can name — the title, `## Purpose`, and each requirement block's own header, statement and scenario bullets. Prose, a comment, a fence, a heading or a table anywhere else — above the requirements, inside or below a removed block, in a trailing section — blocks it, and the finding quotes those lines as OpenSpec's refusal does (the first three, with a count for the rest); a spec the change did not empty is refused too. Without the marker the hint names it only when setting it would let the archive through, and names the blocking lines otherwise. OpenSpec's `validate` stops short of this step, so its only delegated twins are the findings for a block written inside a comment (below) |
 | `archive/scenario-preservation` | E (W) | validate-time mirror of the hard archive-time gate of the same name (`archive` and `sync-specs` leave it out of their pre-merge revalidation, since the gate refuses the same drops right after): a MODIFIED requirement no longer covers a living `#### Scenario:` — by name (counted with multiplicity, compared case-sensitively, so a renamed scenario reads as a drop even at an unchanged count), which is an ERROR with or without `--strict` exactly as OpenSpec's own scenario-loss check grades it (one finding, not the binary's as well), or by a plain count shrink with every name kept (a scenario header left with no body), which OpenSpec's `validate` accepts, `--strict` included (cospec's `--strict` is stricter there on purpose: the drop is real, and the hard gate refuses it at archive), and so stays a WARNING, an ERROR under `--strict`. `archive` and `sync-specs` refuse both at the hard gate. A MODIFIED naming a header this delta renamed into existence is measured against the RENAMED source's living block, because that is the block OpenSpec compares it to. Both sides are read on the verbatim view, as OpenSpec's scenario-loss check reads them: a scenario inside an HTML comment counts, and a comment-bearing header is named as written. Message: `MODIFIED "&lt;name&gt;" drops scenario(s) "&lt;a&gt;", "&lt;b&gt;" (living &lt;n&gt; -&gt; delta &lt;m&gt;)`. The hint gains an extra leading clause — a note that a `Scenario removed:` line no longer excuses the drop — only when the author wrote that now-retired note                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
-::: warning cospec can be stricter than OpenSpec here A false PASS at validate
-time — cospec says OK but `cospec archive` still aborts — is treated as a
-release-blocking bug in cospec itself, and the archive command's own runtime
-verifier still catches it, so an archive is never silently corrupted. Parity
-between this family and the real archive behavior is checked by contract tests
-against the pinned OpenSpec binary. :::
+::: warning cospec can be stricter than OpenSpec here
+
+A false PASS at validate time — cospec says OK but `cospec archive` still aborts
+— is treated as a release-blocking bug in cospec itself, and the archive
+command's own runtime verifier still catches it, so an archive is never silently
+corrupted. Parity between this family and the real archive behavior is checked
+by contract tests against the pinned OpenSpec binary.
+
+:::
 
 ### The two hard archive gates
 

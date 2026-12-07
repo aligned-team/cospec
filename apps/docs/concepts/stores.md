@@ -273,11 +273,14 @@ cospec: unknown store 'bogus-id' — register it with 'cospec store register <pa
 Fix: Pass a registered store id, or run cospec store list.
 ```
 
-::: tip Not a gate result This is a usage/resolution error, not a blocked gate —
-it exits `1`, the same code as any other unhandled failure, not the `2`
-`apply`/`archive` use for a blocked change. Don't script against it as if it
-were a gate outcome; see [Apply and archive](/concepts/apply-and-archive) for
-the codes that are. :::
+::: tip Not a gate result
+
+This is a usage/resolution error, not a blocked gate — it exits `1`, the same
+code as any other unhandled failure, not the `2` `apply`/`archive` use for a
+blocked change. Don't script against it as if it were a gate outcome; see
+[Apply and archive](/concepts/apply-and-archive) for the codes that are.
+
+:::
 
 ### `templates` and `schema` reach every root by working directory
 

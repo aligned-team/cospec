@@ -98,9 +98,13 @@ schemas with a specs artifact, that the spec deltas landed correctly. Finally it
 fans out: any other change whose blocking-changes ledger names `add-widget` gets
 that entry checked off automatically.
 
-::: tip Nothing to hand-verify Because `archive` checks the filesystem itself
-rather than trusting a clean exit code, a successful run means the move
-genuinely happened — not just that the underlying tool claimed it did. :::
+::: tip Nothing to hand-verify
+
+Because `archive` checks the filesystem itself rather than trusting a clean exit
+code, a successful run means the move genuinely happened — not just that the
+underlying tool claimed it did.
+
+:::
 
 ### Optional: verify before archive
 

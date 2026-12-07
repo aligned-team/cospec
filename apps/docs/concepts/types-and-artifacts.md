@@ -102,10 +102,14 @@ the soft-blocker set at `apply`. `agent-behavior` only records that the change
 touches agent-facing behavior and promotes nothing: an `@eval` row is allowed
 but never required. Leaving every box unchecked changes nothing.
 
-::: tip For `revert` / `build` / `ci`, checking any `## Surfaces` flag (or, for
+::: tip
+
+For `revert` / `build` / `ci`, checking any `## Surfaces` flag (or, for
 build/ci, specifically `deploy`) is what nudges `verification` from O(trig) into
 a soft blocker. A flag-free change of one of these types stays a genuinely
-two-minute ceremony. :::
+two-minute ceremony.
+
+:::
 
 The full exit-code semantics for `apply` — including how a soft blocker (exit 3)
 differs from a hard blocker (exit 2) — live on
