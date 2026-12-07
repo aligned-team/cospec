@@ -7,18 +7,8 @@
 // write is idempotent: a second `init` returns `unchanged` for every file and
 // leaves the tree clean.
 
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 
 import { canonFile } from '../canon/embedded.ts'
 import type { CommandContext } from '../cli.ts'
@@ -34,12 +24,7 @@ import { isolatedWriteFailure } from '../core/errno.ts'
 import { readGlobalProfile } from '../core/global-profile.ts'
 import { languageDirective, languageRefusal, normalizeLanguage } from '../core/init-language.ts'
 import { askLine, isInteractive } from '../core/interactive.ts'
-import {
-  isKeptEdited,
-  normalizeEquivalent,
-  splitFrontmatter,
-  type WriteResult,
-} from '../core/managed-files.ts'
+import { isKeptEdited, type WriteResult } from '../core/managed-files.ts'
 import { initPointerCheck, RootSelectionError } from '../core/root.ts'
 import {
   adapterFor,
@@ -48,15 +33,8 @@ import {
   type HarnessAdapter,
   type HarnessName,
   isHarnessName,
-  isLegacyCommandPath,
-  legacyCommandDirs,
-  legacyCommandRoots,
-  legacySkillsRoots,
   resolveHarnessIdAlias,
   respellInvocationHint,
-  scanRoots,
-  SKILL_EXTENSION,
-  SKILL_FILE,
   skillsRoot,
   universalHarnessHint,
 } from '../harness/adapters.ts'
@@ -81,31 +59,38 @@ import {
   skillsRootGenerated,
   zeroArtifactLine,
 } from '../harness/delivery.ts'
-import { homeSkillsDir } from '../harness/home-root.ts'
 import {
-  findLegacyConfigBlocks,
-  type LegacyConfigBlock,
-  stripLegacyConfigBlocks,
-} from '../harness/legacy-config-blocks.ts'
+  classifyLeftovers,
+  homeSkillLeftovers,
+  isLeftoverCandidate,
+  isOpsxLeftover,
+  type KeptLeftover,
+  type KeptReason,
+  type Leftover,
+  leftoverScanFiles,
+  OPENSPEC_AGENTS_FILE as OPSX_AGENTS_FILE,
+  OPSX_SHARED_SKILL_ROOT,
+  opsxLeftoverFiles,
+  SHARED_ROOT_MARKER as OPSX_TARGET_MARKER,
+} from '../harness/leftover-classify.ts'
 import {
-  findGlobalPromptLeftovers,
-  type GlobalPromptLeftover,
+  pruneLeftoverDirs,
+  type RemovalOutcome,
+  removeLeftover,
+  stripReleasedBlocks,
+} from '../harness/leftover-remove.ts'
+import {
+  isKeptInPlace,
   legacyMoveEntries,
+  type LegacyMoveEntry,
   legacyMoveLines,
   type LegacyToolMove,
   moveLegacyToolRoots,
 } from '../harness/legacy-skills.ts'
 import { mergeMiseToml, type MiseMergeResult } from '../harness/mise-merge.ts'
-import { isOpenCodeOpsxCommand, OPENCODE_COMMANDS_PREFIX } from '../harness/opencode-opsx.ts'
+import { RECOGNIZED_RANGE } from '../harness/released-output.ts'
 import { readWorkflowManifest, skillByWorkflowId } from '../harness/render.ts'
-import {
-  assertInsideProject,
-  isInsideNestedCheckout,
-  isOutsideProject,
-  OutsideProjectError,
-  reachesWithoutLink,
-  walkProjectFiles,
-} from '../harness/scan-walk.ts'
+import { assertInsideProject, OutsideProjectError } from '../harness/scan-walk.ts'
 import {
   COSPEC_PERMISSION,
   mergeClaudeSettings,
@@ -422,9 +407,27 @@ function containedWrite(
 
 // --- opsx detection / removal (§6.6) ----------------------------------------
 
-/** An openspec prompt outside the project, and whether this run removed it. */
-interface HomeLeftover extends GlobalPromptLeftover {
-  removed: boolean
+/**
+ * Where a leftover stands once the run's removals are done: `removable` and not removed (no consent,
+ * or a failed setup blocked it), `deleted` or stripped, `failed` (listed under `Failed:`), `gone`
+ * (vanished since the scan), or `kept` for a reason.
+ */
+export type LeftoverStatus =
+  | { state: 'removable' | 'deleted' | 'failed' | 'gone' }
+  | { state: 'kept'; reason: KeptReason }
+type LeftoverState = LeftoverStatus['state']
+
+// The scan and provenance live with the classification (`harness/leftover-classify.ts`), which
+// `init` and `doctor` both read; their names stay exported from here.
+export {
+  homeSkillLeftovers,
+  isLeftoverCandidate,
+  isOpsxLeftover,
+  leftoverScanFiles,
+  opsxLeftoverFiles,
+  OPSX_AGENTS_FILE,
+  OPSX_SHARED_SKILL_ROOT,
+  OPSX_TARGET_MARKER,
 }
 
 /** A leftover openspec-generated ("opsx") file — never something cospec authored. */
@@ -432,372 +435,16 @@ export interface OpsxFile {
   relpath: string
 }
 
-/** Shared skills root openspec ≥1.8.0 writes Codex (and agents/zed/antigravity) skills into. */
-export const OPSX_SHARED_SKILL_ROOT = '.agents/skills'
-
-/**
- * The ownership marker the pinned binary writes in a shared skills root: the id of the tool
- * its own `openspec-*` skills were written for. cospec's marker is `.cospec-target`; this one
- * is the binary's and means nothing once its skills are gone.
- */
-export const OPSX_TARGET_MARKER = `${OPSX_SHARED_SKILL_ROOT}/.openspec-target`
-
-// The pinned binary's pre-opsx markers: every legacy slash command it wrote carries the pair.
-const OPENSPEC_MARKERS = { start: '<!-- OPENSPEC:START -->', end: '<!-- OPENSPEC:END -->' }
-
-/**
- * The pre-opsx project instructions file the pinned binary's legacy cleanup deletes. It is not
- * under a scan root (`openspec/` also holds the user's specs and changes), so the scan probes
- * this one path directly, and the released template's own opening is its provenance.
- */
-export const OPSX_AGENTS_FILE = 'openspec/AGENTS.md'
-
-/**
- * How every release from 0.2.0 to 0.23.0 opens the `agentsTemplate` it wrote whole to
- * `openspec/AGENTS.md` (no marker pair: those wrap the root-level config files, not this file):
- * the title, the one-line purpose and the first heading, which no release ever changed.
- * Compared after {@link normalizeEquivalent}, so a CRLF checkout or a BOM still matches.
- */
-const OPSX_AGENTS_OPENING =
-  '# OpenSpec Instructions\n\nInstructions for AI coding assistants using OpenSpec for spec-driven development.\n\n## TL;DR Quick Checklist\n'
-
-// Every command and skill the pinned binary writes carries its project-root guard, which names
-// this command whatever the wrapper: YAML, a Markdown header, TOML or none.
-const ROOT_GUARD_REFERENCE = '`openspec list --json`'
-
-/**
- * Provenance, never the path, decides what is a leftover: a file is opsx only when its own
- * content proves openspec wrote it (DESIGN §2.1/§6.6, "user-authored files never touched"). A
- * plain `.opencode/commands/opsx/notes.md` or `opsx-helper.md` a user wrote by hand carries no
- * proof and must never be deleted. The proof is one of:
- * - a skill's or command's frontmatter: `metadata.author: openspec` with a bare-semver
- *   `generatedBy`, or `name: "OPSX: …"`;
- * - for a file that is not a skill, the root guard `openspec list --json` (a command with no
- *   frontmatter, or one whose frontmatter carries no `name`), except under OpenCode's
- *   `.opencode/commands/`, where only the adapter's exact shape counts (`isOpenCodeOpsxCommand`:
- *   one of the 12 ids, description-only frontmatter, the guard's lead sentence);
- * - for a path a row's `legacyCommandPaths` names, the pre-opsx `<!-- OPENSPEC:START -->` /
- *   `<!-- OPENSPEC:END -->` pair, as upstream's `isGeneratedLegacyCommand` requires.
- * cospec's own files carry `author: cospec` and never any of the three.
- * `table` is a test seam for rows the shipped table does not carry.
- */
-export function isOpsxLeftover(
-  relpath: string,
-  text: string,
-  table: readonly HarnessAdapter[] = HARNESS_TABLE,
-): boolean {
-  const { frontmatter } = splitFrontmatter(text)
-  const meta = frontmatter?.metadata
-  if (meta !== null && typeof meta === 'object') {
-    const record = meta as Record<string, unknown>
-    if (record.author === 'cospec') return false
-    const gen = typeof record.generatedBy === 'string' ? record.generatedBy : ''
-    // Skill files (SKILL.md) carry `metadata.author: openspec` + a bare-semver
-    // `generatedBy` (e.g. 1.3.1, 1.5.0). cospec stamps its own files with
-    // `author: cospec` (handled above) and a `cospec@x.y.z` tag, never a bare
-    // semver, so any bare semver under an openspec author is a leftover opsx
-    // file to clean up — matched by shape, not by a specific version.
-    if (record.author === 'openspec' && /^\d+\.\d+\.\d+/.test(gen)) return true
-  }
-  // Command files (e.g. `.claude/commands/opsx/*.md`) carry `name: 'OPSX: …'`.
-  const name = frontmatter?.name
-  if (typeof name === 'string' && /^"?OPSX:/.test(name)) return true
-  if (relpath.split('/').at(-1) === SKILL_FILE) return false
-  // The binary deletes a file at this path whatever it holds; cospec only one that opens as the
-  // released template does, so a user's own file there survives.
-  if (relpath === OPSX_AGENTS_FILE) return normalizeEquivalent(text).startsWith(OPSX_AGENTS_OPENING)
-  // OpenCode's current command directory is decided by the adapter's own output shape alone: a
-  // bare root-guard reference there is as likely a user's command as the binary's.
-  if (relpath.startsWith(OPENCODE_COMMANDS_PREFIX)) {
-    return isOpenCodeOpsxCommand(relpath, text)
-  }
-  if (text.includes(ROOT_GUARD_REFERENCE)) return true
-  return (
-    isLegacyCommandPath(relpath, table) &&
-    text.includes(OPENSPEC_MARKERS.start) &&
-    text.includes(OPENSPEC_MARKERS.end)
-  )
-}
-
-/**
- * The openspec skills a home-scoped row left under its home skills dir, each with the absolute
- * cospec skill that replaces it. Provenance is `isOpsxLeftover`'s, the one predicate every
- * project-scope leftover uses. `rows` are the ids to read; a row with no home skills dir, or
- * whose dir does not exist, contributes nothing.
- */
-export function homeSkillLeftovers(rows: readonly string[]): GlobalPromptLeftover[] {
-  const out: GlobalPromptLeftover[] = []
-  for (const row of HARNESS_TABLE) {
-    const dir = homeSkillsDir(row)
-    if (dir === undefined || !rows.includes(row.id) || !existsSync(dir)) continue
-    for (const name of readdirSync(dir).toSorted()) {
-      const file = join(dir, name, SKILL_FILE)
-      if (!existsSync(file) || !lstatSync(file).isFile()) continue
-      if (!isOpsxLeftover(`${name}/${SKILL_FILE}`, readFileSync(file, 'utf8'))) continue
-      const replacement = join(dir, name.replace(/^openspec-/, 'cospec-'), SKILL_FILE)
-      out.push({ path: file, replacement })
-    }
-  }
-  return out
-}
-
-/**
- * Removes a leftover home skill, and its now-empty `openspec-*` directory; never any other
- * folder. A file that cannot be removed is handed to `onFailure` and stays: false.
- */
-function removeHomeSkillFile(
-  path: string,
-  onFailure: (path: string, error: unknown) => void,
-): boolean {
-  try {
-    rmSync(path)
-  } catch (error) {
-    onFailure(path, error)
-    return false
-  }
-  const dir = dirname(path)
-  try {
-    if (basename(dir).startsWith('openspec-') && readdirSync(dir).length === 0) rmdirSync(dir)
-  } catch (error) {
-    onFailure(dir, error)
-  }
-  return true
-}
-
-/**
- * Which files the opsx leftover scan reads. Wider than `isHarnessDocument`, because what
- * openspec wrote sits at its own paths (`.claude/commands/opsx/<id>.md`,
- * `.opencode/commands/opsx-<id>.md` in the pinned dist's command adapters): every
- * `SKILL_EXTENSION` file under a top-level dir holding a row's project or legacy skills
- * root, each row's files with its own `commands.extension` under its `commands.dir` whatever
- * its serializer (the `.toml`, `.prompt` and `.prompt.md` commands included), every
- * `SKILL_EXTENSION` file under the shared `.agents/skills` root, and every path a row's
- * `legacyCommandPaths` names. Provenance, never this path set, decides what is a leftover.
- */
-export function isLeftoverCandidate(
-  relpath: string,
-  table: readonly HarnessAdapter[] = HARNESS_TABLE,
-): boolean {
-  if (relpath === OPSX_TARGET_MARKER || relpath === OPSX_AGENTS_FILE) return true
-  if (relpath.startsWith(`${OPSX_SHARED_SKILL_ROOT}/`) && relpath.endsWith(SKILL_EXTENSION)) {
-    return true
-  }
-  if (isLegacyCommandPath(relpath, table)) return true
-  const top = relpath.split('/')[0]!
-  return table.some((row) => {
-    const skills = skillsRoot(row)
-    const skillRoots = legacySkillsRoots(row)
-    if (skills.scope === 'project') skillRoots.push(skills.root)
-    if (
-      relpath.endsWith(SKILL_EXTENSION) &&
-      skillRoots.some((root) => root.split('/')[0] === top)
-    ) {
-      return true
-    }
-    const c = row.commands
-    return c !== undefined && relpath.startsWith(`${c.dir}/`) && relpath.endsWith(c.extension)
-  })
-}
-
-/**
- * The opsx leftover scan behind `init --remove-opsx`, `init --json`'s `opsx.found` and
- * doctor's `opsx-leftover`: every scan root, then the shared `.agents/skills` root
- * openspec ≥1.8.0 writes its Codex (and agents/zed/antigravity) skills to whichever rows
- * the table carries. `table` is a test seam for rows the shipped table does not carry.
- *
- * The walk never descends into a nested git working tree (a worktree checkout under, say,
- * `.claude/worktrees/<name>/`, or any other embedded clone): such a directory is a distinct
- * project with its own `cospec init --remove-opsx` to run, and a copy of a genuinely
- * openspec-authored file living inside it must never be listed or removed by the outer
- * scan. Only the directory boundary is pruned — the scan's acceptance (`isLeftoverCandidate`)
- * is unchanged.
- *
- * Nor does it ever follow a scan root (or the explicit `.agents/skills` walk) out of the
- * project: `isOutsideProject` is checked before `walk()` reads a root's directory, so a
- * symlinked `.claude`, `.agents`, or `.agents/skills` pointing elsewhere is never read.
- *
- * A directory that cannot be read for permission or path-type reasons is recorded in
- * `unreadable` when the caller passes one, so it is reported rather than hidden; without it
- * the error propagates. The walk reports it through `walkProjectFiles`' own callback.
- */
-export function leftoverScanFiles(
-  cwd: string,
-  table: readonly HarnessAdapter[] = HARNESS_TABLE,
-  unreadable?: FailedWrite[],
-): { relpath: string; text: string }[] {
-  // Keyed by relpath: `.agents` (a harness dir) strictly contains `.agents/skills`, so
-  // the two walk ranges overlap and an unguarded scan would list every file there twice.
-  const out = new Map<string, { relpath: string; text: string }>()
-  walkProjectFiles(
-    cwd,
-    // The legacy command roots (`.windsurf`, `.qwen`, ...) are not scan roots: `scanRoots` also
-    // feeds removal and sidecar walks, which must not reach a tool root cospec never wrote.
-    [...new Set([...scanRoots(table), ...legacyCommandRoots(table)]), OPSX_SHARED_SKILL_ROOT],
-    (relpath) => {
-      if (!out.has(relpath) && isLeftoverCandidate(relpath, table)) {
-        out.set(relpath, { relpath, text: readFileSync(join(cwd, relpath), 'utf8') })
-      }
-    },
-    undefined,
-    unreadable === undefined
-      ? undefined
-      : (relpath, error) => {
-          const message = isolatedWriteFailure(error)
-          if (message === undefined) throw error
-          unreadable.push({ path: relpath, error: message })
-        },
-  )
-  probeAgentsFile(cwd, out, unreadable)
-  return [...out.values()]
-}
-
-/**
- * Adds `openspec/AGENTS.md` to the scan when it is a regular file reached without a link at any
- * component (`openspec` included), as the binary's `reachesWithoutLink` requires: a symlinked
- * file, a linked `openspec/` (even one resolving back inside the project), or a file under a
- * nested checkout is never read. Only this one path of `openspec/` is looked at.
- */
-function probeAgentsFile(
-  cwd: string,
-  out: Map<string, { relpath: string; text: string }>,
-  unreadable: FailedWrite[] | undefined,
-): void {
-  const abs = join(cwd, OPSX_AGENTS_FILE)
-  let isFile: boolean
-  try {
-    if (!reachesWithoutLink(cwd, OPSX_AGENTS_FILE)) return
-    isFile = lstatSync(abs).isFile()
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ENOENT' || code === 'ENOTDIR') return
-    if (unreadable === undefined) throw error
-    const message = isolatedWriteFailure(error)
-    if (message === undefined) throw error
-    unreadable.push({ path: OPSX_AGENTS_FILE, error: message })
-    return
-  }
-  if (!isFile) return
-  const cwdReal = realpathSync(cwd)
-  if (isOutsideProject(cwdReal, abs) || isInsideNestedCheckout(cwd, cwdReal, abs)) return
-  try {
-    out.set(OPSX_AGENTS_FILE, { relpath: OPSX_AGENTS_FILE, text: readFileSync(abs, 'utf8') })
-  } catch (error) {
-    if (unreadable === undefined) throw error
-    const message = isolatedWriteFailure(error)
-    if (message === undefined) throw error
-    unreadable.push({ path: OPSX_AGENTS_FILE, error: message })
-  }
-}
-
-/** A marker holds one tool id; anything else in that file is not the binary's. */
-const TARGET_MARKER_CONTENT = /^[a-z0-9][a-z0-9-]*\s*$/
-
-/**
- * The scanned files that are openspec leftovers. `isOpsxLeftover` decides each file alone; the
- * `.openspec-target` marker is the one file whose provenance is its path and shape, and it
- * names the owner of the binary's `openspec-*` skills, so it goes only once none of those
- * skills is left under the root for it to describe (one the user wrote stays, and keeps it).
- */
-export function opsxLeftoverFiles(
-  files: readonly { relpath: string; text: string }[],
-  table: readonly HarnessAdapter[] = HARNESS_TABLE,
-): { relpath: string; text: string }[] {
-  const hits = files.filter(
-    (f) => f.relpath !== OPSX_TARGET_MARKER && isOpsxLeftover(f.relpath, f.text, table),
-  )
-  const marker = files.find((f) => f.relpath === OPSX_TARGET_MARKER)
-  if (marker === undefined || !TARGET_MARKER_CONTENT.test(marker.text)) return hits
-  const removed = new Set(hits.map((f) => f.relpath))
-  const skillsLeft = files.some(
-    (f) =>
-      f.relpath.startsWith(`${OPSX_SHARED_SKILL_ROOT}/openspec-`) &&
-      f.relpath.split('/').at(-1) === SKILL_FILE &&
-      !removed.has(f.relpath),
-  )
-  return skillsLeft ? hits : [...hits, marker]
-}
-
 /** `table` is a test seam for rows the shipped table does not carry. */
 export function findOpsxFiles(
   cwd: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
-  unreadable?: FailedWrite[],
 ): OpsxFile[] {
   // cospec writes its own `cospec-*` skills to `.agents/skills` too; the two prefixes
   // cannot collide, and `isOpsxLeftover` excludes anything cospec authored.
-  return opsxLeftoverFiles(leftoverScanFiles(cwd, table, unreadable), table)
+  return opsxLeftoverFiles(leftoverScanFiles(cwd, table), table)
     .map(({ relpath }) => ({ relpath }))
     .toSorted((a, b) => a.relpath.localeCompare(b.relpath))
-}
-
-/**
- * Re-checks `isOutsideProject` right before every delete, independent of `leftoverScanFiles`'
- * own guard: removal must never trust the found-list alone to have stayed inside the project
- * (a defense-in-depth pairing with the walk-time check, not a replacement for it).
- * `table` is a test seam. A folder of a row's `legacyCommandPaths` directory entry goes once
- * nothing is left in it, as upstream's `settleLegacyCommandDir` does, never recursively:
- * whatever remains is the user's. A folder that is itself a link is never followed. A file or
- * folder that cannot be removed for a permission or a path type is handed to `onFailure` and
- * stays (without one, the error propagates); returns how many leftover files stayed so.
- */
-function removeOpsxFiles(
-  cwd: string,
-  files: OpsxFile[],
-  table: readonly HarnessAdapter[] = HARNESS_TABLE,
-  onFailure?: (path: string, error: unknown) => void,
-): number {
-  const cwdReal = realpathSync(cwd)
-  const dirs = new Set<string>()
-  const attempt = (path: string, op: () => void): boolean => {
-    try {
-      op()
-      return true
-    } catch (error) {
-      if (onFailure === undefined) throw error
-      onFailure(path, error)
-      return false
-    }
-  }
-  let kept = 0
-  for (const f of files) {
-    const abs = join(cwd, f.relpath)
-    if (
-      existsSync(abs) &&
-      !isOutsideProject(cwdReal, abs) &&
-      !isInsideNestedCheckout(cwd, cwdReal, abs) &&
-      // The one file of `openspec/` the binary deletes, and only without a link on the way.
-      (f.relpath !== OPSX_AGENTS_FILE || reachesWithoutLink(cwd, OPSX_AGENTS_FILE)) &&
-      !attempt(f.relpath, () => rmSync(abs))
-    ) {
-      kept++
-    }
-    // `openspec/` is the project's own folder, not one openspec created for this file.
-    if (f.relpath !== OPSX_AGENTS_FILE) dirs.add(join(abs, '..'))
-  }
-  // Prune now-empty containing dirs (openspec-* skill dirs, opsx command dir).
-  for (const dir of dirs) {
-    if (
-      existsSync(dir) &&
-      !isOutsideProject(cwdReal, dir) &&
-      !isInsideNestedCheckout(cwd, cwdReal, dir) &&
-      readdirSync(dir).length === 0
-    ) {
-      attempt(relative(cwd, dir), () => rmSync(dir, { recursive: true }))
-    }
-  }
-  for (const rel of legacyCommandDirs(table)) {
-    const abs = join(cwd, rel)
-    if (
-      existsSync(abs) &&
-      lstatSync(abs).isDirectory() &&
-      !isOutsideProject(cwdReal, abs) &&
-      !isInsideNestedCheckout(cwd, cwdReal, abs) &&
-      readdirSync(abs).length === 0
-    ) {
-      attempt(rel, () => rmdirSync(abs))
-    }
-  }
-  return kept
 }
 
 // --- receipt ----------------------------------------------------------------
@@ -914,6 +561,13 @@ export function receiptHintLines(
   const spelling = hintSpelling(row, delivery)
   return lines.map((line) => respellInvocationHint(line, row, skillById, spelling))
 }
+
+/** A leftover as `--json` reports it: where it is, and whether it is a file or a block. */
+const leftoverEntry = (l: Leftover): { path: string; scope: string; kind: string } => ({
+  path: l.path,
+  scope: l.scope,
+  kind: l.kind,
+})
 
 // --- command entrypoint -----------------------------------------------------
 
@@ -1048,11 +702,13 @@ export async function run(ctx: CommandContext): Promise<number> {
     }
   }
 
-  // Selecting a renamed tool is consent to leave its former root (`.windsurf`).
+  // Selecting a renamed tool is consent to leave its former root (`.windsurf`). The roots needing
+  // no consent were handled above, so each kept copy is reported once.
   moves.push(
     ...moveLegacyToolRoots(target, {
       timing: 'before-generation',
       toolIds: harnesses,
+      consentOnly: true,
       dryRun: false,
       onFailure: onMoveFailure,
     }),
@@ -1158,45 +814,129 @@ export async function run(ctx: CommandContext): Promise<number> {
   const cleanupBlocked = generation.writeFailed
 
   // Opsx detection / removal.
-  // A directory the scan cannot read is reported with the failed writes, unless a failed write
-  // under it already names it.
+  // A directory or file the scan cannot read is reported with the failed writes, unless a failed
+  // write already names it or a path under it.
   const unreadable: FailedWrite[] = []
-  // A pointer repo keeps its local files untouched: the binary skips its legacy cleanup there.
-  const opsx = integrationsOnly ? [] : findOpsxFiles(target, undefined, unreadable)
-  // The pre-opsx block in a root config file (CLAUDE.md, AGENTS.md, ...) is stripped under the
-  // same consent, and the file is never deleted, as the binary's cleanup never deletes it.
-  const legacyBlocks = integrationsOnly ? [] : findLegacyConfigBlocks(target, unreadable)
-  failed.push(...unreadable.filter((u) => !failed.some((f) => f.path.startsWith(`${u.path}/`))))
-  const opsxWanted = (opsx.length > 0 || legacyBlocks.length > 0) && (removeOpsx || yes)
-  const opsxRemoved = opsxWanted && !cleanupBlocked
-  const legacyStripped = new Set<string>()
-  // A leftover that cannot be removed or stripped stays and is listed; the rest still go, as the
-  // binary's cleanup collects each error and carries on.
-  const onCleanupFailure = failureRecorder(failed)
-  let opsxKept = 0
-  if (opsxRemoved) {
-    opsxKept = removeOpsxFiles(target, opsx, undefined, onCleanupFailure)
-    for (const relpath of stripLegacyConfigBlocks(target, legacyBlocks, onCleanupFailure)) {
-      legacyStripped.add(relpath)
+  // Every leftover this run knows of, in the order found, classified once: removable (release
+  // output at a path a release wrote) or kept, with the reason. A pointer repo keeps its local
+  // files untouched: the binary skips its legacy cleanup there. `emitted` is what this run wrote,
+  // so cospec's own output is never a leftover and a home file is removable only once the cospec
+  // file that replaces it exists.
+  const found: Leftover[] = []
+  const classification = classifyLeftovers(target, {
+    homeRows: harnesses,
+    emitted,
+    project: !integrationsOnly,
+    unreadable,
+    found,
+  })
+  failed.push(
+    ...unreadable.filter(
+      (u) => !failed.some((f) => f.path === u.path || f.path.startsWith(`${u.path}/`)),
+    ),
+  )
+  const opsxWanted = found.some((l) => l.scope === 'project') && (removeOpsx || yes)
+  // A read the scan before edit-aware cleanup ended the run on stops what that run never reached:
+  // a project one every removal, a home one the home files' (design U).
+  const { stopped } = classification
+  const opsxRemoved = opsxWanted && !cleanupBlocked && !stopped.project
+  const status = new Map<Leftover, LeftoverStatus>()
+  for (const l of classification.removable) status.set(l, { state: 'removable' })
+  for (const l of classification.kept) status.set(l, { state: 'kept', reason: l.reason })
+  // Every removal goes through the one deleter, which re-reads and re-proves each target right
+  // before it deletes. A leftover it keeps (changed since the scan) or finds gone is not deleted;
+  // one that fails (a refusal, a permission or path type) is listed and the rest still go, as the
+  // binary's cleanup collects each error and carries on. A removal that is not asked for, or that
+  // a failed setup blocks, never reaches it.
+  const apply = (leftover: Leftover, result: RemovalOutcome): void => {
+    if (result.outcome === 'failed') failed.push({ path: leftover.path, error: result.error })
+    status.set(
+      leftover,
+      result.outcome === 'kept'
+        ? { state: 'kept', reason: result.reason }
+        : { state: result.outcome === 'deleted' ? 'deleted' : result.outcome },
+    )
+  }
+  const settled = (scope: Leftover['scope'], kind: Leftover['kind']): Leftover[] =>
+    found.filter((x) => {
+      const at = status.get(x)?.state
+      return x.scope === scope && x.kind === kind && (at === 'deleted' || at === 'gone')
+    })
+  // The copies the legacy-root moves kept in place: deleting one prunes its legacy root once empty.
+  const legacyCopies = new Set(
+    legacyMoveEntries(moves)
+      .filter(isKeptInPlace)
+      .map((e) => e.path),
+  )
+  // The links kept legacy copies are reached through: no folder they lead to is pruned.
+  const keptLinks = classification.kept.flatMap((l) => (l.link === undefined ? [] : [l.link]))
+  const prune = (removed: readonly Leftover[], opts?: { commandDirs: boolean }): void => {
+    for (const dir of pruneLeftoverDirs(target, removed, { ...opts, legacyCopies, keptLinks })) {
+      failed.push({ path: dir.path, error: dir.error })
     }
   }
-  // Outside the project: only the explicit flag removes them, and only once this run wrote
-  // the skill that replaces each one.
-  const homeOpsx: HomeLeftover[] = [
-    ...findGlobalPromptLeftovers(harnesses),
-    ...homeSkillLeftovers(harnesses),
-  ].map((p) => {
-    const wanted = removeOpsx && !cleanupBlocked && emitted.has(p.replacement)
-    const removed = wanted && removeHomeSkillFile(p.path, onCleanupFailure)
-    return { path: p.path, replacement: p.replacement, removed }
-  })
+  if (opsxRemoved) {
+    // The ownership marker goes last: whether it is still needed depends on the skills removed
+    // before it, which the deleter reads from disk.
+    const removable = classification.removable.filter((x) => x.scope === 'project')
+    const files = removable.filter((x) => x.kind === 'file')
+    for (const l of [
+      ...files.filter((x) => x.path !== OPSX_TARGET_MARKER),
+      ...files.filter((x) => x.path === OPSX_TARGET_MARKER),
+    ]) {
+      apply(l, removeLeftover(target, l, { emitted }))
+    }
+    // Two names of one file (`CLAUDE.md -> AGENTS.md`) share one strip and its outcome.
+    const blocks = removable.filter((x) => x.kind === 'block')
+    const stripped = stripReleasedBlocks(
+      target,
+      blocks.map((l) => l.path),
+    )
+    for (const l of blocks) apply(l, stripped.get(l.path)!)
+    prune(settled('project', 'file'))
+  }
+  // Outside the project: only the explicit flag removes them, and only once this run wrote the
+  // skill that replaces each one (a file whose replacement is missing is kept, not removable).
+  if (removeOpsx && !cleanupBlocked && !stopped.home) {
+    for (const l of classification.removable.filter((x) => x.scope === 'home')) {
+      apply(l, removeLeftover(target, l, { emitted }))
+    }
+    // Each emptied `openspec-*` skill folder under the home skills dir goes too, never any other.
+    prune(settled('home', 'file'), { commandDirs: false })
+  }
+  const stateOf = (l: Leftover): LeftoverState | undefined => status.get(l)?.state
+  const deletedLeftovers = found.filter((l) => stateOf(l) === 'deleted')
   // The receipt says so when a failed tool kept this run from removing something it would have.
   const cleanupSkipped =
     cleanupBlocked &&
-    (opsxWanted ||
-      (removeOpsx && homeOpsx.some((h) => emitted.has(h.replacement))) ||
+    (found.some(
+      (l) => stateOf(l) === 'removable' && (l.scope === 'project' ? opsxWanted : removeOpsx),
+    ) ||
       generation.withheld.some((r) => r.outcome === 'removed') ||
       movesAnything(after.withheld))
+  // The receipt says so when an unreadable path kept this run from removing what it would have.
+  const scanSkipped =
+    !cleanupBlocked &&
+    found.some(
+      (l) =>
+        stateOf(l) === 'removable' &&
+        (l.scope === 'project' ? opsxWanted && stopped.project : removeOpsx && stopped.home),
+    )
+  // A copy a legacy move kept beside its replacement is a leftover too; once this run deleted it
+  // it is no longer "left in place", so the move's line counts only what is still on disk. The
+  // `migration` entries keep reporting what the moves did.
+  const goneCopies = new Set(
+    found
+      .filter((l) => l.scope === 'project' && ['deleted', 'gone'].includes(stateOf(l) ?? ''))
+      .map((l) => l.path),
+  )
+  const stillThere = (outcome: LegacyMoveEntry['outcome'], m: LegacyToolMove): number =>
+    m.entries.filter((e) => e.outcome === outcome && !goneCopies.has(e.path)).length
+  const receiptMoves = moves.map((m) => ({
+    ...m,
+    keptInPlace: stillThere('preserved-modified', m),
+    linkedInPlace: stillThere('preserved-linked', m),
+  }))
 
   if (flags.json) {
     process.stdout.write(
@@ -1237,12 +977,29 @@ export async function run(ctx: CommandContext): Promise<number> {
           },
           settings: settings ? { status: settings.status, added: settings.added } : null,
           opsx: {
-            found: [
-              ...opsx.map((o) => o.relpath),
-              ...legacyBlocks.map((b) => b.relpath),
-              ...homeOpsx.map((h) => ({ path: h.path, scope: 'home', removed: h.removed })),
-            ],
+            found: found.map((l) =>
+              l.scope === 'home'
+                ? { path: l.path, scope: 'home', removed: stateOf(l) === 'deleted' }
+                : l.path,
+            ),
             removed: opsxRemoved,
+            removable: found
+              .filter((l) => ['removable', 'deleted', 'failed'].includes(stateOf(l) ?? ''))
+              .map(leftoverEntry),
+            kept: found.flatMap((l) => {
+              const s = status.get(l)
+              if (s?.state !== 'kept') return []
+              const { error, link } = l as KeptLeftover
+              return [
+                {
+                  ...leftoverEntry(l),
+                  reason: s.reason,
+                  ...(error === undefined ? {} : { error }),
+                  ...(link === undefined ? {} : { link }),
+                },
+              ]
+            }),
+            deleted: deletedLeftovers.map(leftoverEntry),
           },
           notGitTree,
           files: results,
@@ -1263,20 +1020,18 @@ export async function run(ctx: CommandContext): Promise<number> {
     results,
     failed,
     migration,
-    moves,
+    moves: receiptMoves,
     configWritten,
     configSkipped,
     gate,
     settings,
-    opsx,
+    found,
+    status,
     opsxRemoved,
-    opsxKept,
     opsxWanted,
     cleanupSkipped,
     cleanupNote: cleanupLine(generation),
-    legacyBlocks,
-    legacyStripped,
-    homeOpsx,
+    scanSkipped,
     removeOpsx,
     projectMd: existsSync(join(target, 'openspec', 'project.md')),
     notGitTree,
@@ -1340,20 +1095,19 @@ interface ReceiptData {
   configSkipped?: string
   gate?: GateResult
   settings?: SettingsMergeResult
-  opsx: OpsxFile[]
+  /** Every leftover found, in the order found, and where each stands once the removals are done. */
+  found: readonly Leftover[]
+  status: ReadonlyMap<Leftover, LeftoverStatus>
   opsxRemoved: boolean
-  /** Leftovers the removal could not delete (listed under `Failed:`). */
-  opsxKept: number
-  /** The run was asked to remove the leftovers it found (`--remove-opsx` or `--yes`). */
+  /** The run was asked to remove the project leftovers it found (`--remove-opsx` or `--yes`). */
   opsxWanted: boolean
   /** A tool failed to set up, so a removal this run would have made was not (`generate`'s `writeFailed`). */
   cleanupSkipped: boolean
   /** The receipt line saying so: skipped before any removal, or stopped by a late manifest failure. */
   cleanupNote: string
-  /** Root config files holding a pre-opsx block, and those whose content the strip changed. */
-  legacyBlocks: LegacyConfigBlock[]
-  legacyStripped: ReadonlySet<string>
-  homeOpsx: HomeLeftover[]
+  /** A path the leftover scan could not read stopped a removal this run would have made (design U). */
+  scanSkipped: boolean
+  /** `--remove-opsx` was given: the only consent that covers files outside the project. */
   removeOpsx: boolean
   /** A legacy `openspec/project.md` still awaits migration into `config.yaml`. */
   projectMd: boolean
@@ -1467,74 +1221,20 @@ function printReceipt(target: string, d: ReceiptData): void {
     lines.push('')
     lines.push(d.cleanupNote)
   }
-
-  if (d.opsx.length > 0) {
+  if (d.scanSkipped) {
     lines.push('')
-    if (d.opsxRemoved) {
-      lines.push(`Removed ${d.opsx.length - d.opsxKept} leftover openspec (opsx) file(s).`)
-    } else {
-      lines.push(
-        `Found ${d.opsx.length} leftover openspec (opsx) file(s) — two propose commands confuse agents:`,
-      )
-      for (const o of d.opsx) lines.push(`  ${o.relpath}`)
-      if (!d.opsxWanted) {
-        lines.push(
-          'Re-run with --remove-opsx to delete them (only provably openspec-generated files).',
-        )
-        lines.push(
-          'These files will be deleted entirely. Back up any custom content before proceeding.',
-        )
-      }
-    }
+    lines.push(SCAN_SKIPPED_LINE)
   }
+
+  lines.push(...projectFileLines(d))
 
   if (d.projectMd) {
     lines.push('')
     lines.push(...PROJECT_MD_MIGRATION_HINT)
   }
 
-  if (d.legacyBlocks.length > 0) {
-    lines.push('')
-    if (d.opsxRemoved) {
-      for (const block of d.legacyBlocks) {
-        lines.push(
-          d.legacyStripped.has(block.relpath)
-            ? `Removed OpenSpec markers from ${block.relpath}`
-            : `Left ${block.relpath} unchanged: its OpenSpec markers share a line with other text.`,
-        )
-      }
-    } else {
-      lines.push(
-        `Found an OpenSpec block in ${d.legacyBlocks.length} project config file(s) — its instructions are superseded:`,
-      )
-      for (const block of d.legacyBlocks) lines.push(`  ${block.relpath}`)
-      if (!d.opsxWanted) {
-        lines.push(
-          'Re-run with --remove-opsx to strip each block (the rest of the file is kept, and no file is deleted).',
-        )
-      }
-    }
-  }
-
-  const homeRemoved = d.homeOpsx.filter((h) => h.removed)
-  const homeKept = d.homeOpsx.filter((h) => !h.removed)
-  if (homeRemoved.length > 0) {
-    lines.push('')
-    lines.push(`Removed ${homeRemoved.length} openspec file(s) outside this project:`)
-    for (const h of homeRemoved) lines.push(`  ${h.path}`)
-  }
-  if (homeKept.length > 0) {
-    lines.push('')
-    lines.push(`Found ${homeKept.length} openspec file(s) outside this project:`)
-    for (const h of homeKept) lines.push(`  ${h.path}`)
-    lines.push(
-      d.removeOpsx
-        ? d.cleanupSkipped
-          ? 'Kept: a file failed to write, so cleanup was skipped.'
-          : 'Kept: this run wrote no cospec skill to replace them.'
-        : 'Re-run with --remove-opsx to delete them (only the names openspec wrote there).',
-    )
-  }
+  lines.push(...blockLines(d))
+  lines.push(...homeLines(d))
 
   if (d.cloudLines.length > 0) {
     lines.push('')
@@ -1568,6 +1268,251 @@ function printReceipt(target: string, d: ReceiptData): void {
   }
 
   process.stdout.write(`${lines.join('\n')}\n`)
+}
+
+/** Why a root config file's block is kept: stripped in place, it would change under that link too. */
+const HARD_LINKED = 'it has another hard link, which may be outside the project'
+
+const SCAN_SKIPPED_LINE =
+  'Leftover cleanup skipped: a path listed under Failed: could not be read. Fix it, then run cospec init --remove-opsx again.'
+
+/**
+ * One listed leftover: its path, then why it could not be read, or the link that leads to it, when
+ * that is why it was kept.
+ */
+const leftoverLine = (l: Leftover): string => {
+  const { error, link } = l as KeptLeftover
+  if (error !== undefined) return `  ${l.path}  ${error}`
+  return link === undefined ? `  ${l.path}` : `  ${l.path}  (the link ${link} leads to it)`
+}
+
+/** What the re-run line promises: removal is never of an edited file. */
+const ONLY_RELEASE_OUTPUT = '(only files exactly as an OpenSpec release wrote them)'
+
+const stateIn = (d: ReceiptData, l: Leftover): LeftoverState | undefined => d.status.get(l)?.state
+
+const keptReason = (d: ReceiptData, l: Leftover): KeptReason | undefined => {
+  const s = d.status.get(l)
+  return s?.state === 'kept' ? s.reason : undefined
+}
+
+/** One blank line, then the group, when the group has any line. */
+const group = (...lines: string[]): string[] => (lines.length === 0 ? [] : ['', ...lines])
+
+/**
+ * The project files: the removable ones as found (no consent) or as removed (a count), then each
+ * reason a file was kept, which says why it stays and how to finish by hand. Kept files are listed
+ * whatever the consent; their header says whether `--remove-opsx` would have kept them too.
+ */
+function projectFileLines(d: ReceiptData): string[] {
+  const files = d.found.filter((l) => l.scope === 'project' && l.kind === 'file')
+  const lines: string[] = []
+  if (d.opsxRemoved) {
+    const deleted = files.filter((l) => stateIn(d, l) === 'deleted').length
+    if (deleted > 0) lines.push(...group(`Removed ${deleted} leftover openspec (opsx) file(s).`))
+  } else {
+    const removable = files.filter((l) => stateIn(d, l) === 'removable')
+    if (removable.length > 0) {
+      lines.push(
+        ...group(
+          `Found ${removable.length} leftover openspec (opsx) file(s) — two propose commands confuse agents:`,
+          ...removable.map((l) => `  ${l.path}`),
+          ...(d.opsxWanted
+            ? []
+            : [`Re-run with --remove-opsx to delete them ${ONLY_RELEASE_OUTPUT}.`]),
+        ),
+      )
+    }
+  }
+  const keptWith = (reason: KeptReason): Leftover[] =>
+    files.filter((l) => keptReason(d, l) === reason)
+  const kept = (
+    reason: KeptReason,
+    what: string,
+    closing: string,
+    // Without consent the header says the flag would keep them; with it they are simply kept.
+    always = false,
+  ): void => {
+    const paths = keptWith(reason)
+    if (paths.length === 0) return
+    const header =
+      d.opsxWanted || always
+        ? `Kept ${paths.length} openspec (opsx) file(s) ${what}:`
+        : `Found ${paths.length} openspec (opsx) file(s) ${what}; --remove-opsx keeps them:`
+    lines.push(...group(header, ...paths.map(leftoverLine), closing))
+  }
+  kept(
+    'edited',
+    `that differ from every file OpenSpec ${RECOGNIZED_RANGE} generated (likely edited)`,
+    'Move anything worth keeping into the matching cospec skill or command, then delete them by hand.',
+  )
+  kept(
+    'unrecognized-path',
+    'that match OpenSpec output at a path no OpenSpec release wrote (likely a copy)',
+    'Delete them by hand if you no longer need the copies.',
+  )
+  kept(
+    'skills-kept',
+    'that describe OpenSpec skills kept above',
+    'They go once those skills are gone.',
+  )
+  kept(
+    'changed-during-run',
+    'that changed while cospec init ran',
+    'Run cospec init --remove-opsx again to re-check them.',
+    true,
+  )
+  kept(
+    'unreadable',
+    'that cannot be read',
+    'Fix their permissions, then run cospec init again to check them.',
+  )
+  kept(
+    'link-target',
+    'that a link on their new path leads to',
+    'The tool reads them through that link, so deleting them would break it: replace the link with a copy of what it leads to first, then delete them by hand.',
+  )
+  return lines
+}
+
+/**
+ * The OpenSpec block in each root config file: stripped, or left byte-identical with the reason
+ * (the markers share a line with other text, the block differs from every block a release wrote,
+ * or the file changed during the run). Without a removal in this run, each block is listed, an
+ * edited one with the note that `--remove-opsx` keeps it.
+ */
+function blockLines(d: ReceiptData): string[] {
+  const unread = d.found.filter((l) => l.kind === 'block' && keptReason(d, l) === 'unreadable')
+  const unreadLines = group(
+    ...(unread.length === 0
+      ? []
+      : [
+          d.opsxWanted
+            ? `Left ${unread.length} project config file(s) unchanged that cannot be read to look for an OpenSpec block:`
+            : `Found ${unread.length} project config file(s) that cannot be read to look for an OpenSpec block; --remove-opsx leaves them unchanged:`,
+          ...unread.map(leftoverLine),
+          'Fix their permissions, then run cospec init again to check them.',
+        ]),
+  )
+  const blocks = d.found.filter(
+    (l) =>
+      l.kind === 'block' &&
+      stateIn(d, l) !== 'gone' &&
+      stateIn(d, l) !== 'failed' &&
+      keptReason(d, l) !== 'unreadable',
+  )
+  if (blocks.length === 0) return unreadLines
+  return [...blockGroup(d, blocks), ...unreadLines]
+}
+
+function blockGroup(d: ReceiptData, blocks: readonly Leftover[]): string[] {
+  if (d.opsxRemoved) {
+    return group(
+      ...blocks.flatMap((l) => {
+        const reason = keptReason(d, l)
+        if (reason === undefined) return [`Removed OpenSpec markers from ${l.path}`]
+        if (reason === 'edited') {
+          return [
+            `Left ${l.path} unchanged: its OpenSpec block differs from every block OpenSpec ` +
+              `${RECOGNIZED_RANGE} wrote (likely edited). Remove the block by hand.`,
+          ]
+        }
+        if (reason === 'changed-during-run') {
+          return [
+            `Left ${l.path} unchanged: it changed while cospec init ran. ` +
+              'Run cospec init --remove-opsx again to re-check it.',
+          ]
+        }
+        if (reason === 'hard-linked') {
+          return [`Left ${l.path} unchanged: ${HARD_LINKED}. Remove the block by hand.`]
+        }
+        return [`Left ${l.path} unchanged: its OpenSpec markers share a line with other text.`]
+      }),
+    )
+  }
+  return group(
+    `Found an OpenSpec block in ${blocks.length} project config file(s) — its instructions are superseded:`,
+    ...blocks.map((l) =>
+      keptReason(d, l) === 'edited'
+        ? `  ${l.path}  (its block differs from every block OpenSpec ${RECOGNIZED_RANGE} wrote, likely edited: --remove-opsx keeps it)`
+        : keptReason(d, l) === 'hard-linked'
+          ? `  ${l.path}  (${HARD_LINKED}: --remove-opsx keeps it)`
+          : `  ${l.path}`,
+    ),
+    ...(d.opsxWanted
+      ? []
+      : [
+          'Re-run with --remove-opsx to strip each block (the rest of the file is kept, and no file is deleted).',
+        ]),
+  )
+}
+
+/**
+ * The files outside the project (Codex's global prompts and a home-scoped row's skills): removed,
+ * found and removable once `--remove-opsx` is given and a cospec file replaces them, kept for lack
+ * of that replacement, or kept as edited, copied or changed during the run. Other projects may
+ * still use them, so a kept one is for the user to delete.
+ */
+function homeLines(d: ReceiptData): string[] {
+  const home = d.found.filter((l) => l.scope === 'home')
+  const lines: string[] = []
+  const list = (header: string, paths: readonly Leftover[], closing?: string): void => {
+    if (paths.length === 0) return
+    lines.push(
+      ...group(header, ...paths.map(leftoverLine), ...(closing === undefined ? [] : [closing])),
+    )
+  }
+  const removed = home.filter((l) => stateIn(d, l) === 'deleted')
+  list(`Removed ${removed.length} openspec file(s) outside this project:`, removed)
+  const removable = home.filter((l) => stateIn(d, l) === 'removable')
+  list(
+    `Found ${removable.length} openspec file(s) outside this project:`,
+    removable,
+    !d.removeOpsx
+      ? `Re-run with --remove-opsx to delete them ${ONLY_RELEASE_OUTPUT}.`
+      : d.scanSkipped && !d.cleanupSkipped
+        ? 'Kept: a path listed under Failed: could not be read, so cleanup was skipped.'
+        : 'Kept: a file failed to write, so cleanup was skipped.',
+  )
+  const keptWith = (reason: KeptReason): Leftover[] =>
+    home.filter((l) => keptReason(d, l) === reason)
+  const notReplaced = keptWith('not-replaced')
+  list(
+    `Found ${notReplaced.length} openspec file(s) outside this project:`,
+    notReplaced,
+    'Kept: this run wrote no cospec skill to replace them.',
+  )
+  const edited = keptWith('edited')
+  list(
+    d.removeOpsx
+      ? `Kept ${edited.length} openspec file(s) outside this project that differ from every file OpenSpec ${RECOGNIZED_RANGE} generated (likely edited):`
+      : `Found ${edited.length} openspec file(s) outside this project that differ from every file OpenSpec ${RECOGNIZED_RANGE} generated (likely edited); --remove-opsx keeps them:`,
+    edited,
+    'Other projects may still use them; delete them by hand once none does.',
+  )
+  const copies = keptWith('unrecognized-path')
+  list(
+    d.removeOpsx
+      ? `Kept ${copies.length} openspec file(s) outside this project that match OpenSpec output under a name no OpenSpec release wrote (likely a copy):`
+      : `Found ${copies.length} openspec file(s) outside this project that match OpenSpec output under a name no OpenSpec release wrote (likely a copy); --remove-opsx keeps them:`,
+    copies,
+    'Other projects may still use them; delete them by hand once none does.',
+  )
+  const changed = keptWith('changed-during-run')
+  list(
+    `Kept ${changed.length} openspec file(s) outside this project that changed while cospec init ran:`,
+    changed,
+    'Run cospec init --remove-opsx again to re-check them.',
+  )
+  const unread = keptWith('unreadable')
+  list(
+    d.removeOpsx
+      ? `Kept ${unread.length} openspec file(s) outside this project that cannot be read:`
+      : `Found ${unread.length} openspec file(s) outside this project that cannot be read; --remove-opsx keeps them:`,
+    unread,
+    'Fix their permissions, then run cospec init again to check them.',
+  )
+  return lines
 }
 
 function indent(text: string): string {

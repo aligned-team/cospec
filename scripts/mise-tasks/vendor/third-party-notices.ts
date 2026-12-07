@@ -144,6 +144,11 @@ never edit it by hand.
 
 ${pkgs.length} packages are covered (the full declared production closure of the
 pinned openspec; a superset of what the minified bundle retains).
+
+The binaries also carry openspec's released-output fingerprint table
+(\`apps/cli/src/harness/released-fingerprints.ts\`, generated from the pinned
+openspec's own table); it is part of \`@fission-ai/openspec\` and covered by that
+package's notice below.
 `
   const sections = pkgs.map(
     (p) => `## ${p.name}@${p.version} — ${p.license}\n\n\`\`\`\n${p.notice}\n\`\`\``,

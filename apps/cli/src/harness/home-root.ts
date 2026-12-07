@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 
 import { splitFrontmatter } from '../core/managed-files.ts'
 import { type HarnessAdapter, SKILL_FILE, skillsRoot } from './adapters.ts'
-import { OPENSPEC_SKILL_DIRS } from './legacy-skills.ts'
+import { OPENSPEC_SKILL_DIRS } from './released-output.ts'
 import { readWorkflowManifest } from './render.ts'
 
 /**
@@ -29,6 +29,10 @@ export function homeSkillsDir(row: HarnessAdapter): string | undefined {
  * cospec's own skills or one of OpenSpec's, by its frontmatter `metadata.author`, never by name
  * alone. The pinned binary's `getAvailableTools` tests only that the skill file exists; a user's
  * skill that happens to share the name is not evidence here.
+ *
+ * A skill it cannot read propagates: `init` and `update` ask this before they write anything, so
+ * answering would let them write what they never wrote before (edit-aware-leftover-cleanup,
+ * design U). Reporting an unreadable skill here is the unreadable-managed-files change's.
  */
 export function hasHomeSkillEvidence(
   row: HarnessAdapter,

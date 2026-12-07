@@ -65,6 +65,16 @@ function heavy(modules: readonly string[], ownCommand: string): string[] {
   )
 }
 
+// The released-output table (about 114 KB of source, change edit-aware-leftover-cleanup T2) is
+// loaded only when a leftover is classified. `heavy` already rejects any `src/harness/` module but
+// `adapters.ts`; these name the table's modules explicitly so moving them out of `src/harness/`
+// cannot slip past that rule.
+const RELEASED_TABLE_MODULES = [
+  'src/harness/released-fingerprints.ts',
+  'src/harness/released-fingerprints-pinned.ts',
+  'src/harness/released-output.ts',
+]
+
 describe('__complete loads only what completion needs', () => {
   test('the entry point loads no renderer, rule or telemetry module before dispatch', () => {
     const { modules } = closure('src/index.ts')
@@ -84,6 +94,24 @@ describe('__complete loads only what completion needs', () => {
     for (const entry of ['src/index.ts', 'src/commands/complete.ts'])
       expect(closure(entry).modules).not.toContain('src/core/git-origin.ts')
     expect(closure('src/commands/complete.ts').modules).toContain('src/core/root.ts')
+  })
+
+  test('the entry point does not load the released-output table', () => {
+    const { modules } = closure('src/index.ts')
+    for (const table of RELEASED_TABLE_MODULES) expect(modules).not.toContain(table)
+  })
+
+  test('complete.ts does not load the released-output table', () => {
+    const { modules } = closure('src/commands/complete.ts')
+    for (const table of RELEASED_TABLE_MODULES) expect(modules).not.toContain(table)
+  })
+
+  test('the generated table modules exist where the assertions above look for them', () => {
+    // Guards those assertions against passing vacuously: were a generated module renamed or
+    // moved, it would be absent from every closure and they would hold for the wrong reason.
+    for (const module of RELEASED_TABLE_MODULES.slice(0, 2)) {
+      expect(existsSync(join(APP, module))).toBe(true)
+    }
   })
 
   test('the packages it loads are the parsers it reads with, never a network or telemetry client', () => {

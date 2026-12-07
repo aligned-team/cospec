@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { harnessMarkdownFiles, run as doctorRun } from '../../../src/commands/doctor.ts'
 import { run as initRun } from '../../../src/commands/init.ts'
+import { releasedOpsx, stampedAs } from '../../fixtures/released-leftovers.ts'
 import { withEmptyMachineState } from '../../fixtures/support.ts'
 import { captureAsync, cleanup, ctx, makeRepo, managedMarkdown } from './helpers.ts'
 
@@ -295,14 +296,15 @@ describe('cospec doctor (DESIGN §2.3)', () => {
 
   // `generatedBy` here is an arbitrary openspec version, not cospec's pin: the
   // detector matches the SHAPE (`author: openspec` + a bare semver), and the
-  // `.agents/` case below deliberately uses a different one.
+  // `.agents/` case below deliberately uses a different one. The files are the pinned
+  // binary's own skills, stamped as those releases stamped them.
   test('a leftover opsx file is a WARNING', async () => {
     await seed(dir)
     const skill = join(dir, '.claude/skills/openspec-apply-change')
     mkdirSync(skill, { recursive: true })
     writeFileSync(
       join(skill, 'SKILL.md'),
-      '---\nname: openspec-apply-change\nmetadata:\n  author: openspec\n  generatedBy: "1.5.0"\n---\nbody\n',
+      stampedAs(releasedOpsx('.claude/skills/openspec-apply-change/SKILL.md'), '1.5.0'),
     )
     const { code, findings } = await doctorJson(dir)
     expect(code).toBe(0)
@@ -315,7 +317,7 @@ describe('cospec doctor (DESIGN §2.3)', () => {
     mkdirSync(skill, { recursive: true })
     writeFileSync(
       join(skill, 'SKILL.md'),
-      '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "1.11.0"\n---\nbody\n',
+      stampedAs(releasedOpsx('.agents/skills/openspec-propose/SKILL.md'), '1.11.0'),
     )
     const { findings } = await doctorJson(dir)
     const opsx = findings.filter((f) => f.check === 'opsx-leftover')

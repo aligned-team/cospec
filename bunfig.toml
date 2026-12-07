@@ -78,6 +78,16 @@ ignorePatterns = [
   # `renderHarnessFiles`'s own output is their formatting authority; reflowing
   # them would make a committed golden diverge from what the code emits.
   "__golden__/",
+  # Released-output corpus (leftover cleanup): upstream's own release bytes and a
+  # real release's captured tree, compared byte for byte. Formatting them would
+  # change the very bytes the tests treat as "unedited release output".
+  "apps/cli/test/fixtures/released-output/",
+  "apps/cli/test/fixtures/released-corpus/",
+  # The vanilla-openspec fixture's leftover skills and commands are the pinned binary's own
+  # `init` output, kept byte for byte so they count as unedited release output.
+  "apps/cli/test/fixtures/vanilla-openspec/.agents/",
+  "apps/cli/test/fixtures/vanilla-openspec/.claude/",
+  "apps/cli/test/fixtures/released-opsx/",
 ]
 
 [fmt.sortImports]

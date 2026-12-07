@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 
 import { adapterFor, commandPath } from '../../src/harness/adapters.ts'
+import { releasedBlock } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec } from '../fixtures/support.ts'
 import {
   ALL_IDS,
@@ -357,10 +358,7 @@ describe('doctor: the global profile and the installed set', () => {
   test('a root config file holding an OpenSpec block is an opsx-leftover', async () => {
     const s = sandbox()
     expect((await initIn(s)).exitCode).toBe(0)
-    writeFileSync(
-      join(s.project, 'CLAUDE.md'),
-      '# Notes\n\n<!-- OPENSPEC:START -->\nOpenSpec instructions\n<!-- OPENSPEC:END -->\n',
-    )
+    writeFileSync(join(s.project, 'CLAUDE.md'), `# Notes\n\n${releasedBlock()}\n`)
     const findings = (await doctorFindings(s)).filter((f) => f.check === 'opsx-leftover')
     expect(findings.map((f) => f.message).join('\n')).toContain('CLAUDE.md')
     expect(findings.every((f) => f.level === 'WARNING')).toBe(true)

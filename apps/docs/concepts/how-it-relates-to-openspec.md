@@ -232,6 +232,58 @@ the details. See
 [OpenSpec's tracking issue](https://github.com/Fission-AI/OpenSpec/issues/2022).
 It is recorded as a named exception below.
 
+## Cleaning up OpenSpec's own files
+
+OpenSpec 1.17.0 deletes the files its earlier releases generated, but only the
+ones that are byte-for-byte what a release wrote, judged against a table of
+fingerprints it ships. cospec uses the same evidence, copied from the pinned
+package into a generated module that `mise run vendor:openspec` refreshes on
+each pin bump, with the same normalisation (one BOM, CRLF, the `generatedBy`
+stamp). It applies it more conservatively, because cospec never cleans up
+unasked. The rule itself, and what is kept and why, is on
+[Harness setup](/guide/harness-setup#what-remove-opsx-removes-and-keeps); the
+differences from OpenSpec's cleanup are:
+
+- **Consent.** `cospec init` and `cospec update` never delete an OpenSpec file,
+  apart from the
+  [legacy tool-root moves](/guide/harness-setup#legacy-tool-roots), which drop a
+  legacy copy identical to the one already in the new root.
+  `cospec init --remove-opsx` does, and asks no question; OpenSpec's `update`
+  cleans up on its own, and its `--force` or a yes overrides its own checks.
+- **Per file, not all or nothing.** OpenSpec's unasked cleanup leaves everything
+  when one file is edited. cospec removes each unedited file and keeps each
+  edited one, and no flag deletes an edited file, `--force` included.
+- **No regenerating over an edit.** Off a terminal, OpenSpec's `update` moves
+  its `.windsurf/` and `.kimi/` files into `.devin/` and `.kimi-code/` when no
+  copy is there yet, then regenerates them, so an edit to one of them is lost.
+  cospec never regenerates OpenSpec's files: an edited one stays, byte for byte,
+  and is listed as `edited`.
+- **Links at the new path.** When the copy at a legacy file's new path holds the
+  same bytes but is a link, OpenSpec drops the legacy copy; cospec keeps it and
+  says the copy in the new folder is a link (`preserved-linked`). A legacy copy
+  that a link on its new path leads back to (the file, a folder above it, or the
+  tool root) is kept under `--remove-opsx` too (`link-target`), byte for byte,
+  where OpenSpec rewrites it through the link.
+- **A released path is required.** An unedited copy under another name is kept
+  as `unrecognized-path`.
+- **Pre-opsx commands need their markers.** OpenSpec checks the
+  `<!-- OPENSPEC:START -->` pair only for directory-scoped legacy command paths
+  and removes a file at an exact legacy name (Cline's and Qwen Code's
+  `openspec-proposal.md`, `openspec-apply.md`, `openspec-archive.md`, among
+  others) without it, markers or not, under its forced cleanup. cospec requires
+  the markers and an unedited file at every pre-opsx command path.
+- **No sweep preconditions.** OpenSpec's all-or-nothing rule and its checks that
+  the replacement exists first are not ported; cospec's consent and per-file
+  rule stand in for them.
+- **Old-release legacy copies.** A copy a legacy-root move kept in `.kimi/` or
+  `.windsurf/` is a leftover, deleted only under `--remove-opsx`.
+- **Strict UTF-8.** A file that is not valid UTF-8 is never recognised as
+  released, where OpenSpec decodes it leniently.
+- **Hard links.** OpenSpec strips a root config file's block in place, which
+  changes the file under every hard link it has; cospec keeps a file with a hard
+  link under another name, which may be outside the project, and lists it as
+  `hard-linked`.
+
 ## Named exceptions
 
 "Every capability has a counterpart" is a checked claim, not a promise: a

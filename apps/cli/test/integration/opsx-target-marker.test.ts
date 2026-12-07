@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { findOpsxFiles } from '../../src/commands/init.ts'
+import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -16,15 +17,8 @@ import '../../src/commands/doctor.ts'
 afterAll(cleanupAll)
 
 const MARKER = '.agents/skills/.openspec-target'
-const OPENSPEC_SKILL = `---
-name: openspec-propose
-metadata:
-  author: openspec
-  generatedBy: "1.13.1"
----
-
-Run \`openspec list --json\` first.
-`
+// The pinned binary's own Codex skill, byte for byte.
+const OPENSPEC_SKILL = releasedOpsx('.agents/skills/openspec-propose/SKILL.md')
 const USER_SKILL = '---\nname: openspec-mine\n---\n\nMy own skill.\n'
 
 function write(dir: string, rel: string, text: string): void {

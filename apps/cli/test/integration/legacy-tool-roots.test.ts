@@ -7,10 +7,13 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import {
   cpSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,6 +24,7 @@ import {
   CAPTURE_GLOBAL_CONFIG,
 } from '../contract/support/upstream-init-capture.ts'
 import { oracleSpawn } from '../contract/support/upstream-oracle.ts'
+import { corpusFile, releasedCodexPrompt, releasedOpsx } from '../fixtures/released-leftovers.ts'
 import {
   cleanupAll,
   cospec,
@@ -31,6 +35,7 @@ import {
 } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
+import '../../src/commands/doctor.ts'
 import '../../src/commands/init.ts'
 import '../../src/commands/update.ts'
 
@@ -300,6 +305,430 @@ describe('legacy tool roots move on update', () => {
   }, 120_000)
 })
 
+describe('a legacy copy the move kept is a leftover at a released path (R2)', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const DEST = '.kimi-code/skills/openspec-propose/SKILL.md'
+  const LEFT = 'Left 1 file in .kimi/ that differs from the copy in .kimi-code/.'
+
+  interface RunDoc extends InitDoc {
+    failed: unknown[]
+    opsx: {
+      found: unknown[]
+      removed: boolean
+      removable: { path: string }[]
+      kept: { path: string; reason: string; scope: string; kind: string }[]
+      deleted: { path: string }[]
+    }
+  }
+
+  /**
+   * A project cospec set up for kimi, where an older release's copy of the propose skill sits
+   * under `.kimi/` and the destination holds a different file, so the move keeps both.
+   */
+  async function keptCopy(edit = false): Promise<Repo> {
+    const upstream = await upstreamInit('kimi')
+    const repo = freshRepo()
+    expect(
+      (await cospec(['init', '--harness', 'kimi', '--no-gate'], { cwd: repo.dir, env: repo.env }))
+        .exitCode,
+    ).toBe(0)
+    mkdirSync(dirname(join(repo.dir, COPY)), { recursive: true })
+    const bytes = readFileSync(join(upstream, DEST), 'utf8')
+    writeFileSync(join(repo.dir, COPY), edit ? `${bytes}\nMy own step.\n` : bytes)
+    mkdirSync(dirname(join(repo.dir, DEST)), { recursive: true })
+    writeFileSync(join(repo.dir, DEST), '# customised\n')
+    return repo
+  }
+
+  const run = (repo: Repo, ...flags: string[]) =>
+    cospec(['init', '--harness', 'kimi', '--no-gate', ...flags], { cwd: repo.dir, env: repo.env })
+
+  test('without consent the copy stays, is listed as removable, and the Left line counts it', async () => {
+    const repo = await keptCopy()
+
+    const json = await run(repo, '--json')
+    expect(json.exitCode).toBe(0)
+    const doc = JSON.parse(json.stdout) as RunDoc
+    expect(doc.migration).toContainEqual({ path: COPY, outcome: 'preserved-modified', to: DEST })
+    expect(doc.opsx.removable.map((r) => r.path)).toContain(COPY)
+    expect(doc.opsx.deleted).toEqual([])
+    expect(existsSync(join(repo.dir, COPY))).toBe(true)
+
+    const text = await run(repo)
+    expect(text.stdout).toContain(LEFT)
+    expect(existsSync(join(repo.dir, COPY))).toBe(true)
+  }, 120_000)
+
+  test('with consent it is deleted and reported deleted, migration still says it was kept, no Left line, .kimi goes', async () => {
+    const repo = await keptCopy()
+
+    const json = await run(repo, '--json', '--remove-opsx')
+    expect(json.exitCode).toBe(0)
+    const doc = JSON.parse(json.stdout) as RunDoc
+    expect(doc.migration).toContainEqual({ path: COPY, outcome: 'preserved-modified', to: DEST })
+    expect(doc.opsx.deleted.map((d) => d.path)).toContain(COPY)
+    expect(doc.failed).toEqual([])
+    expect(existsSync(join(repo.dir, '.kimi'))).toBe(false)
+    // The destination is the user's file with nothing of OpenSpec's in it: untouched.
+    expect(readFileSync(join(repo.dir, DEST), 'utf8')).toBe('# customised\n')
+
+    const again = await keptCopy()
+    const text = await run(again, '--remove-opsx')
+    expect(text.stdout).not.toContain('Left 1 file')
+    expect(text.stdout).not.toContain(LEFT)
+    expect(existsSync(join(again.dir, '.kimi'))).toBe(false)
+  }, 120_000)
+
+  test('an edited copy is kept and still counted as left in place', async () => {
+    const repo = await keptCopy(true)
+    const before = readFileSync(join(repo.dir, COPY), 'utf8')
+
+    const json = await run(repo, '--json', '--remove-opsx')
+    expect(json.exitCode).toBe(0)
+    const doc = JSON.parse(json.stdout) as RunDoc
+    expect(doc.opsx.kept).toContainEqual({
+      path: COPY,
+      reason: 'edited',
+      scope: 'project',
+      kind: 'file',
+    })
+    expect(doc.opsx.deleted.map((d) => d.path)).not.toContain(COPY)
+    expect(readFileSync(join(repo.dir, COPY), 'utf8')).toBe(before)
+
+    const text = await run(repo, '--remove-opsx')
+    expect(text.stdout).toContain(LEFT)
+  }, 120_000)
+
+  test('update --check and --dry-run say what they said before: the copy is reported, nothing is written', async () => {
+    const repo = await keptCopy()
+    const before = files(repo.dir)
+
+    const check = await cospec(['update', '--check'], { cwd: repo.dir, env: repo.env })
+    expect(check.exitCode).toBe(0)
+    expect(check.stdout).toContain('cospec update --check: no drift\n')
+    expect(check.stdout).toContain(
+      `${LEFT} Nothing was overwritten — compare the two and delete the .kimi/ copy once you have kept anything you customized.\n`,
+    )
+    const dry = await cospec(['update', '--dry-run'], { cwd: repo.dir, env: repo.env })
+    expect(dry.exitCode).toBe(0)
+    expect(dry.stdout).toContain('No changes: managed files are up to date.\n')
+    expect(files(repo.dir)).toEqual(before)
+  }, 120_000)
+})
+
+// A legacy tool root goes only after a copy its move kept is deleted under it (design R4). The
+// pinned binary deletes OpenSpec 0.23.0's pre-opsx commands under `.windsurf/workflows/` and
+// `.agent/workflows/` and leaves `.windsurf/` in place, as cospec before edit-aware cleanup did.
+test('pre-opsx commands deleted under .windsurf and .agent leave both roots, emptied folders go', async () => {
+  const repo = freshRepo()
+  const commands = [
+    '.windsurf/workflows/openspec-apply.md',
+    '.windsurf/workflows/openspec-archive.md',
+    '.windsurf/workflows/openspec-proposal.md',
+    '.agent/workflows/openspec-apply.md',
+    '.agent/workflows/openspec-archive.md',
+    '.agent/workflows/openspec-proposal.md',
+  ]
+  for (const rel of commands) {
+    mkdirSync(dirname(join(repo.dir, rel)), { recursive: true })
+    writeFileSync(join(repo.dir, rel), corpusFile(rel))
+  }
+  const run = await cospec(
+    ['init', '--harness', 'claude', '--no-gate', '--remove-opsx', '--json'],
+    {
+      cwd: repo.dir,
+      env: repo.env,
+    },
+  )
+  expect({ exit: run.exitCode, stderr: run.stderr }).toEqual({ exit: 0, stderr: '' })
+  const doc = JSON.parse(run.stdout) as { opsx: { deleted: { path: string }[] } }
+  expect(doc.opsx.deleted.map((d) => d.path).toSorted()).toEqual(commands.toSorted())
+  for (const root of ['.windsurf', '.agent']) {
+    expect([root, existsSync(join(repo.dir, root, 'workflows'))]).toEqual([root, false])
+    expect([root, lstatSync(join(repo.dir, root)).isDirectory()]).toEqual([root, true])
+  }
+}, 120_000)
+
+const update = (repo: Repo, ...flags: string[]) =>
+  cospec(['update', ...flags], { cwd: repo.dir, env: repo.env })
+
+// The same bytes at the destination, which is a link. The deleter never drops the copy then
+// (design R2), so the move reports it kept for that reason, in a plan as in a run: `update`'s line
+// and `migration` outcome say the copy in the new folder is a link, never that the two differ, and
+// `update --check` stays green after `update`. The pinned binary drops it, and so did cospec before
+// edit-aware cleanup (`removed`). A link that leads back to the legacy copy moves nothing, and
+// `--remove-opsx` keeps that copy too: deleting it would leave the link dangling.
+describe.skipIf(process.platform === 'win32')('a legacy copy whose replacement is a link', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const DEST = '.kimi-code/skills/openspec-propose/SKILL.md'
+  const BYTES = releasedOpsx('.claude/skills/openspec-propose/SKILL.md')
+  const LINKED =
+    'Left 1 file in .kimi/ whose copy in .kimi-code/ is a link, so it was not deleted. ' +
+    'Check where the link leads, then delete the .kimi/ copy by hand.\n'
+
+  async function linked(kind: 'symlink' | 'hard link' | 'link back'): Promise<Repo> {
+    const repo = freshRepo()
+    expect(
+      (await cospec(['init', '--harness', 'kimi', '--no-gate'], { cwd: repo.dir, env: repo.env }))
+        .exitCode,
+    ).toBe(0)
+    mkdirSync(dirname(join(repo.dir, COPY)), { recursive: true })
+    writeFileSync(join(repo.dir, COPY), BYTES)
+    mkdirSync(dirname(join(repo.dir, DEST)), { recursive: true })
+    rmSync(join(repo.dir, DEST), { force: true })
+    if (kind === 'symlink') {
+      mkdirSync(join(repo.dir, 'docs'), { recursive: true })
+      writeFileSync(join(repo.dir, 'docs/propose.md'), BYTES)
+      symlinkSync(join(repo.dir, 'docs/propose.md'), join(repo.dir, DEST))
+    } else if (kind === 'hard link') linkSync(join(repo.dir, COPY), join(repo.dir, DEST))
+    else symlinkSync(join(repo.dir, COPY), join(repo.dir, DEST))
+    return repo
+  }
+
+  for (const kind of ['symlink', 'hard link'] as const) {
+    test(`a ${kind} to identical bytes: kept, reported as a link, and --check stays green`, async () => {
+      const repo = await linked(kind)
+      const check = await update(repo, '--check')
+      expect({ exit: check.exitCode, stderr: check.stderr }).toEqual({ exit: 0, stderr: '' })
+      expect(check.stdout).toContain(LINKED)
+      expect(check.stdout).not.toContain('Would migrate')
+      expect(check.stdout).not.toContain('differs')
+
+      const text = await update(repo)
+      expect(text.exitCode).toBe(0)
+      expect(text.stdout).toContain(LINKED)
+      expect(text.stdout).not.toContain('differs')
+      const json = await update(repo, '--json')
+      expect(json.exitCode).toBe(0)
+      const doc = JSON.parse(json.stdout) as { migration: MoveEntry[] }
+      expect(doc.migration.filter((m) => m.path === COPY)).toEqual([
+        { path: COPY, outcome: 'preserved-linked', to: DEST },
+      ])
+      expect(readFileSync(join(repo.dir, COPY), 'utf8')).toBe(BYTES)
+      expect(readFileSync(join(repo.dir, DEST), 'utf8')).toBe(BYTES)
+
+      const after = await update(repo, '--check')
+      expect(after.exitCode).toBe(0)
+      expect(after.stdout).toContain(LINKED)
+    }, 120_000)
+  }
+
+  test('a link back to the legacy copy: nothing moves, and --remove-opsx keeps the copy', async () => {
+    const repo = await linked('link back')
+    const text = await update(repo)
+    expect(text.exitCode).toBe(0)
+    expect(text.stdout).not.toContain('.kimi/')
+
+    const json = await cospec(
+      ['init', '--harness', 'kimi', '--no-gate', '--remove-opsx', '--json'],
+      { cwd: repo.dir, env: repo.env },
+    )
+    expect({ exit: json.exitCode, stderr: json.stderr }).toEqual({ exit: 0, stderr: '' })
+    const doc = JSON.parse(json.stdout) as {
+      migration: MoveEntry[]
+      opsx: { kept: { path: string; reason: string; link?: string }[]; deleted: { path: string }[] }
+    }
+    expect(doc.migration.filter((m) => m.path === COPY)).toEqual([])
+    expect(doc.opsx.kept.filter((k) => k.path === COPY)).toEqual([
+      expect.objectContaining({ path: COPY, reason: 'link-target', link: DEST }),
+    ])
+    expect(doc.opsx.deleted.map((d) => d.path)).not.toContain(COPY)
+    expect(lstatSync(join(repo.dir, DEST)).isSymbolicLink()).toBe(true)
+    expect(readFileSync(join(repo.dir, DEST), 'utf8')).toBe(BYTES)
+
+    const receipt = await cospec(['init', '--harness', 'kimi', '--no-gate', '--remove-opsx'], {
+      cwd: repo.dir,
+      env: repo.env,
+    })
+    expect(receipt.stdout).toContain(
+      `Kept 1 openspec (opsx) file(s) that a link on their new path leads to:\n  ${COPY}  (the link ${DEST} leads to it)\n`,
+    )
+    const doctor = await cospec(['doctor', '--json'], { cwd: repo.dir, env: repo.env })
+    const findings = (
+      JSON.parse(doctor.stdout) as { findings: { check: string; message: string }[] }
+    ).findings.filter((f) => f.message.includes(COPY))
+    expect(findings).toEqual([
+      expect.objectContaining({
+        check: 'opsx-leftover-kept',
+        message: `openspec (opsx) file the link ${DEST} leads to: ${COPY}`,
+      }),
+    ])
+    expect(readFileSync(join(repo.dir, COPY), 'utf8')).toBe(BYTES)
+  }, 120_000)
+})
+
+// A link back from a folder on the new path, or from the tool root itself, under each of the four
+// legacy roots. The tool reads the legacy copy through it, so no command deletes the copy under
+// either of its names, and the link still resolves afterwards. The pinned binary's `update` keeps
+// the copy in each of these shapes too (its move sees one file under two names, and its sweep
+// never reads through a link); cospec before this fix deleted it under `--remove-opsx`.
+describe.skipIf(process.platform === 'win32')('a legacy copy a folder link leads back to', () => {
+  const SKILL = 'skills/openspec-propose/SKILL.md'
+  const BYTES = releasedOpsx('.claude/skills/openspec-propose/SKILL.md')
+  const ROOTS = [
+    { from: '.kimi', to: '.kimi-code', harness: 'kimi' },
+    { from: '.windsurf', to: '.devin', harness: 'devin' },
+    { from: '.codex', to: '.agents', harness: 'codex' },
+    { from: '.agent', to: '.agents', harness: 'antigravity' },
+  ]
+  // Where the link stands, under the new root: the skill's folder, `skills/`, the root itself.
+  const SHAPES = [
+    { shape: 'skill folder', at: 'skills/openspec-propose' },
+    { shape: 'skills/ folder', at: 'skills' },
+    { shape: 'tool root', at: '' },
+  ]
+
+  interface Kept {
+    path: string
+    reason: string
+    link?: string
+  }
+
+  for (const { from, to, harness } of ROOTS) {
+    for (const { shape, at } of SHAPES) {
+      const copy = `${from}/${SKILL}`
+      const dest = `${to}/${SKILL}`
+      const link = at === '' ? to : `${to}/${at}`
+      // The scan reads the destination's own name too when the link is a root it walks.
+      const names = at === '' || (to === '.agents' && at === 'skills') ? [dest, copy] : [copy]
+
+      test(`${from}, a ${shape} link: kept by init with and without --remove-opsx, update and doctor`, async () => {
+        const repo = freshRepo()
+        const run = (...args: string[]) => cospec(args, { cwd: repo.dir, env: repo.env })
+        expect((await run('init', '--harness', harness, '--no-gate')).exitCode).toBe(0)
+        mkdirSync(dirname(join(repo.dir, copy)), { recursive: true })
+        writeFileSync(join(repo.dir, copy), BYTES)
+        // What cospec wrote under the new path moves behind the link, into the legacy root.
+        const linkAbs = join(repo.dir, link)
+        const target = join(repo.dir, at === '' ? from : `${from}/${at}`)
+        if (existsSync(linkAbs)) {
+          cpSync(linkAbs, target, { recursive: true, force: false, errorOnExist: false })
+          rmSync(linkAbs, { recursive: true })
+        }
+        mkdirSync(dirname(linkAbs), { recursive: true })
+        symlinkSync(target, linkAbs)
+        const intact = (): void => {
+          expect(readFileSync(join(repo.dir, copy), 'utf8')).toBe(BYTES)
+          expect(readFileSync(join(repo.dir, dest), 'utf8')).toBe(BYTES)
+          expect(lstatSync(linkAbs).isSymbolicLink()).toBe(true)
+        }
+        const line = (name: string): string => `  ${name}  (the link ${link} leads to it)\n`
+
+        for (const consent of [[], ['--remove-opsx']]) {
+          const json = await run('init', '--harness', harness, '--no-gate', ...consent, '--json')
+          expect({ exit: json.exitCode, stderr: json.stderr }).toEqual({ exit: 0, stderr: '' })
+          const doc = JSON.parse(json.stdout) as {
+            failed: unknown[]
+            migration: MoveEntry[]
+            opsx: { kept: Kept[]; removable: { path: string }[]; deleted: { path: string }[] }
+          }
+          expect(doc.failed).toEqual([])
+          expect(doc.migration.filter((m) => m.path === copy)).toEqual([])
+          const mine = (l: { path: string }) => l.path === copy || l.path === dest
+          expect(
+            doc.opsx.kept
+              .filter(mine)
+              .map(({ path, reason, link: via }) => [path, reason, via])
+              .toSorted(),
+          ).toEqual(names.map((name) => [name, 'link-target', link]).toSorted())
+          expect(doc.opsx.removable.filter(mine)).toEqual([])
+          expect(doc.opsx.deleted.filter(mine)).toEqual([])
+          intact()
+
+          const text = await run('init', '--harness', harness, '--no-gate', ...consent)
+          expect(text.exitCode).toBe(0)
+          for (const name of names) expect(text.stdout).toContain(line(name))
+          intact()
+        }
+
+        for (const flags of [[], ['--json']]) {
+          const updated = await run('update', ...flags)
+          expect(updated.exitCode).toBe(0)
+          expect(updated.stdout).not.toContain(copy)
+          intact()
+        }
+
+        const doctor = await run('doctor', '--json')
+        const findings = (
+          JSON.parse(doctor.stdout) as { findings: { check: string; message: string }[] }
+        ).findings.filter((f) => names.some((name) => f.message.endsWith(` ${name}`)))
+        expect(findings.map((f) => [f.check, f.message]).toSorted()).toEqual(
+          names
+            .map((name) => [
+              'opsx-leftover-kept',
+              `openspec (opsx) file the link ${link} leads to: ${name}`,
+            ])
+            .toSorted(),
+        )
+        const human = await run('doctor')
+        for (const name of names) {
+          expect(human.stdout).toContain(`openspec (opsx) file the link ${link} leads to: ${name}`)
+        }
+        intact()
+      }, 120_000)
+    }
+  }
+})
+
+// `init` handles the legacy roots needing no consent before it selects, then the selected tools'
+// roots needing consent, so a copy a move kept beside its replacement is reported once: one
+// receipt line, one `migration` entry. `update` makes one call and reports it once too.
+describe.skipIf(process.platform === 'win32')('a kept legacy copy is reported once', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const DEST = '.kimi-code/skills/openspec-propose/SKILL.md'
+  const BYTES = releasedOpsx('.claude/skills/openspec-propose/SKILL.md')
+  const LINES = {
+    edited: {
+      outcome: 'preserved-modified',
+      line: 'Left 1 file in .kimi/ that differs from the copy in .kimi-code/.',
+    },
+    linked: {
+      outcome: 'preserved-linked',
+      line: 'Left 1 file in .kimi/ whose copy in .kimi-code/ is a link, so it was not deleted.',
+    },
+  } as const
+
+  for (const kind of ['edited', 'linked'] as const) {
+    for (const harness of ['kimi', 'kimi,claude']) {
+      test(`an ${kind} copy, init --harness ${harness} and update: one line, one entry`, async () => {
+        const repo = freshRepo()
+        const run = (...args: string[]) => cospec(args, { cwd: repo.dir, env: repo.env })
+        expect((await run('init', '--harness', 'kimi', '--no-gate')).exitCode).toBe(0)
+        mkdirSync(dirname(join(repo.dir, COPY)), { recursive: true })
+        mkdirSync(dirname(join(repo.dir, DEST)), { recursive: true })
+        if (kind === 'edited') {
+          writeFileSync(join(repo.dir, COPY), `${BYTES}\nMy own step.\n`)
+          writeFileSync(join(repo.dir, DEST), BYTES)
+        } else {
+          writeFileSync(join(repo.dir, COPY), BYTES)
+          mkdirSync(join(repo.dir, 'docs'))
+          writeFileSync(join(repo.dir, 'docs/propose.md'), BYTES)
+          symlinkSync(join(repo.dir, 'docs/propose.md'), join(repo.dir, DEST))
+        }
+        const { outcome, line } = LINES[kind]
+        const count = (out: string): number => out.split(line).length - 1
+
+        for (const command of [['init', '--harness', harness, '--no-gate'], ['update']]) {
+          const text = await run(...command)
+          expect({ command, exit: text.exitCode, lines: count(text.stdout) }).toEqual({
+            command,
+            exit: 0,
+            lines: 1,
+          })
+          const json = await run(...command, '--json')
+          expect(json.exitCode).toBe(0)
+          const doc = JSON.parse(json.stdout) as { migration: MoveEntry[] }
+          expect({ command, entries: doc.migration.filter((m) => m.path === COPY) }).toEqual({
+            command,
+            entries: [{ path: COPY, outcome, to: DEST }],
+          })
+        }
+        expect(existsSync(join(repo.dir, COPY))).toBe(true)
+      }, 120_000)
+    }
+  }
+})
+
 describe("update's consent question on a terminal", () => {
   /** A devin repo whose `.windsurf/` holds upstream's own `init --tools devin` output. */
   async function windsurfRepo(): Promise<Repo> {
@@ -365,7 +794,9 @@ describe('Codex global prompts', () => {
 
   /**
    * A repo whose `CODEX_HOME` is a sandbox dir other than `<home>/.codex`, its `prompts/`
-   * holding OpenSpec's `opsx-apply.md` and a user prompt.
+   * holding OpenSpec's `opsx-apply.md` and a user prompt. The OpenSpec prompt holds the bytes of
+   * the one Codex prompt a release wrote that is committed (upstream's v1.0.0 `opsx-new`): the
+   * name rule takes the file, the released bytes make it unedited.
    */
   function promptRepo(): { repo: Repo; prompts: string } {
     const repo = freshRepo()
@@ -373,7 +804,7 @@ describe('Codex global prompts', () => {
     repo.env.CODEX_HOME = codexHome
     const prompts = join(codexHome, 'prompts')
     mkdirSync(prompts, { recursive: true })
-    writeFileSync(join(prompts, 'opsx-apply.md'), 'OpenSpec apply prompt\n')
+    writeFileSync(join(prompts, 'opsx-apply.md'), releasedCodexPrompt())
     writeFileSync(join(prompts, 'my-prompt.md'), 'mine\n')
     return { repo, prompts }
   }
@@ -409,7 +840,7 @@ describe('Codex global prompts', () => {
     const repo = freshRepo()
     const prompts = join(repo.env.HOME!, '.codex', 'prompts')
     mkdirSync(prompts, { recursive: true })
-    writeFileSync(join(prompts, 'opsx-propose.md'), 'OpenSpec propose prompt\n')
+    writeFileSync(join(prompts, 'opsx-propose.md'), releasedCodexPrompt())
     const expected = [{ path: join(prompts, 'opsx-propose.md'), scope: 'home', removed: false }]
     const blank = await cospec(['init', '--harness', 'codex', '--json'], {
       cwd: repo.dir,

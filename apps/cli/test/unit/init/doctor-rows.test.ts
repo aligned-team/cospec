@@ -20,6 +20,7 @@ import {
 import { findOpsxFiles } from '../../../src/commands/init.ts'
 import { CURRENT_GENERATED_BY } from '../../../src/core/managed-files.ts'
 import { HARNESS_TABLE, type HarnessAdapter } from '../../../src/harness/adapters.ts'
+import { releasedOpsx } from '../../fixtures/released-leftovers.ts'
 import { cleanup, makeRepo } from './helpers.ts'
 
 /** Amazon Q's shape: flat commands invoked with `@`. */
@@ -362,19 +363,23 @@ describe("the opsx leftover scans read each row's command extension", () => {
   })
 
   const LEFTOVER = '.prompt-fixture/prompts/opsx-propose.prompt'
+  // The pinned binary's own command, byte for byte, at the fixture row's path.
+  const OPSX_COMMAND = releasedOpsx('.claude/commands/opsx/propose.md')
 
   test("init finds an openspec-authored .prompt command in the row's commands dir", () => {
-    put(dir, LEFTOVER, '---\nname: "OPSX: Propose"\n---\nbody\n')
+    put(dir, LEFTOVER, OPSX_COMMAND)
     put(dir, '.prompt-fixture/prompts/mine.prompt', '---\nname: Mine\n---\nbody\n')
     expect(findOpsxFiles(dir, [PROMPT_ROW])).toEqual([{ relpath: LEFTOVER }])
   })
 
-  test('doctor warns on the same .prompt leftover', () => {
-    put(dir, LEFTOVER, '---\nname: "OPSX: Propose"\n---\nbody\n')
+  // No release wrote the fixture row's path, so the release output there is listed, not removable:
+  // doctor names it in `opsx-leftover-kept`, as `init --remove-opsx` keeps it.
+  test('doctor lists the same .prompt leftover as kept, at a path no release wrote', () => {
+    put(dir, LEFTOVER, OPSX_COMMAND)
     const findings: Finding[] = []
     checkOpsx(dir, findings, [PROMPT_ROW])
     expect(findings.map((f) => `${f.check} ${f.level} ${f.message}`)).toEqual([
-      `opsx-leftover WARNING leftover openspec (opsx) file: ${LEFTOVER} — two propose commands confuse agents`,
+      `opsx-leftover-kept WARNING openspec (opsx) file at a path no OpenSpec release wrote: ${LEFTOVER}`,
     ])
   })
 })
@@ -407,10 +412,10 @@ describe("doctor's harness scan collects only the paths cospec generates", () =>
 // command paths — `.claude/commands/opsx/<id>.md` and
 // `.opencode/commands/opsx-<id>.md`, from the pinned dist's
 // `core/command-generation/adapters/{claude,opencode}.js` — are no harness
-// document, yet stay reachable through the leftover scan. The Claude fixture is
-// that adapter's frontmatter; the OpenCode adapter writes `description` only,
-// so its fixture carries the `name: "OPSX: …"` marker the provenance check
-// reads, to prove the path is still walked.
+// document, yet stay reachable through the leftover scan. Both fixtures are the
+// pinned binary's own `/opsx:propose` command for that tool, byte for byte; the
+// OpenCode adapter writes `description` only, which its own shape (not a
+// `name: "OPSX: …"` marker) identifies.
 describe("the opsx leftover scan still reads upstream's legacy command paths", () => {
   let dir: string
   beforeEach(() => {
@@ -424,12 +429,8 @@ describe("the opsx leftover scan still reads upstream's legacy command paths", (
   const OPENCODE_LEFTOVER = '.opencode/commands/opsx-propose.md'
 
   function plant(): void {
-    put(
-      dir,
-      CLAUDE_LEFTOVER,
-      '---\nname: "OPSX: Propose"\ndescription: "Propose a new change"\nallowed-tools: Bash(openspec *)\ncategory: "Workflow"\ntags: ["workflow", "artifacts"]\n---\n\nbody\n',
-    )
-    put(dir, OPENCODE_LEFTOVER, '---\nname: "OPSX: Propose"\ndescription: "Propose"\n---\n\nbody\n')
+    put(dir, CLAUDE_LEFTOVER, releasedOpsx(CLAUDE_LEFTOVER))
+    put(dir, OPENCODE_LEFTOVER, releasedOpsx(OPENCODE_LEFTOVER))
   }
 
   test('init lists both', () => {
@@ -471,7 +472,7 @@ describe('the opsx leftover scan does not cross a nested worktree boundary', () 
     // `git worktree add` writes `.git` as a *file* (a gitdir pointer), not a
     // directory — the boundary check must key on existence, not `isDirectory()`.
     put(dir, '.claude/worktrees/wt/.git', 'gitdir: /elsewhere/.git/worktrees/wt\n')
-    put(dir, WT_LEFTOVER, "---\nname: 'OPSX: Apply'\n---\nreal openspec command\n")
+    put(dir, WT_LEFTOVER, releasedOpsx(OUTER_LEFTOVER))
   }
 
   test('a real leftover inside a nested worktree checkout is not listed', () => {
@@ -488,7 +489,7 @@ describe('the opsx leftover scan does not cross a nested worktree boundary', () 
 
   test('a sibling leftover outside any nested worktree is still (and only) found', () => {
     plantNestedWorktree()
-    put(dir, OUTER_LEFTOVER, "---\nname: 'OPSX: Apply'\n---\nreal openspec command\n")
+    put(dir, OUTER_LEFTOVER, releasedOpsx(OUTER_LEFTOVER))
     expect(findOpsxFiles(dir)).toEqual([{ relpath: OUTER_LEFTOVER }])
   })
 })
@@ -497,10 +498,10 @@ describe('the opsx leftover scan does not cross a nested worktree boundary', () 
 // (pinned dist's `core/command-generation/adapters/opencode.js`) writes
 // frontmatter with only `description` — no `name`, no `metadata` — so neither
 // existing provenance marker ever matches a real OpenCode opsx leftover. The
-// body excerpt below is trimmed from the pinned binary's own probed
-// `init --tools opencode` output, keeping the frontmatter shape and the
-// literal `` `openspec list --json` `` reference every opsx workflow body
-// carries (the pinned dist's shared `PROJECT_ROOT_GUARD` template).
+// file below is the pinned binary's own `init --tools opencode` output, byte for
+// byte: that frontmatter shape and the literal `` `openspec list --json` ``
+// reference every opsx workflow body carries (the pinned dist's shared
+// `PROJECT_ROOT_GUARD` template).
 describe('a real OpenCode opsx command leftover is detected by its own shape', () => {
   let dir: string
   beforeEach(() => {
@@ -511,16 +512,7 @@ describe('a real OpenCode opsx command leftover is detected by its own shape', (
   })
 
   const OPENCODE_REAL_LEFTOVER = '.opencode/commands/opsx-propose.md'
-  const REAL_SHAPE = `---
-description: "Propose a new change - create it and generate all artifacts in one step"
----
-
-Propose a new change - create the change and generate all artifacts in one step.
-
-**Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run \`openspec store list --json\` to discover registered store ids, then pass \`--store <id>\` on the commands that read or write specs and changes.
-
-**Project check:** These steps expect a project that already uses OpenSpec. Before the first step that writes anything, confirm the project has a root: run \`openspec list --json\` (with \`--store <id>\` when a store is selected, since the store is then the root) and read \`root\`.
-`
+  const REAL_SHAPE = releasedOpsx(OPENCODE_REAL_LEFTOVER)
 
   const OPENCODE_USER_NOTES = '.opencode/commands/opsx-notes.md'
   const USER_SHAPE =

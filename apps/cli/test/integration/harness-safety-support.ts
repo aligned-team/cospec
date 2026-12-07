@@ -14,6 +14,7 @@ import {
 import { dirname, join } from 'node:path'
 
 import { OPENSPEC_AGENTS_0_23_0 } from '../fixtures/openspec-released-agents-md.ts'
+import { releasedBlock, releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cospec, mkTempRepo, oracleEnv, type SpawnResult } from '../fixtures/support.ts'
 
 export interface Project {
@@ -132,28 +133,14 @@ export function outputOf(result: SpawnResult): string {
   return `${result.stdout}\n${result.stderr}`
 }
 
-// What the pinned binary's opsx-era and pre-opsx releases leave behind.
-export const OPSX_SKILL = `---
-name: openspec-explore
-description: Explore ideas
-metadata:
-  author: openspec
-  generatedBy: "1.15.0"
----
+// What the pinned binary's opsx-era and pre-opsx releases leave behind, byte for byte as they
+// wrote it (`released-leftovers.ts`): a Claude skill and command of the pinned binary's own `init`
+// output, and the OpenSpec block 0.23.0 wrote into a root config file.
+export const OPSX_SKILL = releasedOpsx('.claude/skills/openspec-explore/SKILL.md')
 
-Run \`openspec list --json\` to see the changes.
-`
+export const OPSX_COMMAND = releasedOpsx('.claude/commands/opsx/explore.md')
 
-export const OPSX_COMMAND = `---
-name: "OPSX: Explore"
-description: Explore ideas
----
-
-Run \`openspec list --json\` to see the changes.
-`
-
-export const OPENSPEC_BLOCK =
-  '<!-- OPENSPEC:START -->\nOpenSpec instructions\n<!-- OPENSPEC:END -->\n'
+export const OPENSPEC_BLOCK = `${releasedBlock()}\n`
 
 export const CLAUDE_MD = `# Project rules\n\nKeep tests fast.\n\n${OPENSPEC_BLOCK}`
 

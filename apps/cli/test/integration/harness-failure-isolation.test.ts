@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, openspec } from '../fixtures/support.ts'
 import {
   CAN_LOCK,
@@ -128,7 +129,7 @@ describe.skipIf(!CAN_LOCK)('a cleanup step that cannot be made is listed, and th
     const p = project()
     expect((await run(p, ['init', '--harness', 'codex', '--no-gate', '--yes'])).exitCode).toBe(0)
     const legacy = '.codex/skills/openspec-propose'
-    write(p.dir, `${legacy}/SKILL.md`, OPSX_SKILL.replace('openspec-explore', 'openspec-propose'))
+    write(p.dir, `${legacy}/SKILL.md`, releasedOpsx('.agents/skills/openspec-propose/SKILL.md'))
     chmodSync(join(p.dir, legacy), 0o555)
     try {
       const plan = await runJson<{ failures: { path: string }[] }>(p, ['update', '--dry-run'])

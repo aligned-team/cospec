@@ -124,8 +124,9 @@ release).
    `--version` matches the version computed in `version`. The embedded OpenSpec
    bundle (`apps/cli/src/vendor/openspec.bundle.js.tpl`) is **not** produced per
    leg: it is platform-independent JS, generated once by
-   `mise run vendor:openspec`, committed, drift-gated in CI by
-   `vendor:openspec:check`, and embedded into every target by the ordinary
+   `mise run vendor:openspec` (which also regenerates the released-output table,
+   `apps/cli/src/harness/released-fingerprints.ts`), committed, drift-gated in
+   CI by `vendor:openspec:check`, and embedded into every target by the ordinary
    `--compile` static import — the build matrix is unchanged.
    - **`smoke-musl`** and **`smoke-windows`** run the binaries the ubuntu build
      host cannot. `smoke-musl` installs each musl archive with `install.sh`

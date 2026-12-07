@@ -2,7 +2,12 @@
 
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 
-import { answeringErrno, errnoMessage } from '../../../src/core/errno.ts'
+import {
+  answeringErrno,
+  errnoMessage,
+  IsolatedFailure,
+  isolatedWriteFailure,
+} from '../../../src/core/errno.ts'
 
 const eacces = (): Error =>
   Object.assign(new Error("EACCES: permission denied, scandir '/r/openspec/changes'"), {
@@ -67,5 +72,16 @@ describe('errnoMessage', () => {
     expect(errnoMessage(new Error('plain'))).toBeUndefined()
     expect(errnoMessage({ code: 'EACCES', syscall: 'open' })).toBeUndefined()
     expect(errnoMessage(undefined)).toBeUndefined()
+  })
+})
+
+describe('IsolatedFailure', () => {
+  test('is isolated as its own message, which an errno-less error never is', () => {
+    expect(
+      isolatedWriteFailure(new IsolatedFailure("EACCES: permission denied, unlink '/r/x'")),
+    ).toBe("EACCES: permission denied, unlink '/r/x'")
+    expect(isolatedWriteFailure(new Error('plain'))).toBeUndefined()
+    // A message that merely looks like a failure is not one: only the class carries a decision.
+    expect(isolatedWriteFailure("EACCES: permission denied, unlink '/r/x'")).toBeUndefined()
   })
 })

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from 'node:path'
 
 import { run as initRun } from '../../../src/commands/init.ts'
+import { releasedOpsx, stampedAs, tryCorpusFile } from '../../fixtures/released-leftovers.ts'
 import { captureAsync, cleanup, ctx, makeRepo } from './helpers.ts'
 
 function runInit(dir: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
@@ -182,10 +183,7 @@ describe('cospec init (DESIGN §2.1)', () => {
     // A genuine opsx command file (name: 'OPSX: …') must still be detected/removed.
     const realDir = join(dir, '.claude/commands/opsx')
     mkdirSync(realDir, { recursive: true })
-    writeFileSync(
-      join(realDir, 'apply.md'),
-      "---\nname: 'OPSX: Apply'\n---\nreal openspec command\n",
-    )
+    writeFileSync(join(realDir, 'apply.md'), releasedOpsx('.claude/commands/opsx/apply.md'))
 
     const { out } = await captureAsync(() =>
       initRun(ctx(dir, ['--harness', 'opencode', '--remove-opsx', '--yes'], true)),
@@ -209,7 +207,7 @@ describe('cospec init (DESIGN §2.1)', () => {
     try {
       const realLeftover = join(outside, 'commands/opsx/apply.md')
       mkdirSync(join(outside, 'commands/opsx'), { recursive: true })
-      writeFileSync(realLeftover, "---\nname: 'OPSX: Apply'\n---\nreal openspec command\n")
+      writeFileSync(realLeftover, releasedOpsx('.claude/commands/opsx/apply.md'))
       symlinkSync(outside, join(dir, '.claude'))
 
       const { out } = await captureAsync(() =>
@@ -237,7 +235,7 @@ describe('cospec init (DESIGN §2.1)', () => {
       mkdirSync(join(outside, 'openspec-propose'), { recursive: true })
       writeFileSync(
         skillFile,
-        '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "1.13.1"\n---\nbody\n',
+        stampedAs(releasedOpsx('.agents/skills/openspec-propose/SKILL.md'), '1.13.1'),
       )
       mkdirSync(join(dir, '.agents'), { recursive: true })
       symlinkSync(outside, join(dir, '.agents/skills'))
@@ -254,8 +252,15 @@ describe('cospec init (DESIGN §2.1)', () => {
     }
   })
 
-  const OPENSPEC_SKILL =
-    '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "1.3.1"\n---\nbody\n'
+  // The stamp is another release's: a leftover from any release is a leftover.
+  const OPENSPEC_SKILL = stampedAs(
+    releasedOpsx('.claude/skills/openspec-propose/SKILL.md'),
+    '1.3.1',
+  )
+  const OPENSPEC_CODEX_SKILL = stampedAs(
+    releasedOpsx('.agents/skills/openspec-propose/SKILL.md'),
+    '1.3.1',
+  )
 
   const removeOpsx = async (
     dir: string,
@@ -271,7 +276,7 @@ describe('cospec init (DESIGN §2.1)', () => {
   test('a symlinked .agents/skills resolving into a nested worktree never deletes its files', async () => {
     const skill = join(dir, '.claude/worktrees/feat/.agents/skills/openspec-propose/SKILL.md')
     mkdirSync(join(skill, '..'), { recursive: true })
-    writeFileSync(skill, OPENSPEC_SKILL)
+    writeFileSync(skill, OPENSPEC_CODEX_SKILL)
     // `git worktree add` writes `.git` as a file, a gitdir pointer.
     writeFileSync(join(dir, '.claude/worktrees/feat/.git'), 'gitdir: /elsewhere/.git/worktrees/f\n')
     mkdirSync(join(dir, '.agents'), { recursive: true })
@@ -406,13 +411,14 @@ describe('cospec init (DESIGN §2.1)', () => {
 // The `generatedBy` stamps below are deliberately two different openspec versions,
 // neither tied to cospec's pin: detection is by SHAPE (`author: openspec` + a bare
 // semver), so a leftover from any openspec release must be caught. Bumping the pin
-// must never require touching these literals.
+// must never require touching these literals. The bytes are the pinned binary's own
+// skills (`released-leftovers.ts`), stamped as those releases stamped them.
 function plantOpsx(dir: string): void {
   const skill = join(dir, '.claude/skills/openspec-apply-change')
   mkdirSync(skill, { recursive: true })
   writeFileSync(
     join(skill, 'SKILL.md'),
-    '---\nname: openspec-apply-change\nmetadata:\n  author: openspec\n  generatedBy: "1.5.0"\n---\nbody\n',
+    stampedAs(releasedOpsx('.claude/skills/openspec-apply-change/SKILL.md'), '1.5.0'),
   )
   // openspec ≥1.8.0 writes its Codex skills to the shared `.agents/skills/` root
   // instead of `.codex/`, so a modern install leaves nothing under `.codex`.
@@ -420,7 +426,7 @@ function plantOpsx(dir: string): void {
   mkdirSync(shared, { recursive: true })
   writeFileSync(
     join(shared, 'SKILL.md'),
-    '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "1.11.0"\n---\nbody\n',
+    stampedAs(releasedOpsx('.agents/skills/openspec-propose/SKILL.md'), '1.11.0'),
   )
 }
 
@@ -433,21 +439,21 @@ describe('the opsx leftover scan under .github (the github-copilot row)', () => 
     cleanup(dir)
   })
 
-  // The binary's own prompt: description-only frontmatter, then the root guard in the body.
-  const UPSTREAM_PROMPT =
-    '---\ndescription: "Propose a new change"\n---\n\nRun `openspec list --json` and read `root`.\n'
-  const LEGACY_PROMPT = '<!-- OPENSPEC:START -->\nOpenSpec instructions\n<!-- OPENSPEC:END -->\n'
+  // The binary's own prompt (description-only frontmatter, then the root guard in the body) and
+  // the pre-opsx one 0.23.0 wrote for Copilot, each as that release wrote it.
+  const UPSTREAM_PROMPT = releasedOpsx('.github/prompts/opsx-propose.prompt.md')
+  const LEGACY_PROMPT = tryCorpusFile('.github/prompts/openspec-proposal.prompt.md')!
   const USER_PROMPT = '---\ndescription: "Cut a release"\n---\n\nTag and push.\n'
 
   function plant(): void {
     mkdirSync(join(dir, '.github/prompts'), { recursive: true })
     writeFileSync(join(dir, '.github/prompts/opsx-propose.prompt.md'), UPSTREAM_PROMPT)
-    writeFileSync(join(dir, '.github/prompts/openspec-propose.prompt.md'), LEGACY_PROMPT)
+    writeFileSync(join(dir, '.github/prompts/openspec-proposal.prompt.md'), LEGACY_PROMPT)
     writeFileSync(join(dir, '.github/prompts/release.prompt.md'), USER_PROMPT)
     mkdirSync(join(dir, '.github/skills/openspec-propose'), { recursive: true })
     writeFileSync(
       join(dir, '.github/skills/openspec-propose/SKILL.md'),
-      '---\nname: openspec-propose\nmetadata:\n  author: openspec\n  generatedBy: "1.13.1"\n---\nbody\n',
+      stampedAs(releasedOpsx('.claude/skills/openspec-propose/SKILL.md'), '1.13.1'),
     )
   }
 
@@ -458,7 +464,7 @@ describe('the opsx leftover scan under .github (the github-copilot row)', () => 
     )
     const json = JSON.parse(out) as { opsx: { found: string[] } }
     expect(json.opsx.found.toSorted()).toEqual([
-      '.github/prompts/openspec-propose.prompt.md',
+      '.github/prompts/openspec-proposal.prompt.md',
       '.github/prompts/opsx-propose.prompt.md',
       '.github/skills/openspec-propose/SKILL.md',
     ])
@@ -472,7 +478,7 @@ describe('the opsx leftover scan under .github (the github-copilot row)', () => 
     const json = JSON.parse(out) as { opsx: { found: string[]; removed: boolean } }
     expect(json.opsx.removed).toBe(true)
     expect(existsSync(join(dir, '.github/prompts/opsx-propose.prompt.md'))).toBe(false)
-    expect(existsSync(join(dir, '.github/prompts/openspec-propose.prompt.md'))).toBe(false)
+    expect(existsSync(join(dir, '.github/prompts/openspec-proposal.prompt.md'))).toBe(false)
     expect(existsSync(join(dir, '.github/skills/openspec-propose'))).toBe(false)
     expect(readFileSync(join(dir, '.github/prompts/release.prompt.md'), 'utf8')).toBe(USER_PROMPT)
   })

@@ -75,34 +75,56 @@ yet is exercised by a unit test through a fixture row passed via
 `RenderOptions.adapters`.
 
 The opsx leftover scan (`isLeftoverCandidate` and `leftoverScanFiles` in
-`commands/init.ts`, which doctor's `opsx-leftover` check reads too) is wider
-than doctor's harness-file read, because upstream's own command paths
-(`.claude/commands/opsx/<id>.md`, `.opencode/commands/opsx-<id>.md`) are not
-cospec's and provenance, never the path, decides what is a leftover. It reads
-every `.md` file under each top-level dir that holds a row's skills or legacy
-skills root, each row's files with its command extension under its commands dir
-(the `.toml`, `.prompt` and `.prompt.md` ones included), every path a row's
-`legacyCommandPaths` names (so each tool's legacy slash-command locations,
-directory-scoped names such as `.claude/commands/openspec/` among them), and the
-shared `.agents/skills` root. Every project scan descends with one bounded
-walker, `walkProjectFiles` in `harness/scan-walk.ts`, which doctor's
-harness-file read and its `stale-sidecar` check use too, so none can drift from
-its two boundaries. First, a directory holding its own `.git` entry (a
-`git worktree add` checkout, where `.git` is a file, or an embedded clone, where
-it is a directory) is never descended into; the same holds for a scan root that
-holds its own `.git`, sits inside a directory that does, or is a symlink
-resolving into one, and `--remove-opsx` re-checks that test on the path and its
-resolved target immediately before every delete. Second, a scan root is never
-read if it resolves (symlinks followed) outside the project, checked by realpath
-containment so a multi-segment root (`.agents/skills`) is caught whichever
-segment is the link, while a symlink resolving back inside the project is
-harmless; removal re-checks the containment too. A directory the walk cannot
-list for a permission or path-type errno is handed to the walker's
-`onUnreadable` callback: `init` reports it under `Failed:` (and exits 1) rather
-than hiding it, and without a callback the error propagates. After the files go,
-a `legacyCommandPaths` directory entry's folder is removed once nothing is left
-in it, never recursively, and never when it is a link or leaves the project. The
-pre-opsx releases wrote three commands (`openspec-proposal.md`,
+`harness/leftover-classify.ts`, which `init` and doctor's `opsx-leftover` and
+`opsx-leftover-kept` checks read) is wider than doctor's harness-file read,
+because upstream's own command paths (`.claude/commands/opsx/<id>.md`,
+`.opencode/commands/opsx-<id>.md`) are not cospec's and provenance, never the
+path, decides what is a leftover. It reads every `.md` file under each top-level
+dir that holds a row's skills or legacy skills root, each row's files with its
+command extension under its commands dir (the `.toml`, `.prompt` and
+`.prompt.md` ones included), the top-level folder of every released path
+(`RELEASED_GENERATED_PATHS`, which adds `.kimi/skills` and
+`.windsurf/{skills,workflows,commands/opsx}`, 46 paths no row's roots reach),
+every path a row's `legacyCommandPaths` names (so each tool's legacy
+slash-command locations, directory-scoped names such as
+`.claude/commands/openspec/` among them), and the shared `.agents/skills` root.
+Every project scan descends with one bounded walker, `walkProjectFiles` in
+`harness/scan-walk.ts`, which doctor's harness-file read and its `stale-sidecar`
+check use too, so none can drift from its two boundaries. First, a directory
+holding its own `.git` entry (a `git worktree add` checkout, where `.git` is a
+file, or an embedded clone, where it is a directory) is never descended into;
+the same holds for a scan root that holds its own `.git`, sits inside a
+directory that does, or is a symlink resolving into one, and the deleter
+re-checks that test on the path and its resolved target immediately before every
+delete. Second, a scan root is never read if it resolves (symlinks followed)
+outside the project, checked by realpath containment so a multi-segment root
+(`.agents/skills`) is caught whichever segment is the link, while a symlink
+resolving back inside the project is harmless; removal re-checks the containment
+too. A directory the walk cannot list for a permission or path-type errno is
+handed to the walker's `onUnreadable` callback: under a root the scan walked
+before edit-aware cleanup, `init` reports it under `Failed:` (and exits 1)
+rather than hiding it, and without a callback the error propagates; under a root
+only the released paths add (`.kimi`) it is passed over, as that scan never read
+it. The scan only finds candidates and judges them (`classifyLeftovers`:
+removable, or kept with a reason); it never deletes. Every deletion of another
+tool's file goes through the one deleter, `harness/leftover-remove.ts`
+(`removeLeftover`, `stripReleasedBlock`, `dropLegacyCopy`, `pruneLeftoverDirs`),
+which takes a target and a rule, never a verdict, and decides again from the
+bytes it reads itself: `lstat` the leaf (a link is kept as
+`changed-during-run`), containment, `open` with `O_NOFOLLOW`, `fstat` a regular
+file, read through the handle, apply the rule (`removalProof`), check
+containment again, compare the handle's identity, size and times with `lstat`,
+then `unlink`. A file changed between the scan and that read is therefore kept,
+never deleted on the scan's say-so; the remaining window is the few instructions
+between the final compare and the `unlink`.
+`test/unit/harness/leftover-delete-sites.test.ts` fails on any other site in
+`commands/{init,doctor,update}.ts` or `harness/*.ts` that unlinks or rewrites
+such a file, through `node:fs`, Bun's runtime API (every member but the
+read-only `Bun.TOML`) or an import of `child_process`. After the files go,
+`pruneLeftoverDirs` removes a deleted file's folder and each
+`legacyCommandPaths` directory entry's folder once nothing is left in it, with
+`rmdir` alone, never recursively, and never when it is a link or leaves the
+project. The pre-opsx releases wrote three commands (`openspec-proposal.md`,
 `openspec-apply.md`, `openspec-archive.md`) straight into `.clinerules/` and
 `.qwen/commands/`; the `cline` and `qwen` rows name them by exact path
 (`LEGACY_THREE_COMMAND_FILES` in `harness/adapters.ts`), never a wildcard,
@@ -417,27 +439,67 @@ merged entry. If it does not parse, cospec prints the snippet and skips.
   `generatedBy: "1.3.x"` + `author: openspec` for a skill; `name: "OPSX: …"` for
   most tools' command files) are never generated and never required.
   Pre-existing ones are listed with a warning at init and removed with
-  `--remove-opsx` (or interactive confirm; `--yes` = yes). User-authored files
-  (no `generatedBy`, no `name: "OPSX: …"`) are never touched. `doctor` warns
-  while both command sets coexist, because two propose commands confuse agents.
-  The pre-opsx `openspec/AGENTS.md` (`OPSX_AGENTS_FILE`) is probed directly,
-  since `openspec/` holds user content: it is a leftover only as a regular file
+  `--remove-opsx` (`--yes` also consents for project files); no question is ever
+  asked. User-authored files (no `generatedBy`, no `name: "OPSX: …"`) are never
+  touched. A file is removed only when two keys hold, re-checked at delete time:
+  its path is one an OpenSpec release wrote (`isReleasedPath`) and its bytes,
+  after OpenSpec's normalisation (one BOM, CRLF, the `generatedBy` version), are
+  a released file (`isReleasedContent`); a pre-opsx command also needs its
+  marker pair. A recognised file failing a key is kept and listed: `edited` (not
+  released bytes), `unrecognized-path` (released bytes at a path no release
+  wrote), plus `markers-share-line`, `not-replaced`, `changed-during-run` and
+  `skills-kept` for blocks, home files, the target marker and a mid-run change.
+  An edited file whose edit left none of the provenance `isOpsxLeftover` reads
+  is not recognised and stays unlisted (design non-goal). Two names of one root
+  config file share one strip (`stripReleasedBlocks`), and one with a hard link
+  under another name is kept (`hard-linked`; `configFileNames` groups the names
+  for both). A legacy copy that its legacy-move destination reaches through a
+  symbolic link (the file, a folder above it, or the new tool root) is kept,
+  under its own name and the destination's (`link-target`, `legacyLink`; the
+  deleter asks `linkLeadingHere` again right before the unlink; a loop or an
+  unsearchable folder on the way keeps it `unreadable`), no folder such a link
+  leads to is pruned (`keptLinks`), and a legacy-root move keeps a copy whose
+  destination is a link to the same bytes (`preserved-linked`, plan and run
+  alike). What the scan cannot read is sorted by `recordRead`
+  (`harness/scan-walk.ts`, `ScanReads`) by what the scan before edit-aware
+  cleanup did with the same read, so no outcome is worse: a read it made is
+  `failed` (`init` `Failed:`, doctor `unreadable-file`), and one it ended the
+  run on also sets `stopped`, so `init` removes nothing that run never reached;
+  a candidate it never read, or listed by name only, is `unread` and kept as
+  `unreadable` (exit 0, a doctor WARNING); anything else it never read is
+  nothing. Reads before the scan (harness detection's `hasHomeSkillEvidence`,
+  the legacy-root move's compare, doctor's harness-markdown walk) still end the
+  run on a bare errno, as before; the `unreadable-managed-files` change owns
+  them. A legacy tool root is pruned only after a copy its move kept is deleted
+  under it (`pruneLeftoverDirs`' `legacyCopies`). `--force` never deletes a
+  leftover. The released-output table is vendored from the pinned package as
+  `harness/released-fingerprints.ts` (generated by
+  `scripts/mise-tasks/vendor/released-fingerprints.ts` from `vendor:openspec`,
+  drift-gated by `vendor:openspec:check` and
+  `test/contract/released-fingerprints-drift.test.ts`); the pinned release's own
+  output is proved recognised by
+  `test/contract/released-output-coverage.test.ts`, whose
+  `COSPEC_FIXTURE_WRITE=1` run writes the empty-at-1.17.0 supplement
+  `released-fingerprints-pinned.ts`. `doctor` warns while both command sets
+  coexist, because two propose commands confuse agents. The pre-opsx
+  `openspec/AGENTS.md` (`OPSX_AGENTS_FILE`) is probed directly, since
+  `openspec/` holds user content: it is a leftover only as a regular file
   reached without a link at any component (`reachesWithoutLink`, the binary's
   own test, repeated right before the delete) and opening as the
   `agentsTemplate` every release from 0.2.0 to 0.23.0 wrote whole to it (title,
   purpose line, `## TL;DR Quick Checklist`; it never carried the marker pair;
   `test/fixtures/openspec-released-agents-md.ts` holds verbatim 0.16.0 and
   0.23.0 captures), and its directory is never removed. The binary deletes it
-  whatever it holds; cospec requires the opening, so a user's own file there
-  survives. OpenCode's command adapter writes frontmatter with only
-  `description` — no `name`, no `metadata` — so neither marker above ever
-  matches its own `.opencode/commands/opsx-<id>.md` leftovers. Those are
-  detected instead by the combination of the adapter's exact path restricted to
-  one of the 12 workflow ids the pinned dist ever generates (`propose`,
-  `explore`, `new`, `continue`, `apply`, `update`, `ff`, `sync`, `archive`,
-  `bulk-archive`, `verify`, `onboard`), a frontmatter with no key but
-  `description`, and the pinned dist's `PROJECT_ROOT_GUARD` template's literal
-  lead sentence
+  whatever it holds; cospec requires the opening and an unedited file, so a
+  user's own file there survives and an edited copy is listed as `edited`.
+  OpenCode's command adapter writes frontmatter with only `description` — no
+  `name`, no `metadata` — so neither marker above ever matches its own
+  `.opencode/commands/opsx-<id>.md` leftovers. Those are detected instead by the
+  combination of the adapter's exact path restricted to one of the 12 workflow
+  ids the pinned dist ever generates (`propose`, `explore`, `new`, `continue`,
+  `apply`, `update`, `ff`, `sync`, `archive`, `bulk-archive`, `verify`,
+  `onboard`), a frontmatter with no key but `description`, and the pinned dist's
+  `PROJECT_ROOT_GUARD` template's literal lead sentence
   (`**Project check:** These steps expect a project that already uses OpenSpec.`)
   plus its backtick-quoted `` `openspec list --json` `` command reference —
   never on path shape, frontmatter shape, or the bare command reference alone,
@@ -459,12 +521,17 @@ merged entry. If it does not parse, cospec prints the snippet and skips.
   and the subset walk of `.agents/skills/` are deduped, so a leftover is
   reported once. The one non-frontmatter file it lists is the binary's ownership
   marker `.agents/skills/.openspec-target` (a file holding one tool id), and
-  only once no `openspec-*` skill is left under the root for it to describe, so
-  a skill you wrote under that name keeps it. A pre-opsx command at a
-  file-pattern legacy path (`.cursor/commands/openspec-*.md`) is a leftover only
-  when it carries the `<!-- OPENSPEC:START -->`/`<!-- OPENSPEC:END -->` markers:
-  the binary's own cleanup removes such a file by name, and cospec deliberately
-  does not, because a same-named file without the markers is yours.
+  only once no `openspec-*` skill is left under the root for it to describe, and
+  when it holds exactly one of the six shared-root tool ids and a newline (a
+  kept leftover skill keeps it too, as `skills-kept`), so a skill you wrote
+  under that name keeps it. A pre-opsx command at a file-pattern legacy path
+  (`.cursor/commands/openspec-*.md`) is a leftover only when it carries the
+  `<!-- OPENSPEC:START -->`/`<!-- OPENSPEC:END -->` markers: the binary's own
+  cleanup removes such a file by name (the markers are checked only for its
+  directory-scoped paths), and cospec deliberately does not, because a
+  same-named file without the markers is yours, and it also requires the file to
+  be unedited. That holds for every pre-opsx command path
+  (`isPreOpsxCommandPath`), Cline's and Qwen Code's exact names included.
 - **Shared `.agents/skills` root** — four rows write to it: `codex`, `agents`,
   `zed` and `antigravity`. Their skill paths coincide, but Antigravity spells
   its skill bodies `/cospec-<skill>` (`flat`) while `codex`, `agents` and `zed`

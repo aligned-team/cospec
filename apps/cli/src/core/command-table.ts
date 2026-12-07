@@ -308,7 +308,8 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       cospec({ name: '--no-gate', description: 'Force-disable the commit gate' }),
       cospec({
         name: '--remove-opsx',
-        description: 'Delete provably openspec-generated leftover files',
+        description:
+          'Delete leftover OpenSpec files exactly as a release wrote them; keep edited ones',
       }),
       upstream({
         name: '--no-animation',

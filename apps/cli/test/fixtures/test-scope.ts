@@ -137,6 +137,16 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
     reads: ['apps/cli/src/canon/parity/**', 'apps/cli/test/contract/parity-pending.yaml'],
   },
   'test/contract/readdir-order.test.ts': { reads: ['apps/cli/src/vendor/openspec.bundle.js.tpl'] },
+  // It writes the supplement under COSPEC_FIXTURE_WRITE=1 and imports it, so it reaches it too.
+  'test/contract/released-output-coverage.test.ts': {
+    reads: ['apps/cli/src/harness/released-fingerprints-pinned.ts'],
+  },
+  'test/contract/support/released-corpus-capture.ts': {
+    reads: [
+      'apps/cli/test/fixtures/released-corpus/**',
+      'apps/cli/test/fixtures/released-output/**',
+    ],
+  },
   'test/contract/support/upstream-init-capture.ts': {
     reads: ['apps/cli/test/fixtures/upstream-init/**'],
   },
@@ -146,6 +156,16 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/contract/validation-parity.test.ts': { reads: ['openspec/schemas/**'] },
   'test/contract/version-tripwire.test.ts': {
     reads: ['apps/cli/package.json', 'mise.toml', 'mise.lock'],
+  },
+  // The release bytes tests plant as leftovers: the vanilla-openspec fixture's `.claude/` and
+  // `.agents/` trees, released-opsx, upstream's released-output files and the 0.23.0 corpus.
+  'test/fixtures/released-leftovers.ts': {
+    reads: [
+      'apps/cli/test/fixtures/vanilla-openspec/**',
+      'apps/cli/test/fixtures/released-opsx/**',
+      'apps/cli/test/fixtures/released-output/**',
+      'apps/cli/test/fixtures/released-corpus/**',
+    ],
   },
   'test/fixtures/support.ts': {
     none: 'the CLI entry it spawns (the spawn guard checks those), and the fixture tree a caller names (`fixtureUses`)',
@@ -243,6 +263,9 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/git-spawn-inventory.test.ts': {
     reads: ['apps/cli/src/**/*.ts', 'scripts/**/*'],
   },
+  // The delete-site scan reads the scoped modules, and the import closure of doctor and the pure
+  // modules, through fs.
+  'test/unit/harness/leftover-delete-sites.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/harness/mise-merge.test.ts': { reads: ['apps/cli/src/canon/gate/mise.toml.tpl'] },
   'test/unit/harness/no-tool-branches.test.ts': {
     reads: ['apps/cli/src/commands/*.ts', 'apps/cli/src/harness/*.ts'],

@@ -7,13 +7,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { stripReleasedBlock } from '../../../src/harness/leftover-remove.ts'
 import {
   findLegacyConfigBlocks,
   hasOpenSpecMarkers,
   LEGACY_CONFIG_FILES,
+  type LegacyConfigBlock,
   removeMarkerBlock,
-  stripLegacyConfigBlocks,
 } from '../../../src/harness/legacy-config-blocks.ts'
+import { releasedBlock } from '../../fixtures/released-leftovers.ts'
 
 const DIST = join(openspecPackageDir(), 'dist')
 const cleanup = (await import(join(DIST, 'core/legacy-cleanup.js'))) as {
@@ -84,11 +86,20 @@ describe('LEGACY_CONFIG_FILES', () => {
   })
 })
 
-describe('findLegacyConfigBlocks and stripLegacyConfigBlocks', () => {
+/** What the one deleter strips from each found block: the files whose content it changed. */
+function stripAll(dir: string, blocks: readonly LegacyConfigBlock[]): string[] {
+  return blocks
+    .filter((b) => stripReleasedBlock(dir, b.relpath).outcome === 'deleted')
+    .map((b) => b.relpath)
+}
+
+describe('findLegacyConfigBlocks and the deleter stripping what it finds', () => {
   const dirs: string[] = []
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
+  // The block 0.23.0 wrote, byte for byte: a leftover, as opposed to the inline mentions below.
+  const BLOCK = releasedBlock()
   const project = (files: Record<string, string>): string => {
     const dir = mkdtempSync(join(tmpdir(), 'cospec-legacy-blocks-'))
     dirs.push(dir)
@@ -98,20 +109,17 @@ describe('findLegacyConfigBlocks and stripLegacyConfigBlocks', () => {
 
   test('lists the files holding both markers, in the binary order', () => {
     const dir = project({
-      'AGENTS.md': `x\n${S}\ny\n${E}\n`,
-      'CLAUDE.md': `${S}\ny\n${E}\n`,
+      'AGENTS.md': `x\n${BLOCK}\n`,
+      'CLAUDE.md': `${BLOCK}\n`,
       'QWEN.md': 'plain\n',
-      'README.md': `${S}\ny\n${E}\n`,
+      'README.md': `${BLOCK}\n`,
     })
     expect(findLegacyConfigBlocks(dir).map((b) => b.relpath)).toEqual(['CLAUDE.md', 'AGENTS.md'])
   })
 
   test('strips a block to empty and never deletes the file', () => {
-    const dir = project({ 'CLAUDE.md': `${S}\ny\n${E}\n`, 'AGENTS.md': `keep\n${S}\ny\n${E}\n` })
-    expect(stripLegacyConfigBlocks(dir, findLegacyConfigBlocks(dir))).toEqual([
-      'CLAUDE.md',
-      'AGENTS.md',
-    ])
+    const dir = project({ 'CLAUDE.md': `${BLOCK}\n`, 'AGENTS.md': `keep\n${BLOCK}\n` })
+    expect(stripAll(dir, findLegacyConfigBlocks(dir))).toEqual(['CLAUDE.md', 'AGENTS.md'])
     expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('')
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('keep\n')
   })
@@ -121,13 +129,13 @@ describe('findLegacyConfigBlocks and stripLegacyConfigBlocks', () => {
     const dir = project({ 'CLINE.md': text })
     const found = findLegacyConfigBlocks(dir)
     expect(found.map((b) => b.relpath)).toEqual(['CLINE.md'])
-    expect(stripLegacyConfigBlocks(dir, found)).toEqual([])
+    expect(stripAll(dir, found)).toEqual([])
     expect(readFileSync(join(dir, 'CLINE.md'), 'utf8')).toBe(text)
   })
 
   test('a link that leaves the project, a directory and a dangling link are skipped', () => {
     const dir = project({})
-    const outside = project({ 'real.md': `${S}\ny\n${E}\n` })
+    const outside = project({ 'real.md': `${BLOCK}\n` })
     symlinkSync(join(outside, 'real.md'), join(dir, 'CLAUDE.md'))
     mkdirSync(join(dir, 'AGENTS.md'))
     symlinkSync(join(dir, 'nowhere.md'), join(dir, 'QWEN.md'))
@@ -135,7 +143,7 @@ describe('findLegacyConfigBlocks and stripLegacyConfigBlocks', () => {
   })
 
   test('a link that stays inside the project is read', () => {
-    const dir = project({ 'real.md': `${S}\ny\n${E}\n` })
+    const dir = project({ 'real.md': `${BLOCK}\n` })
     symlinkSync(join(dir, 'real.md'), join(dir, 'CLAUDE.md'))
     expect(findLegacyConfigBlocks(dir).map((b) => b.relpath)).toEqual(['CLAUDE.md'])
   })

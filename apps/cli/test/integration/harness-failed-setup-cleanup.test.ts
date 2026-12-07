@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, listTree, openspec } from '../fixtures/support.ts'
 import {
   CAN_LOCK,
@@ -21,6 +22,7 @@ import {
   setDelivery,
   snapshot,
   unlock,
+  write,
 } from './harness-safety-support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -85,6 +87,59 @@ describe.skipIf(!CAN_LOCK)('init --remove-opsx after a failed setup', () => {
       expect(existsSync(join(p.dir, rel))).toBe(false)
     }
     expect(readFileSync(join(p.dir, 'CLAUDE.md'), 'utf8')).not.toContain('OPENSPEC:START')
+  }, 120_000)
+
+  test('still classifies: the removable and the kept leftovers are reported, none is deleted (S12)', async () => {
+    const p = project()
+    opsxLeftovers(p.dir)
+    const mine = '.claude/skills/openspec-propose/SKILL.md'
+    write(p.dir, mine, `${releasedOpsx(mine)}\nMy own step.\n`)
+    const before = { ...leftoversOf(p.dir), [mine]: readFileSync(join(p.dir, mine), 'utf8') }
+    lock(p.dir, '.cursor')
+    try {
+      const result = await runJson<
+        FailedDoc & {
+          opsx: {
+            removed: boolean
+            removable: { path: string; kind: string }[]
+            kept: { path: string; reason: string }[]
+            deleted: unknown[]
+          }
+        }
+      >(p, ['init', '--harness', 'claude,cursor', '--no-gate', '--remove-opsx'])
+
+      expect(result.exitCode).toBe(1)
+      expect(result.doc.failed.length).toBeGreaterThan(0)
+      expect(result.doc.opsx.removed).toBe(false)
+      expect(result.doc.opsx.deleted).toEqual([])
+      expect(result.doc.opsx.removable.map((r) => r.path).toSorted()).toEqual(
+        [...OPSX_LEFTOVER_PATHS].toSorted(),
+      )
+      expect(result.doc.opsx.kept).toEqual([
+        expect.objectContaining({ path: mine, reason: 'edited' }),
+      ])
+      expect({ ...leftoversOf(p.dir), [mine]: readFileSync(join(p.dir, mine), 'utf8') }).toEqual(
+        before,
+      )
+
+      const text = await run(p, [
+        'init',
+        '--harness',
+        'claude,cursor',
+        '--no-gate',
+        '--remove-opsx',
+      ])
+      expect(text.exitCode).toBe(1)
+      expect(text.stdout).toContain('Cleanup skipped')
+      expect(text.stdout).toContain(
+        'Found 3 leftover openspec (opsx) file(s) — two propose commands confuse agents:',
+      )
+      expect(text.stdout).toContain('Kept 1 openspec (opsx) file(s) that differ from every file')
+      expect(text.stdout).not.toMatch(/Removed \d+ leftover/)
+      expect(text.stdout).not.toContain('Removed OpenSpec markers')
+    } finally {
+      unlock(p.dir, '.cursor')
+    }
   }, 120_000)
 
   test('the receipt says the cleanup was skipped, and --yes is no different', async () => {
