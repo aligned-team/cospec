@@ -72,6 +72,7 @@ import {
   OPENSPEC_AGENTS_FILE as OPSX_AGENTS_FILE,
   OPSX_SHARED_SKILL_ROOT,
   opsxLeftoverFiles,
+  removableProjectFiles,
   SHARED_ROOT_MARKER as OPSX_TARGET_MARKER,
 } from '../harness/leftover-classify.ts'
 import {
@@ -91,7 +92,7 @@ import {
 import { mergeMiseToml, type MiseMergeResult } from '../harness/mise-merge.ts'
 import { RECOGNIZED_RANGE } from '../harness/released-output.ts'
 import { readWorkflowManifest, skillByWorkflowId } from '../harness/render.ts'
-import { assertInsideProject, OutsideProjectError } from '../harness/scan-walk.ts'
+import { assertInsideProject, isLoopRefusal, OutsideProjectError } from '../harness/scan-walk.ts'
 import {
   COSPEC_PERMISSION,
   mergeClaudeSettings,
@@ -993,10 +994,17 @@ export async function run(ctx: CommandContext): Promise<number> {
   )
   const stillThere = (outcome: LegacyMoveEntry['outcome'], m: LegacyToolMove): number =>
     m.entries.filter((e) => e.outcome === outcome && !goneCopies.has(e.path)).length
+  const removableFiles = removableProjectFiles(classification)
   const receiptMoves = moves.map((m) => ({
     ...m,
     keptInPlace: stillThere('preserved-modified', m),
     linkedInPlace: stillThere('preserved-linked', m),
+    // With consent this run already handed each unedited release copy to the deleter: one still on
+    // disk was not deleted, so the line that says `--remove-opsx` deletes it would be wrong. Without
+    // it, only a copy this classification lists as removable is one `--remove-opsx` deletes.
+    released: opsxWanted
+      ? []
+      : m.released.filter((path) => !goneCopies.has(path) && removableFiles.has(path)),
   }))
 
   // What generation could not measure (design D13), unless a failure listed since names it.
@@ -1382,6 +1390,22 @@ const keptReason = (d: ReceiptData, l: Leftover): KeptReason | undefined => {
 const group = (...lines: string[]): string[] => (lines.length === 0 ? [] : ['', ...lines])
 
 /**
+ * Whether a project file was kept because a path its removal checks (the link on its legacy-move
+ * destination's path) is a link loop. A looping root config file is a listed failure instead, and
+ * the scan lists no looping file outside the project.
+ */
+const loops = (l: Leftover): boolean => {
+  const { error } = l as KeptLeftover
+  return error !== undefined && isLoopRefusal(error)
+}
+
+/** The closing line of a group of leftovers kept for a link loop, which no permission fixes. */
+const LOOP_CLOSING = 'Replace the looping link, then run cospec init again to check them.'
+
+/** The closing line of a group of leftovers kept because they cannot be read. */
+const PERMISSIONS_CLOSING = 'Fix their permissions, then run cospec init again to check them.'
+
+/**
  * The project files: the removable ones as found (no consent) or as removed (a count), then each
  * reason a file was kept, which says why it stays and how to finish by hand. Kept files are listed
  * whatever the consent; their header says whether `--remove-opsx` would have kept them too.
@@ -1406,16 +1430,18 @@ function projectFileLines(d: ReceiptData): string[] {
       )
     }
   }
-  const keptWith = (reason: KeptReason): Leftover[] =>
-    files.filter((l) => keptReason(d, l) === reason)
+  // A leftover kept as unreadable because of a link loop is listed apart (`loop`), with what to do.
+  const keptWith = (reason: KeptReason, loop: boolean): Leftover[] =>
+    files.filter((l) => keptReason(d, l) === reason && loops(l) === loop)
   const kept = (
     reason: KeptReason,
     what: string,
     closing: string,
     // Without consent the header says the flag would keep them; with it they are simply kept.
     always = false,
+    loop = false,
   ): void => {
-    const paths = keptWith(reason)
+    const paths = keptWith(reason, loop)
     if (paths.length === 0) return
     const header =
       d.opsxWanted || always
@@ -1444,11 +1470,8 @@ function projectFileLines(d: ReceiptData): string[] {
     'Run cospec init --remove-opsx again to re-check them.',
     true,
   )
-  kept(
-    'unreadable',
-    'that cannot be read',
-    'Fix their permissions, then run cospec init again to check them.',
-  )
+  kept('unreadable', 'that cannot be read', PERMISSIONS_CLOSING)
+  kept('unreadable', 'that run through a link loop', LOOP_CLOSING, false, true)
   kept(
     'link-target',
     'that a link on their new path leads to',
@@ -1473,7 +1496,7 @@ function blockLines(d: ReceiptData): string[] {
             ? `Left ${unread.length} project config file(s) unchanged that cannot be read to look for an OpenSpec block:`
             : `Found ${unread.length} project config file(s) that cannot be read to look for an OpenSpec block; --remove-opsx leaves them unchanged:`,
           ...unread.map(leftoverLine),
-          'Fix their permissions, then run cospec init again to check them.',
+          PERMISSIONS_CLOSING,
         ]),
   )
   const blocks = d.found.filter(
@@ -1592,7 +1615,7 @@ function homeLines(d: ReceiptData): string[] {
       ? `Kept ${unread.length} openspec file(s) outside this project that cannot be read:`
       : `Found ${unread.length} openspec file(s) outside this project that cannot be read; --remove-opsx keeps them:`,
     unread,
-    'Fix their permissions, then run cospec init again to check them.',
+    PERMISSIONS_CLOSING,
   )
   return lines
 }

@@ -293,7 +293,11 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
     store: 'refused',
     positionals: [upstreamArg({ name: 'path', required: false })],
     flags: [
-      cospec({ name: '--yes', description: 'Skip prompts; auto-remove detected opsx leftovers' }),
+      cospec({
+        name: '--yes',
+        description:
+          'Delete unedited OpenSpec leftovers in the project, as --remove-opsx does; keep edited ones',
+      }),
       upstream({ name: '--force', description: 'Overwrite conflicting managed files' }),
       cospec({
         name: '--harness',

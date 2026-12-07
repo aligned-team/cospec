@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
+  cpSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -277,3 +282,166 @@ describe('migrateLegacySkills keeps a copy whose replacement is not current', ()
     expect(results.map((r) => r.outcome)).toEqual(['removed'])
   })
 })
+
+// A legacy copy that is its own replacement (change codex-link-self-delete): `.agents/skills`, or
+// one skill under it, reaches the very file under `.codex/skills` through a link, or a hard link
+// joins the two names. Deleting the "legacy copy" would delete the skill this run just wrote, so
+// it is no legacy copy: nothing is removed or reported, in a plan as in a run. A separate legacy
+// copy beside a linked one still migrates. Each shape is set up from real copies in both roots.
+describe.skipIf(process.platform === 'win32')(
+  'migrateLegacySkills and a copy that is its replacement',
+  () => {
+    const NAMES = ['cospec-apply-change', 'cospec-propose'] as const
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cospec-legacy-link-'))
+      mkdirSync(join(dir, '.codex/rules'), { recursive: true })
+      writeFileSync(join(dir, '.codex/rules/cospec.rules'), '# rules\n')
+    })
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    /** Unmodified cospec copies of both skills under `.codex/skills` and `.agents/skills`. */
+    const seedBoth = (): void => {
+      for (const name of NAMES) {
+        seedLegacy(dir, name)
+        mkdirSync(join(dir, '.agents/skills', name), { recursive: true })
+        writeFileSync(
+          join(dir, '.agents/skills', name, 'SKILL.md'),
+          readFileSync(join(dir, '.codex/skills', name, 'SKILL.md')),
+        )
+      }
+    }
+    const at = (rel: string): string => join(dir, rel)
+    const swap = (rel: string, target: string): void => {
+      rmSync(at(rel), { recursive: true, force: true })
+      symlinkSync(target, at(rel))
+    }
+    const legacy = (name: string): string => `.codex/skills/${name}/SKILL.md`
+
+    interface Shape {
+      name: string
+      /** Turns the two real trees into the shape. */
+      make: () => void
+      /** What the migration reports: only the separate copies, never the linked ones. */
+      expected: { path: string; outcome: 'removed' }[]
+    }
+    const SHAPES: Shape[] = [
+      {
+        name: '.agents/skills a link to ../.codex/skills',
+        make: () => swap('.agents/skills', '../.codex/skills'),
+        expected: [],
+      },
+      {
+        name: '.agents a link to .codex',
+        make: () => swap('.agents', '.codex'),
+        expected: [],
+      },
+      {
+        // The legacy root is inside the shared root, yet its copies are separate files: they
+        // migrate, as on the floor and for the binary, and every skill under `.agents/skills` stays.
+        name: '.agents/skills a link to ../.codex (separate copies in the legacy root inside it)',
+        make: () => {
+          for (const name of NAMES) {
+            cpSync(at(`.agents/skills/${name}`), at(`.codex/${name}`), { recursive: true })
+          }
+          swap('.agents/skills', '../.codex')
+        },
+        expected: NAMES.map((name) => ({ path: legacy(name), outcome: 'removed' as const })),
+      },
+      {
+        name: 'one skill folder under .agents/skills a link into .codex/skills',
+        make: () => swap('.agents/skills/cospec-propose', '../../.codex/skills/cospec-propose'),
+        expected: [{ path: legacy('cospec-apply-change'), outcome: 'removed' }],
+      },
+      {
+        name: 'one SKILL.md under .agents/skills a link into .codex/skills',
+        make: () =>
+          swap(
+            '.agents/skills/cospec-propose/SKILL.md',
+            '../../../.codex/skills/cospec-propose/SKILL.md',
+          ),
+        expected: [{ path: legacy('cospec-apply-change'), outcome: 'removed' }],
+      },
+      {
+        name: '.codex/skills a link to ../.agents/skills',
+        make: () => swap('.codex/skills', '../.agents/skills'),
+        expected: [],
+      },
+      {
+        name: '.codex a link to .agents',
+        make: () => {
+          mkdirSync(at('.agents/rules'), { recursive: true })
+          writeFileSync(at('.agents/rules/cospec.rules'), '# rules\n')
+          swap('.codex', '.agents')
+        },
+        expected: [],
+      },
+      {
+        name: 'one SKILL.md under .codex/skills a link to its .agents/skills copy',
+        make: () =>
+          swap(
+            '.codex/skills/cospec-propose/SKILL.md',
+            '../../../.agents/skills/cospec-propose/SKILL.md',
+          ),
+        expected: [{ path: legacy('cospec-apply-change'), outcome: 'removed' }],
+      },
+      {
+        name: 'one SKILL.md under .codex/skills a hard link of its .agents/skills copy',
+        make: () => {
+          rmSync(at(legacy('cospec-propose')))
+          linkSync(at('.agents/skills/cospec-propose/SKILL.md'), at(legacy('cospec-propose')))
+        },
+        expected: [{ path: legacy('cospec-apply-change'), outcome: 'removed' }],
+      },
+    ]
+
+    for (const shape of SHAPES) {
+      for (const dryRun of [false, true]) {
+        test(`${shape.name}${dryRun ? ' (plan)' : ''}: no skill this run wrote goes`, () => {
+          seedBoth()
+          shape.make()
+          const before = NAMES.map((name) => readFileSync(at(`.agents/skills/${name}/SKILL.md`)))
+          const results = migrateLegacySkills(dir, EMITTED, { dryRun, force: false })
+          expect(results).toEqual(shape.expected)
+          // Every skill is still there, byte for byte, read through `.agents/skills`.
+          expect(NAMES.map((name) => readFileSync(at(`.agents/skills/${name}/SKILL.md`)))).toEqual(
+            before,
+          )
+          expect(existsSync(at('.codex/rules/cospec.rules'))).toBe(true)
+        })
+      }
+    }
+
+    test('with --force a linked copy is still no legacy copy', () => {
+      seedBoth()
+      swap('.agents/skills', '../.codex/skills')
+      expect(migrateLegacySkills(dir, EMITTED, { dryRun: false, force: true })).toEqual([])
+      expect(existsSync(at('.agents/skills/cospec-propose/SKILL.md'))).toBe(true)
+    })
+
+    // On the floor `rmdir` met the link and the run failed with ENOTDIR.
+    test('.codex/skills a link to an empty folder: the link stays, nothing fails', () => {
+      mkdirSync(at('empty'))
+      symlinkSync('../empty', at('.codex/skills'))
+      const failed: string[] = []
+      const results = migrateLegacySkills(dir, EMITTED, {
+        dryRun: false,
+        force: false,
+        onFailure: (path) => failed.push(path),
+      })
+      expect({ results, failed }).toEqual({ results: [], failed: [] })
+      expect(lstatSync(at('.codex/skills')).isSymbolicLink()).toBe(true)
+      expect(existsSync(at('empty'))).toBe(true)
+    })
+
+    test('a skill this run did not render, reached through the linked root, is not reported', () => {
+      seedBoth()
+      seedLegacy(dir, 'cospec-retired-workflow')
+      swap('.agents/skills', '../.codex/skills')
+      expect(migrateLegacySkills(dir, EMITTED, { dryRun: false, force: false })).toEqual([])
+      expect(existsSync(at(legacy('cospec-retired-workflow')))).toBe(true)
+    })
+  },
+)

@@ -121,14 +121,27 @@ function resolveTarget(abs: string): { real: string } | { refused: Refusal } {
   }
 }
 
+/** Where a path resolves against the project: inside, outside, or nowhere, as a link loop. */
+export type Placement = 'inside' | 'outside' | 'loop'
+
+/**
+ * Where `abs` resolves, symlinks followed and the not-yet-existing tail kept, against `cwd`: a link
+ * loop on the way is `loop`, and a path that cannot be proven confined (a dangling link) is
+ * `outside`, as {@link assertInsideProject} refuses each.
+ */
+export function placementOf(cwd: string, abs: string): Placement {
+  const target = resolveTarget(abs)
+  if ('refused' in target) return target.refused === 'loop' ? 'loop' : 'outside'
+  return escapesProject(realpathSync.native(cwd), target.real) ? 'outside' : 'inside'
+}
+
 /**
  * True when `abs` resolves, symlinks followed and the not-yet-existing tail kept, to somewhere
  * inside `cwd`. A target that does not exist yet is judged by its nearest existing ancestor.
  * The write-side counterpart of {@link isOutsideProject}, over the same comparison.
  */
 export function resolvesInsideProject(cwd: string, abs: string): boolean {
-  const target = resolveTarget(abs)
-  return 'real' in target && !escapesProject(realpathSync.native(cwd), target.real)
+  return placementOf(cwd, abs) === 'inside'
 }
 
 /** The start of every refusal message, which `doctor` and the receipts recognise a refused path by. */
@@ -143,6 +156,9 @@ const LOOP_REASON = 'is, or runs through, a link loop'
 /** Whether `message` is a {@link LinkLoopError} message, as recorded in a `failed` entry. */
 export const isLoopRefusal = (message: string): boolean =>
   isRefusal(message) && message.endsWith(` ${LOOP_REASON}`)
+
+/** `<path> is, or runs through, a link loop`: the {@link LinkLoopError} sentence, for a note. */
+export const loopSentence = (path: string): string => `${path} ${LOOP_REASON}`
 
 /** A generated write or removal refused because its path resolves outside the project. */
 export class OutsideProjectError extends Error {

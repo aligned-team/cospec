@@ -826,10 +826,15 @@ function keptFinding(l: KeptLeftover): Finding {
       l.kind === 'block'
         ? 'whether it holds a leftover openspec marker block'
         : 'whether it is openspec output'
+    // A link loop is no permission problem: the link is what to replace.
+    const fix =
+      l.error !== undefined && isLoopRefusal(l.error)
+        ? 'replace the looping link'
+        : 'fix its permissions'
     return {
       ...base,
       message: `${l.path} cannot be read to tell ${what} (${l.error})${home}`,
-      remedy: `fix its permissions, then re-run \`cospec doctor\` ${KEEP_NOTE}`,
+      remedy: `${fix}, then re-run \`cospec doctor\` ${KEEP_NOTE}`,
     }
   }
   if (l.kind === 'block') {

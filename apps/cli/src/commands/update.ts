@@ -73,7 +73,12 @@ import {
   statManaged,
   type Unmeasured,
 } from '../core/managed-read.ts'
-import { assertInvocationDirectory, findInstallations, RootSelectionError } from '../core/root.ts'
+import {
+  assertInvocationDirectory,
+  findInstallations,
+  initSkipsProjectFiles,
+  RootSelectionError,
+} from '../core/root.ts'
 import { composeAllTypes, TYPE_TABLE } from '../core/schema-compose.ts'
 import {
   adapterFor,
@@ -109,9 +114,11 @@ import {
 } from '../harness/copilot-cloud.ts'
 import { type Delivery, ideRestartLine, zeroArtifactLine } from '../harness/delivery.ts'
 import { hasHomeSkillEvidence, resolveHomeDir } from '../harness/home-root.ts'
+import { classifyLeftovers, removableProjectFiles } from '../harness/leftover-classify.ts'
 import {
   canAskLegacyConsent,
   consentLegacyMoves,
+  fileIdentity,
   LEGACY_CODEX_SKILL_ROOT,
   legacyMoveEntries,
   legacyMoveLines,
@@ -120,6 +127,7 @@ import {
   migrateLegacySkills,
   moveLegacyToolRoots,
   SHARED_SKILL_ROOT,
+  withRemovableReleased,
 } from '../harness/legacy-skills.ts'
 import {
   assertWorkflowConditionalsResolved,
@@ -1328,6 +1336,22 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     : writeOpts
   const withheld: WriteResult[] = []
   const removals = cleanupBlocked ? withheld : results
+  // What a removal below finds at a path this run no longer generates may be a file it did
+  // generate, or found current, under another name: a link at a folder on the way, or a hard link.
+  // Removing it would remove what the run wrote, so it is no removal's to take. Told by the file
+  // each path resolves to, taken once, and only when a removal asks.
+  let generatedIds: ReadonlySet<string> | undefined
+  const isGenerated = (abspath: string): boolean => {
+    const id = fileIdentity(abspath)
+    if (id === undefined) return false
+    generatedIds ??= new Set(
+      [...flat, ...md].flatMap((f) => {
+        const own = fileIdentity(f.abspath)
+        return own === undefined ? [] : [own]
+      }),
+    )
+    return generatedIds.has(id)
+  }
 
   const cloud = cloudActive ? emptyCopilotCloudReport() : undefined
   if (cloud !== undefined) {
@@ -1401,6 +1425,9 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
       newManifest.files[relpath] = prevFiles[relpath]!
       continue
     }
+    // A file this run generated under another name: not this record's to remove, and no longer a
+    // file cospec writes by this name, so the record goes.
+    if (isGenerated(abspath)) continue
     const { done: removed, planned } = attemptPlanned(relpath, removeOpts, (o) =>
       removeFrontmatterless(abspath, relpath, prevFiles[relpath], o),
     )
@@ -1423,6 +1450,7 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     attempt,
     attemptPlanned,
     (dir, error) => reads.addUnmeasured(dir, error),
+    isGenerated,
   )) {
     removals.push(removed)
   }
@@ -1581,6 +1609,8 @@ function removeOrphanMarkdown(
   attemptPlanned: PlannedAttempt,
   /** Note a directory nothing may search that hides what the sweep would look at. */
   unmeasured: (dir: string, error: string) => void,
+  /** Whether a path is a file this run generated under another name, which no sweep takes. */
+  isGenerated: (abspath: string) => boolean,
 ): WriteResult[] {
   // A directory nothing may search hides what a sweep would look at: whatever is below it is not
   // measured, so it is told as such, removes nothing and fails nothing, as `existsSync`'s "not
@@ -1604,6 +1634,7 @@ function removeOrphanMarkdown(
     scope: 'project' | 'home',
   ): WriteResult | undefined => {
     if (hidden(root, abspath, scope)) return undefined
+    if (isGenerated(abspath)) return undefined
     const { done, planned } = attemptPlanned(relpath, o, (oo) =>
       removeMarkdown(abspath, relpath, oo),
     )
@@ -1966,7 +1997,9 @@ export async function run(ctx: CommandContext): Promise<number> {
   )
   if (noArtifacts !== undefined) process.stdout.write(`${noArtifacts}\n`)
   for (const line of migrationLines(migration, check)) process.stdout.write(`${line}\n`)
-  for (const line of legacyMoveLines(moves, check)) process.stdout.write(`${line}\n`)
+  for (const line of legacyMoveLines(releasedAsInitSees(cwd, moves, generated), check)) {
+    process.stdout.write(`${line}\n`)
+  }
   for (const line of failedLines(failed)) process.stdout.write(`${line}\n`)
   for (const line of notMeasuredLines(notMeasured)) process.stdout.write(`${line}\n`)
   if (cleanupSkipped) process.stdout.write(`${cleanupLine(generated)}\n`)
@@ -1986,6 +2019,28 @@ export async function run(ctx: CommandContext): Promise<number> {
       : updateRestartLine(harnesses, undefined, selection.delivery)
   if (restart !== undefined) process.stdout.write(`${restart}\n`)
   return exitCode
+}
+
+/**
+ * `moves` with each kept copy marked as unedited release output only where `cospec init
+ * --remove-opsx` would delete it: init's own leftover classification lists it as removable, and
+ * init scans this project at all. Asked only when a move kept such a copy. A read that fails here
+ * only means the copy is not shown as one `--remove-opsx` deletes: init lists that failure itself.
+ */
+function releasedAsInitSees(
+  cwd: string,
+  moves: readonly LegacyToolMove[],
+  generated: GenerateResult,
+): readonly LegacyToolMove[] {
+  if (!moves.some((m) => m.released.length > 0)) return moves
+  if (initSkipsProjectFiles(cwd)) return withRemovableReleased(moves, new Set())
+  const classification = classifyLeftovers(cwd, {
+    homeRows: [],
+    emitted: emittedPaths(generated.results, generated.held),
+    globalPrompts: false,
+    unreadable: [],
+  })
+  return withRemovableReleased(moves, removableProjectFiles(classification))
 }
 
 /**

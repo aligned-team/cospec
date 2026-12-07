@@ -386,6 +386,20 @@ function hasPlanningShape(base: string): boolean {
   )
 }
 
+/**
+ * Whether `cospec init` at `dir`, a directory holding `openspec/`, leaves the project's own files
+ * alone: its `openspec/` has no planning shape and its config declares a `store:` line, or one it
+ * cannot read. {@link initPointerCheck} refuses that target or installs integrations only there,
+ * and neither scans the project for OpenSpec leftovers. It reads what that check reads at `dir`.
+ */
+export function initSkipsProjectFiles(dir: string): boolean {
+  if (hasPlanningShape(dir)) return false
+  const pointer = configStorePointer(dir)
+  return (
+    pointer.filePath !== null && (pointer.malformed !== undefined || pointer.value !== undefined)
+  )
+}
+
 /** What `cospec init` may do at a target (`initPointerCheck`). */
 export type InitPointerCheck =
   | { refusal: string }

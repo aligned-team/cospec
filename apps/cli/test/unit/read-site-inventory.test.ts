@@ -1425,6 +1425,14 @@ const ROWS: readonly Row[] = [
     via: { exempt: CLEANUP },
   },
   {
+    site: `${SRC}/harness/legacy-skills.ts:rmdirIfEmpty`,
+    call: 'lstatSync',
+    count: 1,
+    reads:
+      'whether that emptied folder is a link, which is no folder to remove (codex-link-self-delete)',
+    via: { exempt: CLEANUP },
+  },
+  {
     site: `${SRC}/harness/legacy-skills.ts:samePath`,
     call: 'existsSync',
     count: 2,
@@ -1454,6 +1462,17 @@ const ROWS: readonly Row[] = [
         'reached only for a file found to exist whose real path failed for a permission: an `lstat` and a `readlink` need none on the file itself',
     },
   })),
+  {
+    site: `${SRC}/harness/legacy-skills.ts:fileIdentity`,
+    call: 'statSync',
+    count: 1,
+    reads:
+      'a legacy copy and its replacement, or a path a removal would take and each file this run generated: which file each resolves to (codex-link-self-delete)',
+    via: {
+      exempt:
+        'it only tells one file under two names from two files: where the system cannot say (any errno), nothing is known to be the same file, and the caller goes on to the measured read it always made, which meets the errno as before',
+    },
+  },
   {
     site: `${SRC}/harness/legacy-skills.ts:linkedReplacement`,
     call: 'lstatSync',
@@ -1693,7 +1712,7 @@ const ROWS: readonly Row[] = [
     },
   })),
   {
-    site: `${SRC}/harness/scan-walk.ts:resolvesInsideProject`,
+    site: `${SRC}/harness/scan-walk.ts:placementOf`,
     call: 'realpathSync',
     count: 1,
     reads: 'the project root',

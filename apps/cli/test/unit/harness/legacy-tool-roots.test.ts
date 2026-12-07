@@ -6,6 +6,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -23,12 +24,14 @@ import {
   HARNESS_TABLE,
   type HarnessAdapter,
 } from '../../../src/harness/adapters.ts'
+import { classifyLeftovers, removableProjectFiles } from '../../../src/harness/leftover-classify.ts'
 import { legacyMoveFiles } from '../../../src/harness/legacy-move-files.ts'
 import {
   canAskLegacyConsent,
   consentLegacyMoves,
   legacyMoveLines,
   moveLegacyToolRoots,
+  withRemovableReleased,
 } from '../../../src/harness/legacy-skills.ts'
 import { isReleasedPath } from '../../../src/harness/released-output.ts'
 import { releasedOpsx, stampedAs } from '../../fixtures/released-leftovers.ts'
@@ -253,6 +256,7 @@ describe('moveLegacyToolRoots', () => {
         commandFiles: 0,
         keptInPlace: 0,
         linkedInPlace: 2,
+        released: [],
         declined: false,
         entries: [],
       },
@@ -679,3 +683,245 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     }
   },
 )
+
+// A copy kept because it differs from the destination is often an unedited file from an older
+// OpenSpec release, which `cospec init --remove-opsx` deletes: comparing by hand is the wrong
+// advice for those (change codex-link-self-delete). A group with an edited copy keeps the line.
+describe('the line for copies kept because they differ', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const DEST = '.kimi-code/skills/openspec-propose/SKILL.md'
+  const COPY2 = '.kimi/skills/openspec-explore/SKILL.md'
+  const DEST2 = '.kimi-code/skills/openspec-explore/SKILL.md'
+  const COMPARE =
+    'Nothing was overwritten — compare the two and delete the .kimi/ copy once you have kept ' +
+    'anything you customized.'
+
+  for (const dryRun of [false, true]) {
+    const mode = dryRun ? ' (plan)' : ''
+    test(`one unedited release copy points at --remove-opsx${mode}`, () => {
+      put(COPY, skill('1.13.1'))
+      put(DEST, '# customised\n')
+      const moves = moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun, table: TABLE })
+      expect(moves[0]!.released).toEqual([COPY])
+      expect(legacyMoveLines(moves, dryRun)).toEqual([
+        'Left 1 file in .kimi/ that differs from the copy in .kimi-code/. It is an unedited ' +
+          'file from an older OpenSpec release: cospec init --remove-opsx deletes it.',
+      ])
+      expect(read(COPY)).toBe(skill('1.13.1'))
+    })
+
+    test(`two unedited release copies, the plural${mode}`, () => {
+      put(COPY, skill('1.13.1'))
+      put(COPY2, skill('1.13.1', '', 'openspec-explore'))
+      put(DEST, '# customised\n')
+      put(DEST2, '# customised\n')
+      const moves = moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun, table: TABLE })
+      expect(legacyMoveLines(moves, dryRun)).toEqual([
+        'Left 2 files in .kimi/ that differ from the copy in .kimi-code/. They are unedited ' +
+          'files from an older OpenSpec release: cospec init --remove-opsx deletes them.',
+      ])
+    })
+
+    test(`only a copy the leftover classification lists as removable is marked${mode}`, () => {
+      put(COPY, skill('1.13.1'))
+      put(DEST, '# customised\n')
+      const moves = moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun, table: TABLE })
+      expect(legacyMoveLines(withRemovableReleased(moves, new Set()), dryRun)).toEqual([
+        `Left 1 file in .kimi/ that differs from the copy in .kimi-code/. ${COMPARE}`,
+      ])
+      expect(legacyMoveLines(withRemovableReleased(moves, new Set([COPY])), dryRun)).toEqual(
+        legacyMoveLines(moves, dryRun),
+      )
+    })
+
+    test(`an edited copy in the group keeps the compare line${mode}`, () => {
+      put(COPY, skill('1.13.1'))
+      put(COPY2, skill('1.13.1', 'Mine.\n', 'openspec-explore'))
+      put(DEST, '# customised\n')
+      put(DEST2, '# customised\n')
+      const moves = moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun, table: TABLE })
+      expect(moves[0]!.released).toEqual([COPY])
+      expect(legacyMoveLines(moves, dryRun)).toEqual([
+        `Left 2 files in .kimi/ that differ from the copy in .kimi-code/. ${COMPARE}`,
+      ])
+    })
+  }
+})
+
+// A link loop on a move's path is a loop, never "outside this project" (change
+// codex-link-self-delete); a link out of the project keeps its note.
+describe.skipIf(process.platform === 'win32')('a legacy move skipped for a link', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const notes = (fn: () => void): string => {
+    const out: string[] = []
+    const write = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      out.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    try {
+      fn()
+    } finally {
+      process.stderr.write = write
+    }
+    return out.join('')
+  }
+
+  for (const dryRun of [false, true]) {
+    test(`a looping destination folder says it loops${dryRun ? ' (plan)' : ''}`, () => {
+      put(COPY, skill('1.13.1'))
+      mkdirSync(join(dir, '.kimi-code/skills'), { recursive: true })
+      symlinkSync('openspec-propose', join(dir, '.kimi-code/skills/openspec-propose'))
+      const said = notes(() =>
+        moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun, table: TABLE }),
+      )
+      expect(said).toBe(
+        `cospec: skipping legacy ${COPY} migration because ` +
+          '.kimi-code/skills/openspec-propose/SKILL.md is, or runs through, a link loop\n',
+      )
+      expect(read(COPY)).toBe(skill('1.13.1'))
+    })
+  }
+
+  test('a looping new root says it loops', () => {
+    put(COPY, skill('1.13.1'))
+    symlinkSync('.kimi-code', join(dir, '.kimi-code'))
+    const said = notes(() =>
+      moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun: false, table: TABLE }),
+    )
+    expect(said).toBe(
+      'cospec: skipping legacy .kimi/ migration because .kimi-code is, or runs through, a link loop\n',
+    )
+  })
+
+  test('a destination out of the project keeps its note', () => {
+    put(COPY, skill('1.13.1'))
+    const outside = mkdtempSync(join(tmpdir(), 'cospec-legacy-outside-'))
+    try {
+      mkdirSync(join(dir, '.kimi-code/skills'), { recursive: true })
+      symlinkSync(outside, join(dir, '.kimi-code/skills/openspec-propose'))
+      const said = notes(() =>
+        moveLegacyToolRoots(dir, { timing: 'before-generation', dryRun: false, table: TABLE }),
+      )
+      expect(said).toBe(
+        `cospec: skipping legacy ${COPY} migration because it resolves outside this project\n`,
+      )
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+// What `cospec init --remove-opsx` deletes is what the leftover classification lists as removable
+// (change codex-link-self-delete): a plain release copy is, one reached through a link is not, and
+// none is while a failed read stops the project's removals.
+describe.skipIf(process.platform === 'win32')('removableProjectFiles', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+  const removable = (): Set<string> =>
+    removableProjectFiles(classifyLeftovers(dir, { homeRows: [], unreadable: [] }))
+
+  test('a plain release copy is removable', () => {
+    put(COPY, skill('1.13.1'))
+    expect(removable()).toEqual(new Set([COPY]))
+  })
+
+  test('a copy that is a link is not', () => {
+    put('real.md', skill('1.13.1'))
+    mkdirSync(join(dir, dirname(COPY)), { recursive: true })
+    symlinkSync('../../../real.md', join(dir, COPY))
+    expect(removable()).toEqual(new Set())
+  })
+
+  test('a copy under a linked skill folder is not', () => {
+    put('realdir/SKILL.md', skill('1.13.1'))
+    mkdirSync(join(dir, '.kimi/skills'), { recursive: true })
+    symlinkSync('../../realdir', join(dir, dirname(COPY)))
+    expect(removable()).toEqual(new Set())
+  })
+
+  test('none while a failed read stops the removals', () => {
+    expect(
+      removableProjectFiles({
+        removable: [{ scope: 'project', path: COPY, kind: 'file', rule: 'released-file' }],
+        kept: [],
+        stopped: { project: true, home: false },
+      }),
+    ).toEqual(new Set())
+  })
+})
+
+/** A failure recorder for a move, and what it recorded. */
+const failures = (): { failed: string[]; onFailure: (path: string) => void } => {
+  const failed: string[] = []
+  return { failed, onFailure: (path) => failed.push(path) }
+}
+
+// A link where a move prunes an emptied folder is no folder to remove, wherever it leads (change
+// codex-link-self-delete): it stays, and nothing fails. On the floor `rmdir` met the link and the
+// run failed with ENOTDIR.
+describe.skipIf(process.platform === 'win32')('a link where an emptied folder is pruned', () => {
+  const COPY = '.kimi/skills/openspec-propose/SKILL.md'
+
+  for (const [what, target] of [
+    ['an empty folder', (): string => (mkdirSync(join(dir, 'empty')), '../empty')],
+    [
+      'an empty folder out of the project',
+      (): string => mkdtempSync(join(tmpdir(), 'cospec-legacy-empty-')),
+    ],
+  ] as const) {
+    test(`.kimi/skills a link to ${what}: the link stays, nothing fails`, () => {
+      mkdirSync(join(dir, '.kimi'))
+      const to = target()
+      symlinkSync(to, join(dir, '.kimi/skills'))
+      const { failed, onFailure } = failures()
+      try {
+        moveLegacyToolRoots(dir, {
+          timing: 'before-generation',
+          dryRun: false,
+          table: TABLE,
+          onFailure,
+        })
+        expect(failed).toEqual([])
+        expect(lstatSync(join(dir, '.kimi/skills')).isSymbolicLink()).toBe(true)
+        expect(existsSync(join(dir, '.kimi/skills'))).toBe(true)
+      } finally {
+        if (to.startsWith('/')) rmSync(to, { recursive: true, force: true })
+      }
+    })
+  }
+
+  test('a skill moved out of a linked skill folder: the link and its emptied folder stay', () => {
+    put('realdir/SKILL.md', skill('1.13.1'))
+    mkdirSync(join(dir, '.kimi/skills'), { recursive: true })
+    symlinkSync('../../realdir', join(dir, dirname(COPY)))
+    const { failed, onFailure } = failures()
+    const moves = moveLegacyToolRoots(dir, {
+      timing: 'before-generation',
+      dryRun: false,
+      table: TABLE,
+      onFailure,
+    })
+    expect(failed).toEqual([])
+    expect(moves[0]!.entries).toEqual([
+      { path: COPY, outcome: 'moved', to: '.kimi-code/skills/openspec-propose/SKILL.md' },
+    ])
+    expect(read('.kimi-code/skills/openspec-propose/SKILL.md')).toBe(skill('1.13.1'))
+    expect(lstatSync(join(dir, dirname(COPY))).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(dir, 'realdir'))).toBe(true)
+  })
+
+  test('a link to a folder that is not empty stays, as it did', () => {
+    put('full/keep.txt', 'keep\n')
+    mkdirSync(join(dir, '.kimi'))
+    symlinkSync('../full', join(dir, '.kimi/skills'))
+    const { failed, onFailure } = failures()
+    moveLegacyToolRoots(dir, {
+      timing: 'before-generation',
+      dryRun: false,
+      table: TABLE,
+      onFailure,
+    })
+    expect(failed).toEqual([])
+    expect(read('.kimi/skills/keep.txt')).toBe('keep\n')
+  })
+})
