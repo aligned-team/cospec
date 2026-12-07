@@ -21,14 +21,14 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
   type Stats,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { IsolatedFailure } from '../core/errno.ts'
 import {
@@ -37,6 +37,13 @@ import {
   splitFrontmatter,
   type WriteResult,
 } from '../core/managed-files.ts'
+import {
+  listManaged,
+  readEvidence,
+  type ReadFailures,
+  readManagedBytes,
+  statEvidence,
+} from '../core/managed-read.ts'
 import { HARNESS_TABLE, type HarnessAdapter, SKILL_FILE } from './adapters.ts'
 import { dropLegacyCopy } from './leftover-remove.ts'
 import { legacyMoveFiles } from './legacy-move-files.ts'
@@ -67,6 +74,20 @@ export interface MigrateOptions {
   probe?: boolean
   /** A file that cannot be removed stays and is handed here; the rest still migrate. */
   onFailure?: OnFailure
+  /**
+   * A copy or directory that cannot be read stays, is recorded here (a read that only decides
+   * whether one file is removed blocks nothing), and is never reported as moved, removed or
+   * preserved, also when the migration is held back. Absent, the error propagates. A copy a
+   * directory nothing may search hides is not measured (design D13): it is noted here as such,
+   * never a failure, and nothing is removed because of it.
+   */
+  reads?: ReadFailures
+  /**
+   * The replacements that are on disk and current after this run. A copy whose replacement was
+   * rendered but is not among them (a held file, whose text depends on a workflow the run could not
+   * measure, is never written) stays, as a copy with no replacement does. Absent: every rendered one.
+   */
+  current?: ReadonlySet<string>
 }
 
 /**
@@ -98,20 +119,44 @@ export function migrateLegacySkills(
   opts: MigrateOptions,
 ): WriteResult[] {
   const legacyRoot = join(cwd, LEGACY_CODEX_SKILL_ROOT)
-  if (!existsSync(legacyRoot)) return []
   if (!renderedSharedSkills(emitted)) return []
+  // The gate was `existsSync`, which answered a hidden root with "not there": nothing to migrate,
+  // and nothing measured either (design D13).
+  const root = statEvidence(cwd, legacyRoot)
+  if (root.state === 'unmeasured') {
+    opts.reads?.addUnmeasured(root.dir, root.error)
+    return []
+  }
+  if (root.state === 'absent') return []
 
   const out: WriteResult[] = []
-  const entries = readdirSync(legacyRoot, { withFileTypes: true }).toSorted((a, b) =>
-    a.name.localeCompare(b.name),
-  )
+  const listing = listManaged(legacyRoot)
+  if (listing.state === 'absent') return []
+  if (listing.state === 'unreadable') {
+    if (opts.reads === undefined) throw listing.cause
+    opts.reads.add(LEGACY_CODEX_SKILL_ROOT, listing.error, false)
+    return []
+  }
+  const entries = listing.entries.toSorted((a, b) => a.name.localeCompare(b.name))
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith('cospec-')) continue
     const relpath = `${LEGACY_CODEX_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`
     const abspath = join(cwd, relpath)
-    if (!existsSync(abspath)) continue
-
-    const text = readFileSync(abspath, 'utf8')
+    // The gate was `existsSync`, which answered every failure with "not there". A copy its own
+    // folder (or `.codex/skills`) hides is neither there nor absent: it is not measured, removes
+    // nothing and fails nothing (design D13). A copy that is there and cannot be read stays and is
+    // listed, blocking nothing (D4).
+    const read = readEvidence(cwd, abspath, relpath, opts.reads, { blocks: false })
+    if (read.state === 'absent') continue
+    if (read.state === 'unmeasured') {
+      opts.reads?.addUnmeasured(read.dir, read.error)
+      continue
+    }
+    if (read.state === 'unreadable') {
+      if (opts.reads === undefined) throw read.cause
+      continue
+    }
+    const text = read.text
     const meta = readManagedMeta(text)
     // Foreign: not ours to move, not ours to report.
     if (meta.author !== MANAGED_AUTHOR || meta.contentHash === undefined) continue
@@ -119,8 +164,10 @@ export function migrateLegacySkills(
     // No replacement was rendered for this skill (a workflow this version
     // dropped). Never delete without a replacement; report it so the user is
     // told the file is still sitting in a legacy location.
-    if (!emitted.has(`${SHARED_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`)) {
-      out.push({ path: relpath, outcome: 'preserved-modified' })
+    // The same when the replacement was rendered but is not on disk and current after this run.
+    const replacement = `${SHARED_SKILL_ROOT}/${entry.name}/${SKILL_FILE}`
+    if (!emitted.has(replacement) || !(opts.current?.has(replacement) ?? true)) {
+      out.push({ path: relpath, outcome: 'preserved-modified', noReplacement: true })
       continue
     }
 
@@ -238,6 +285,11 @@ export interface LegacyMoveOptions {
    * that made that call first passes it, so no root is handled, or reported, twice.
    */
   consentOnly?: boolean
+  /**
+   * With `dryRun`, plan only the roots the same call applying would handle (without `toolIds`,
+   * the roots needing no consent): a run that holds its moves plans what it would have moved.
+   */
+  asApplied?: boolean
   dryRun: boolean
   /**
    * After generation: the repo-relative paths this run rendered. A legacy file moves only once
@@ -254,6 +306,11 @@ export interface LegacyMoveOptions {
    * move, as the binary catches each move and leaves the file. Absent, the error propagates.
    */
   onFailure?: OnFailure
+  /**
+   * Where a legacy file a directory nothing may search hides is noted as not measured (design
+   * D13): the floor's `existsSync` saw nothing to move there, so nothing moves and nothing fails.
+   */
+  reads?: ReadFailures
 }
 
 /** Move (or, dry, report) OpenSpec-managed files out of each row's legacy tool roots. */
@@ -266,10 +323,16 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
     for (const legacy of row.legacyToolRoots ?? []) {
       if ((legacy.timing ?? 'before-generation') !== opts.timing) continue
       if (legacy.root === row.skillsDir) continue
-      if (!opts.dryRun && opts.toolIds === undefined && legacy.needsConsent) continue
+      const applying = !opts.dryRun || opts.asApplied === true
+      if (applying && opts.toolIds === undefined && legacy.needsConsent) continue
       if (opts.consentOnly === true && !legacy.needsConsent) continue
       const legacyAbs = join(cwd, legacy.root)
-      if (!existsSync(legacyAbs)) continue
+      const rootStat = statEvidence(cwd, legacyAbs)
+      if (rootStat.state === 'unmeasured') {
+        opts.reads?.addUnmeasured(rootStat.dir, rootStat.error)
+        continue
+      }
+      if (rootStat.state === 'absent') continue
       if (!withinProject(cwd, legacyAbs) || !withinProject(cwd, join(cwd, row.skillsDir))) {
         process.stderr.write(
           `cospec: skipping legacy ${legacy.root}/ migration because the directory resolves outside this project\n`,
@@ -298,6 +361,7 @@ export function moveLegacyToolRoots(cwd: string, opts: LegacyMoveOptions): Legac
           dryRun: opts.dryRun,
           probe: opts.probe,
           onFailure: opts.onFailure,
+          reads: opts.reads,
         })
         if (entry === undefined) continue
         move.entries.push(entry)
@@ -341,13 +405,18 @@ export function consentLegacyMoves(
     ask: (question: string, notice: string) => boolean
     table?: readonly HarnessAdapter[]
     onFailure?: OnFailure
+    reads?: ReadFailures
   },
 ): LegacyToolMove[] {
   const out: LegacyToolMove[] = []
+  // The discovery pass reads every legacy root's files again, so a file it cannot read is handed to
+  // the same recorder as the move itself: the caller records each path once.
   const pending = moveLegacyToolRoots(cwd, {
     timing: 'before-generation',
     dryRun: true,
     table: opts.table,
+    onFailure: opts.onFailure,
+    reads: opts.reads,
   }).filter((m) => m.needsConsent)
   for (const found of pending) {
     if (!hasMovableContent(found)) {
@@ -372,6 +441,7 @@ export function consentLegacyMoves(
         dryRun: false,
         table: opts.table,
         onFailure: opts.onFailure,
+        reads: opts.reads,
       }),
     )
   }
@@ -443,10 +513,24 @@ function consentNotice(m: LegacyToolMove): string {
 
 function moveOne(
   cwd: string,
-  file: { from: string; to: string; dryRun: boolean; probe?: boolean; onFailure?: OnFailure },
+  file: {
+    from: string
+    to: string
+    dryRun: boolean
+    probe?: boolean
+    onFailure?: OnFailure
+    reads?: ReadFailures
+  },
 ): LegacyMoveEntry | undefined {
   const source = join(cwd, file.from)
-  if (!existsSync(source)) return undefined
+  // The gate was `existsSync`: a source a directory nothing may search hides was "not there", so
+  // nothing moved. It still moves nothing, and is told as not measured (design D13).
+  const sourceStat = statEvidence(cwd, source)
+  if (sourceStat.state === 'unmeasured') {
+    file.reads?.addUnmeasured(sourceStat.dir, sourceStat.error)
+    return undefined
+  }
+  if (sourceStat.state === 'absent') return undefined
   const destination = join(cwd, file.to)
   if (!withinProject(cwd, source) || !withinProject(cwd, destination)) {
     process.stderr.write(
@@ -454,16 +538,39 @@ function moveOne(
     )
     return undefined
   }
+  // One file under two names (a link at `to` that leads back to the copy) moves nothing, as before:
+  // asked first, whether or not the file can be read, and the same on every platform.
   if (samePath(source, destination)) return undefined
+  // Both files are read only when the destination exists, as the binary does to tell the same
+  // file from a different one. One that cannot be read stays and is listed against its own
+  // path, never moved or dropped on a guess.
+  // A destination a directory nothing may search hides is where the move writes, so the move is
+  // attempted and fails per file, as the floor's did (design D13 of unreadable-managed-files: a
+  // write to a hidden path is the failure it always was).
+  const destinationExists = statEvidence(cwd, destination).state === 'stat'
   let outcome: LegacyMoveEntry['outcome'] = 'moved'
-  if (existsSync(destination)) {
+  if (destinationExists) {
+    const sourceRead = readManagedBytes(source)
+    const destinationRead = readManagedBytes(destination)
+    for (const [path, read] of [
+      [file.from, sourceRead],
+      [file.to, destinationRead],
+    ] as const) {
+      if (read.state !== 'unreadable') continue
+      if (file.onFailure === undefined) throw read.cause
+      file.onFailure(path, read.cause)
+      return undefined
+    }
+    if (sourceRead.state !== 'bytes') return undefined
     // The same bytes behind a link at `to`, or `to` the same file through a hard link: the deleter
     // never drops a copy then (design R2), so a plan says the copy stays, as the run will.
-    outcome = !equivalent(source, destination)
-      ? 'preserved-modified'
-      : linkedReplacement(source, destination)
-        ? 'preserved-linked'
-        : 'removed'
+    outcome =
+      destinationRead.state !== 'bytes' ||
+      !isRedundantCopy(source, sourceRead.bytes, destination, destinationRead.bytes)
+        ? 'preserved-modified'
+        : linkedReplacement(source, destination)
+          ? 'preserved-linked'
+          : 'removed'
   }
   if (outcome === 'preserved-linked') return { path: file.from, outcome, to: file.to }
   if (outcome !== 'preserved-modified') {
@@ -526,13 +633,27 @@ function linkedReplacement(source: string, destination: string): boolean {
   return from.dev === to.dev && from.ino === to.ino
 }
 
-/** Upstream's `classifyManagedFile` equality: the same bytes, or the same generated skill. */
-function equivalent(source: string, destination: string): boolean {
-  return isRedundantCopy(source, readFileSync(source), destination, readFileSync(destination))
-}
-
 /** Two paths naming one file once symlinks resolve (`ln -s .devin .windsurf`). */
 function samePath(a: string, b: string): boolean {
   if (!existsSync(a) || !existsSync(b)) return false
-  return realpathSync.native(a) === realpathSync.native(b)
+  return realPathOf(a) === realPathOf(b)
+}
+
+/**
+ * `realpath` of an existing file. On macOS the real path of a file this process may not read (mode
+ * 000) cannot be taken, where Linux takes it; then it is the real path of its folder joined with its
+ * name, a link at the leaf followed by hand, which needs no permission on the file itself. So the
+ * answer is the same on both platforms (design D12 of unreadable-managed-files).
+ */
+function realPathOf(abs: string, hops = 0): string {
+  try {
+    return realpathSync.native(abs)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if ((code !== 'EACCES' && code !== 'EPERM') || hops > 40) throw error
+  }
+  if (lstatSync(abs).isSymbolicLink()) {
+    return realPathOf(resolve(dirname(abs), readlinkSync(abs)), hops + 1)
+  }
+  return join(realpathSync.native(dirname(abs)), basename(abs))
 }

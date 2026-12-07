@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -12,6 +20,7 @@ import {
   splitFrontmatter,
   writeManifest,
 } from '../../../src/core/managed-files.ts'
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 import {
   assertCopilotCloudPaths,
   classifyCloudFile,
@@ -23,6 +32,7 @@ import {
   copilotAgentContent,
   copilotAgentFrontmatter,
   copilotSetupStepsContent,
+  hasManagedCloudFiles,
 } from '../../../src/harness/copilot-cloud.ts'
 
 let cwd: string
@@ -239,3 +249,55 @@ describe('the path guards', () => {
     expect(() => assertCopilotCloudPaths(cwd)).not.toThrow()
   })
 })
+
+// A cloud file this process cannot read is neither managed nor modified: it is recorded, and
+// nothing is written over it or removed on a guess (unreadable-managed-files design D2, D7).
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a cloud file it cannot read',
+  () => {
+    test('classifyCloudFile answers unreadable, recording it in the role asked for', () => {
+      put(COPILOT_CLOUD_FILES.agent, copilotAgentContent())
+      chmodSync(join(cwd, COPILOT_CLOUD_FILES.agent), 0)
+      try {
+        const deciding = new ReadFailures()
+        expect(classifyCloudFile(cwd, COPILOT_CLOUD_FILES.agent, undefined, deciding)).toBe(
+          'unreadable',
+        )
+        expect(deciding.entries().map((e) => [e.path, e.blocks])).toEqual([
+          [COPILOT_CLOUD_FILES.agent, true],
+        ])
+        const removal = new ReadFailures()
+        expect(classifyCloudFile(cwd, COPILOT_CLOUD_FILES.agent, undefined, removal, false)).toBe(
+          'unreadable',
+        )
+        expect(removal.entries().map((e) => e.blocks)).toEqual([false])
+        // Not managed: the decision to write on seeing a managed file does not fire on it.
+        expect(hasManagedCloudFiles(cwd, undefined, new ReadFailures())).toBe(false)
+      } finally {
+        chmodSync(join(cwd, COPILOT_CLOUD_FILES.agent), 0o644)
+      }
+    })
+
+    test('a directory where a cloud file belongs is unreadable with EISDIR', () => {
+      mkdirSync(join(cwd, COPILOT_CLOUD_FILES.setupSteps), { recursive: true })
+      const reads = new ReadFailures()
+      expect(classifyCloudFile(cwd, COPILOT_CLOUD_FILES.setupSteps, undefined, reads)).toBe(
+        'unreadable',
+      )
+      expect(reads.entries().map((e) => e.error.split(':')[0])).toEqual(['EISDIR'])
+    })
+
+    test('an alternate profile beside an unreadable agent file leaves it as it is', () => {
+      put(COPILOT_AGENT_ALTERNATE_FILE, 'mine\n')
+      put(COPILOT_CLOUD_FILES.agent, copilotAgentContent())
+      chmodSync(join(cwd, COPILOT_CLOUD_FILES.agent), 0)
+      try {
+        const reads = new ReadFailures()
+        expect(classifyCopilotAgentReconciliation(cwd, undefined, reads)).toBe('skip')
+        expect(reads.entries().map((e) => e.path)).toEqual([COPILOT_CLOUD_FILES.agent])
+      } finally {
+        chmodSync(join(cwd, COPILOT_CLOUD_FILES.agent), 0o644)
+      }
+    })
+  },
+)

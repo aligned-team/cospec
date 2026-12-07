@@ -15,6 +15,7 @@ import {
   renderManaged,
   splitFrontmatter,
 } from '../core/managed-files.ts'
+import { errnoCodeOf, type ReadFailures, readManaged, statManaged } from '../core/managed-read.ts'
 import { assertInsideProject, LinkLoopError, OutsideProjectError } from './scan-walk.ts'
 
 // The GitHub Copilot cloud coding-agent files, ported from the pinned binary's
@@ -60,6 +61,11 @@ export function isCopilotCloudPath(relPath: string): boolean {
  */
 export class CopilotCloudError extends Error {
   path: string | undefined
+  /**
+   * The guard could not look at the path for a permission (a directory above it nothing may
+   * search, say): what is there is not known, so a plan cannot call it current.
+   */
+  unreadable = false
 
   constructor(message: string, path?: string) {
     super(message)
@@ -104,32 +110,55 @@ export function copilotAgentContent(): string {
   return renderManaged(copilotAgentFrontmatter())
 }
 
-export type CloudFileState = 'absent' | ManagedState
+export type CloudFileState = 'absent' | ManagedState | 'unreadable'
 
 /**
  * Classify one project-relative path. Only the two cloud files can be `managed` or
  * `modified`; any other existing path (OpenSpec's `openspec.agent.md`, a user's own agent)
- * is `foreign` and never ours.
+ * is `foreign` and never ours. A cloud file that cannot be read for a permission, or is a
+ * directory, is `unreadable`: it is recorded in `reads` (in the role `blocks` says: the decision
+ * to write the cloud files decides what a run writes, a removal's classification does not) and is
+ * neither managed nor modified, so nothing is written over it or removed on a guess. A file below
+ * a directory nothing may search is the same when `reportUnsearchable` says the caller acts on
+ * the answer (a removal, which has no write to fail and would otherwise settle the record of a
+ * file it never saw); for a caller that only decides whether the files are in use it is an
+ * absence, as the file's presence cannot be known.
  */
 export function classifyCloudFile(
   cwd: string,
   relPath: string,
   manifest: Manifest | undefined = readManifest(cwd),
+  reads?: ReadFailures,
+  blocks = true,
+  reportUnsearchable = false,
 ): CloudFileState {
   const full = join(cwd, relPath)
-  if (!existsSync(full)) return 'absent'
-  if (!CLOUD_PATHS.includes(relPath)) return 'foreign'
-  const text = readFileSync(full, 'utf8')
+  if (!CLOUD_PATHS.includes(relPath)) return existsSync(full) ? 'foreign' : 'absent'
+  // The gate was `existsSync`: a failure other than a permission one is "not there".
+  const stat = statManaged(full, { existenceTest: true })
+  if (stat.state === 'absent') return 'absent'
+  if (stat.state === 'unreadable') {
+    if (!reportUnsearchable) return 'absent'
+    reads?.add(relPath, stat.error, blocks)
+    return 'unreadable'
+  }
+  const read = readManaged(full)
+  if (read.state === 'absent') return 'absent'
+  if (read.state === 'unreadable') {
+    reads?.add(relPath, read.error, blocks)
+    return 'unreadable'
+  }
   return relPath === COPILOT_CLOUD_FILES.agent
-    ? classifyManagedMarkdown(text)
-    : classifyManifestFile(text, manifest?.files[relPath])
+    ? classifyManagedMarkdown(read.text)
+    : classifyManifestFile(read.text, manifest?.files[relPath])
 }
 
 export function classifyCloudFiles(
   cwd: string,
   manifest: Manifest | undefined = readManifest(cwd),
+  reads?: ReadFailures,
 ): Record<string, CloudFileState> {
-  return Object.fromEntries(CLOUD_PATHS.map((p) => [p, classifyCloudFile(cwd, p, manifest)]))
+  return Object.fromEntries(CLOUD_PATHS.map((p) => [p, classifyCloudFile(cwd, p, manifest, reads)]))
 }
 
 export type AgentReconciliation = 'reconcile' | 'skip' | 'remove-managed'
@@ -143,10 +172,12 @@ export type AgentReconciliation = 'reconcile' | 'skip' | 'remove-managed'
 export function classifyCopilotAgentReconciliation(
   cwd: string,
   manifest: Manifest | undefined = readManifest(cwd),
+  reads?: ReadFailures,
 ): AgentReconciliation {
   if (!existsSync(join(cwd, COPILOT_AGENT_ALTERNATE_FILE))) return 'reconcile'
-  const state = classifyCloudFile(cwd, COPILOT_CLOUD_FILES.agent, manifest)
-  if (state === 'absent') return 'skip'
+  const state = classifyCloudFile(cwd, COPILOT_CLOUD_FILES.agent, manifest, reads)
+  // A profile that cannot be read is not told from a conflicting one: it is left as it is.
+  if (state === 'absent' || state === 'unreadable') return 'skip'
   if (state === 'managed') return 'remove-managed'
   throw new CopilotCloudError(
     `Conflicting Copilot agent profiles: preserve either ${COPILOT_AGENT_ALTERNATE_FILE} or ${COPILOT_CLOUD_FILES.agent}`,
@@ -204,7 +235,10 @@ function guard(relPath: string, check: () => void): void {
     }
     const failure = expectedCloudFailure(error, relPath)
     if (failure === undefined) throw error
-    throw new CopilotCloudError(failure.error, relPath)
+    const refused = new CopilotCloudError(failure.error, relPath)
+    const code = errnoCodeOf(error)
+    refused.unreadable = code === 'EACCES' || code === 'EPERM'
+    throw refused
   }
 }
 
@@ -260,9 +294,17 @@ function firstLine(error: unknown): string {
 export function readCopilotCloudOptIn(cwd: string, warn: Warn = warnStderr): boolean | undefined {
   const path = resolveConfigFilePath(cwd)
   if (path === undefined) return undefined
+  // A config that cannot be read (a permission, a directory) reads as undecided with the
+  // binary's own sentence, as `readProjectConfig` ignores it; `doctor`'s config check reports it.
+  const read = readManaged(path)
+  if (read.state === 'absent') return undefined
+  if (read.state === 'unreadable') {
+    warn(`Warning: could not parse ${path} (${read.error.split('\n')[0]}); ignoring it.`)
+    return undefined
+  }
   let raw: unknown
   try {
-    raw = parseYaml(readFileSync(path, 'utf8'))
+    raw = parseYaml(read.text)
   } catch (error) {
     if (error instanceof Error && error.name.startsWith('YAML')) {
       warn(`Warning: could not parse ${path} (${firstLine(error)}); ignoring it.`)
@@ -299,7 +341,15 @@ export function persistCopilotCloudOptIn(
   const path = resolveConfigFilePath(cwd)
   if (path === undefined) return false
   try {
-    const parsed = parseDocument(readFileSync(path, 'utf8'))
+    const read = readManaged(path)
+    if (read.state === 'absent') return false
+    if (read.state === 'unreadable') {
+      warn(
+        `Warning: could not save githubCopilot.cloudAgent to ${path} (${errnoCodeOf(read.cause)}).`,
+      )
+      return false
+    }
+    const parsed = parseDocument(read.text)
     if (parsed.errors.length > 0) {
       warn(
         `Warning: could not parse ${path} (${firstLine(parsed.errors[0])}); left unchanged, githubCopilot.cloudAgent was not saved.`,
@@ -383,14 +433,17 @@ export interface CopilotCloudDecisionInput {
   json: boolean
   terminal: CopilotCloudTerminal
   warn?: Warn
+  /** Where a cloud file that cannot be read is recorded (the decision reads it). */
+  reads?: ReadFailures
 }
 
 /** Whether a managed (untouched, cospec-written) cloud file is on disk. */
 export function hasManagedCloudFiles(
   cwd: string,
   manifest: Manifest | undefined = readManifest(cwd),
+  reads?: ReadFailures,
 ): boolean {
-  return Object.values(classifyCloudFiles(cwd, manifest)).includes('managed')
+  return Object.values(classifyCloudFiles(cwd, manifest, reads)).includes('managed')
 }
 
 /**
@@ -432,7 +485,7 @@ export function decideCopilotCloud(input: CopilotCloudDecisionInput): CopilotClo
       ignoredFlag: false,
     }
   }
-  if (hasManagedCloudFiles(cwd)) {
+  if (hasManagedCloudFiles(cwd, undefined, input.reads)) {
     return {
       tier: 'existing-files',
       write: true,
@@ -508,11 +561,12 @@ export function implicitCopilotCloudDirective(
   harnesses: readonly string[],
   manifest: Manifest | undefined,
   warn?: Warn,
+  reads?: ReadFailures,
 ): CopilotCloudDirective {
   if (!copilotSelected(harnesses)) return 'remove'
   const persisted = readCopilotCloudOptIn(cwd, warn)
   if (persisted !== undefined) return persisted ? 'write' : 'remove'
-  return hasManagedCloudFiles(cwd, manifest) ? 'write' : 'leave'
+  return hasManagedCloudFiles(cwd, manifest, reads) ? 'write' : 'leave'
 }
 
 /** The hint an interactive, undecided `update` prints; names cospec's own command. */

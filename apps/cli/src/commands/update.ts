@@ -31,7 +31,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import { openspecDir } from '../core/change.ts'
@@ -54,6 +54,7 @@ import {
   isKeptEdited,
   MANAGED_AUTHOR,
   type Manifest,
+  MANIFEST_RELPATH,
   manifestPath,
   manifestUpToDate,
   normalizeEquivalent,
@@ -64,6 +65,14 @@ import {
   writeManifest,
   type WriteResult,
 } from '../core/managed-files.ts'
+import {
+  readEvidence,
+  ReadFailures,
+  readManaged,
+  statEvidence,
+  statManaged,
+  type Unmeasured,
+} from '../core/managed-read.ts'
 import { assertInvocationDirectory, findInstallations, RootSelectionError } from '../core/root.ts'
 import { composeAllTypes, TYPE_TABLE } from '../core/schema-compose.ts'
 import {
@@ -83,9 +92,11 @@ import {
   assertCopilotCloudRemovalPaths,
   classifyCloudFile,
   classifyCopilotAgentReconciliation,
+  type CloudFileState,
   COPILOT_CLOUD_FILES,
   copilotAgentFrontmatter,
   type CopilotCloudDirective,
+  CopilotCloudError,
   type CopilotCloudReport,
   copilotCloudUpdateLines,
   copilotHarnessId,
@@ -115,6 +126,7 @@ import {
   commandWriteReason,
   skillWriteReason,
 } from '../harness/optional-workflow.ts'
+import { OPENSPEC_SKILL_DIRS } from '../harness/released-output.ts'
 import { readWorkflowManifest, renderHarnessFiles } from '../harness/render.ts'
 import {
   assertInsideProject,
@@ -170,74 +182,192 @@ function readManagedMeta(text: string): ManagedMeta | undefined {
   }
 }
 
-/** Whether `abspath` is a markdown file cospec wrote (its frontmatter says so). */
-function isManagedFile(abspath: string): boolean {
-  return existsSync(abspath) && isCospecManagedMarkdown(readFileSync(abspath, 'utf8'))
+/**
+ * The path a report names `abspath` by: project-relative (`/`-joined) under `cwd`, absolute
+ * otherwise (a home-scoped file, listed by its absolute path).
+ */
+export function shownPath(cwd: string, abspath: string): string {
+  const rel = relative(cwd, abspath)
+  return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? abspath : rel.split(sep).join('/')
 }
 
-/** Whether a cospec-managed skill of any workflow sits under `root` (a project-relative base). */
-function hasManagedSkill(root: string, base: string): boolean {
+/**
+ * What the file system says of one path whose presence is evidence (design D13): `present` (a
+ * markdown file cospec wrote, read by this run), `unreadable` (a file stands at that path and this
+ * process cannot read it: it is there, at a path only cospec's generate writes, and is recorded in
+ * `reads` in the role `blocks` says, design D2), `absent`, or {@link Unmeasured} (a directory
+ * above it that nothing may search hides it, so it cannot be told from a missing one: nothing is
+ * recorded, and the caller decides whether it is told).
+ */
+type Presence = 'present' | 'unreadable' | 'absent' | Unmeasured
+
+function managedPresence(
+  cwd: string,
+  root: string,
+  abspath: string,
+  reads: ReadFailures | undefined,
+  blocks = true,
+): Presence {
+  const read = readEvidence(root, abspath, shownPath(cwd, abspath), reads, {
+    blocks,
+    show: (dir) => shownPath(cwd, dir),
+  })
+  if (read.state === 'unmeasured' || read.state === 'unreadable') {
+    return read.state === 'unreadable' ? 'unreadable' : read
+  }
+  return read.state === 'text' && isCospecManagedMarkdown(read.text) ? 'present' : 'absent'
+}
+
+/** Whether a presence says cospec's file stands there: read, or there and unreadable. */
+const standsThere = (p: Presence): boolean => p === 'present' || p === 'unreadable'
+
+/**
+ * Whether a cospec-managed skill of any workflow sits under `root` (a project-relative base). A
+ * legacy root's skill is what a migration removes, so an unreadable one blocks nothing. A skill
+ * that cannot be measured is not evidence that one sits there.
+ */
+function hasManagedSkill(
+  cwd: string,
+  root: string,
+  base: string,
+  reads: ReadFailures | undefined,
+  blocks = true,
+): boolean {
   return readWorkflowManifest().workflows.some((w) =>
-    isManagedFile(join(root, base, w.skill, SKILL_FILE)),
+    standsThere(managedPresence(cwd, root, join(root, base, w.skill, SKILL_FILE), reads, blocks)),
   )
 }
 
 /**
- * Whether the command file at `relpath` is cospec's: a markdown command by its frontmatter
- * provenance, a frontmatter-less one by its manifest entry.
+ * Whether the command file at `relpath` is cospec's, as {@link managedPresence} answers: a
+ * markdown command by its frontmatter provenance, a frontmatter-less one by its manifest entry
+ * (only `stat`ed, as `existsSync` asked it).
  */
-function isManagedCommand(
+function commandPresence(
   cwd: string,
   row: HarnessAdapter,
   relpath: string,
   tracked: Readonly<Record<string, string>>,
-): boolean {
-  if (!existsSync(join(cwd, relpath))) return false
-  if (!carriesFrontmatter(row.commands!.serializer)) return tracked[relpath] !== undefined
-  return isCospecManagedMarkdown(readFileSync(join(cwd, relpath), 'utf8'))
+  reads?: ReadFailures,
+): Presence {
+  const abspath = join(cwd, relpath)
+  if (!carriesFrontmatter(row.commands!.serializer)) {
+    if (tracked[relpath] === undefined) return 'absent'
+    const stat = statEvidence(cwd, abspath)
+    if (stat.state === 'unmeasured') return stat
+    return stat.state === 'stat' ? 'present' : 'absent'
+  }
+  const read = readEvidence(cwd, abspath, relpath, reads)
+  if (read.state === 'unmeasured' || read.state === 'unreadable') {
+    return read.state === 'unreadable' ? 'unreadable' : read
+  }
+  return read.state === 'text' && isCospecManagedMarkdown(read.text) ? 'present' : 'absent'
 }
 
-/** Whether the row's command surface holds cospec's command for any workflow. */
+/**
+ * Whether the row's command surface holds cospec's command for any workflow. A file the manifest
+ * names that a directory nothing may search hides is no evidence, and is told as not measured: it
+ * is a managed file the run knows of and cannot look at.
+ */
 function hasManagedCommand(
   cwd: string,
   row: HarnessAdapter,
   tracked: Readonly<Record<string, string>>,
+  reads?: ReadFailures,
 ): boolean {
   return readWorkflowManifest().workflows.some((w) => {
     const relpath = commandPath(row, w.command)
-    return relpath !== undefined && isManagedCommand(cwd, row, relpath, tracked)
+    if (relpath === undefined) return false
+    const found = commandPresence(cwd, row, relpath, tracked, reads)
+    if (typeof found === 'object' && tracked[relpath] !== undefined) {
+      reads?.addUnmeasured(found.dir, found.error)
+    }
+    return standsThere(found)
   })
 }
 
+/** The workflows of one row by what the file system says of them (design D13). */
+export interface WorkflowPresence {
+  /** A cospec skill (in the skills root, or a legacy root not yet moved out of) or command this run read. */
+  installed: Set<string>
+  /**
+   * No surface was read and at least one could not be: a cospec file stands there unreadable (a
+   * failure already recorded), or a directory nothing may search hides one. Never installed and
+   * never absent: nothing is rendered, written, created or removed on a guess about it, and it is
+   * neither "outside the profile" nor a workflow `update` "would install". Each id maps to the
+   * directories that hide it (none for an unreadable file).
+   */
+  unknown: Map<string, Unmeasured[]>
+  /** The {@link unknown} ids of which a cospec file stands there unreadable: they are there. */
+  unreadable: Set<string>
+}
+
 /**
- * The workflow ids `row` already has installed in `cwd`: every one whose cospec-managed skill
- * (in the row's skills root, or a legacy root it has not been moved out of) or command is on
- * disk. Both surfaces count, whatever the delivery, so a workflow whose surface a delivery
- * switch dropped stays installed and returns when the switch is undone. `update` renders
- * these beside the profile's set: it never removes an installed workflow (design D4).
+ * The workflow ids `row` has in `cwd`, by presence: every one whose cospec-managed skill (in the
+ * row's skills root, or a legacy root it has not been moved out of) or command this run read is
+ * `installed`. Both surfaces count, whatever the delivery, so a workflow whose surface a delivery
+ * switch dropped stays installed and returns when the switch is undone. A file that cannot be
+ * read is recorded in `reads`, and it and a file a directory nothing may search hides make the
+ * workflow `unknown`, not installed and not absent.
+ */
+export function workflowPresence(
+  cwd: string,
+  row: HarnessAdapter,
+  tracked: Readonly<Record<string, string>>,
+  home: string = resolveHomeDir(),
+  reads?: ReadFailures,
+): WorkflowPresence {
+  const skills = skillsRoot(row)
+  const skillBases: { root: string; base: string; legacy: boolean }[] = [
+    { root: skills.scope === 'home' ? home : cwd, base: skills.root, legacy: false },
+    ...legacySkillsRoots(row).map((base) => ({ root: cwd, base, legacy: true })),
+  ]
+  const installed = new Set<string>()
+  const unknown = new Map<string, Unmeasured[]>()
+  const unreadable = new Set<string>()
+  for (const w of readWorkflowManifest().workflows) {
+    const command = commandPath(row, w.command)
+    // In the floor's order (each skills base, then the command), stopping at the first surface
+    // read as cospec's: the floor's `some(…) || …` never read a later surface, so a later surface
+    // that cannot be read is neither read nor recorded here (design D13).
+    const probes: (() => Presence)[] = [
+      ...skillBases.map(
+        ({ root, base, legacy }) =>
+          () =>
+            managedPresence(cwd, root, join(root, base, w.skill, SKILL_FILE), reads, !legacy),
+      ),
+      ...(command === undefined ? [] : [() => commandPresence(cwd, row, command, tracked, reads)]),
+    ]
+    const found: Presence[] = []
+    for (const probe of probes) {
+      found.push(probe())
+      if (found.at(-1) === 'present') break
+    }
+    if (found.includes('present')) installed.add(w.id)
+    else if (found.some((p) => p !== 'absent')) {
+      if (found.includes('unreadable')) unreadable.add(w.id)
+      unknown.set(
+        w.id,
+        found.filter((p): p is Unmeasured => typeof p === 'object'),
+      )
+    }
+  }
+  return { installed, unknown, unreadable }
+}
+
+/**
+ * The workflow ids `row` already has installed in `cwd` ({@link workflowPresence}'s `installed`).
+ * `update` renders these beside the profile's set: it never removes an installed workflow
+ * (design D4).
  */
 export function installedWorkflowIds(
   cwd: string,
   row: HarnessAdapter,
   tracked: Readonly<Record<string, string>>,
   home: string = resolveHomeDir(),
+  reads?: ReadFailures,
 ): Set<string> {
-  const skills = skillsRoot(row)
-  const skillBases: { root: string; base: string }[] = [
-    { root: skills.scope === 'home' ? home : cwd, base: skills.root },
-    ...legacySkillsRoots(row).map((base) => ({ root: cwd, base })),
-  ]
-  const ids = new Set<string>()
-  for (const w of readWorkflowManifest().workflows) {
-    const command = commandPath(row, w.command)
-    if (
-      skillBases.some(({ root, base }) => isManagedFile(join(root, base, w.skill, SKILL_FILE))) ||
-      (command !== undefined && isManagedCommand(cwd, row, command, tracked))
-    ) {
-      ids.add(w.id)
-    }
-  }
-  return ids
+  return workflowPresence(cwd, row, tracked, home, reads).installed
 }
 
 /**
@@ -245,29 +375,40 @@ export function installedWorkflowIds(
  * legacy root; or in its skills root when it is that root's writer (for a home-scoped row, a
  * cospec skill in the home skills directory); or a cospec command of any workflow; or its
  * rules file. Any workflow counts, so a profile that leaves out `propose`, or a delivery that
- * writes no skills, does not hide an installed harness.
+ * writes no skills, does not hide an installed harness. A file that cannot be read counts as
+ * evidence and is recorded in `reads`; a path a directory nothing may search hides is no
+ * evidence (design D13), and is told as not measured when the manifest names it.
  */
 function hasHarnessEvidence(
   cwd: string,
   row: HarnessAdapter,
   table: readonly HarnessAdapter[],
   tracked: Readonly<Record<string, string>>,
+  reads?: ReadFailures,
 ): boolean {
   // A pre-migration install is detected by its LEGACY base alone — without that,
   // a `.codex/skills` tree would stop being regenerated and never be cleaned up.
-  if (legacySkillsRoots(row).some((base) => hasManagedSkill(cwd, base))) return true
+  if (legacySkillsRoots(row).some((base) => hasManagedSkill(cwd, cwd, base, reads, false))) {
+    return true
+  }
   const skills = skillsRoot(row)
   if (
     skills.scope === 'project' &&
-    hasManagedSkill(cwd, skills.root) &&
-    isSharedSkillTargetActive(cwd, row.id, table)
+    hasManagedSkill(cwd, cwd, skills.root, reads) &&
+    isSharedSkillTargetActive(cwd, row.id, table, reads)
   ) {
     return true
   }
   // A home-scoped row has no project skills; its evidence is a cospec skill in the home root.
-  if (skills.scope === 'home' && hasHomeSkillEvidence(row, ['cospec'])) return true
-  if (hasManagedCommand(cwd, row, tracked)) return true
-  return row.rulesPath !== undefined && existsSync(join(cwd, row.rulesPath))
+  if (skills.scope === 'home' && hasHomeSkillEvidence(row, ['cospec'], reads)) return true
+  if (hasManagedCommand(cwd, row, tracked, reads)) return true
+  if (row.rulesPath === undefined) return false
+  const rules = statEvidence(cwd, join(cwd, row.rulesPath))
+  if (rules.state === 'unmeasured') {
+    if (tracked[row.rulesPath] !== undefined) reads?.addUnmeasured(rules.dir, rules.error)
+    return false
+  }
+  return rules.state === 'stat'
 }
 
 /**
@@ -275,17 +416,19 @@ function hasHarnessEvidence(
  * for the row that writes it, so a repo whose `.agents/skills` was written for codex does not
  * report agents or zed as well; a row on that root is still reported through a surface of
  * its own (a rules file, a command directory). A harness the last run could not write is
- * reported too, so the next `update` retries it. `table` is a test seam.
+ * reported too, so the next `update` retries it. `table` is a test seam. A file that cannot be
+ * read counts as evidence and is recorded in `reads`.
  */
 export function detectHarnesses(
   cwd: string,
   table: readonly HarnessAdapter[] = HARNESS_TABLE,
+  reads?: ReadFailures,
 ): HarnessName[] {
-  const manifest = readManifest(cwd)
+  const manifest = readManifest(cwd, reads)
   const tracked = manifest?.files ?? {}
   const retry = new Set(manifest?.retry ?? [])
   return table
-    .filter((row) => retry.has(row.id) || hasHarnessEvidence(cwd, row, table, tracked))
+    .filter((row) => retry.has(row.id) || hasHarnessEvidence(cwd, row, table, tracked, reads))
     .map((row) => row.id as HarnessName)
 }
 
@@ -306,6 +449,19 @@ function atomicWrite(path: string, content: string): void {
 
 // --- managed writes (dry-run aware) ----------------------------------------
 
+/**
+ * Whether a managed file is on disk, as `existsSync` answers it, except that a permission that
+ * hides the path (a directory above it nothing may search) is the file's own failure when `strict`:
+ * it is thrown for the caller's `attempt` to list, because such a file is neither there nor
+ * missing, so a write is never planned as `created` and a removal is never skipped as "nothing to
+ * remove" (design D13). A plan that asks nothing of the file system keeps `existsSync`'s answer.
+ */
+function presentOnDisk(abspath: string, strict = true): boolean {
+  const stat = statManaged(abspath, { existenceTest: true })
+  if (stat.state === 'unreadable' && strict) throw stat.cause
+  return stat.state === 'stat'
+}
+
 interface WriteOpts {
   dryRun: boolean
   force: boolean
@@ -324,6 +480,12 @@ interface WriteOpts {
    * allowed, so it reports the permission or path-type failure a real run would meet.
    */
   probe?: boolean
+  /**
+   * The run asks the file system about the file (a real run, or a plan that probes): a path it
+   * cannot look at is the file's failure, and is never planned as `created`. A plan that does not
+   * probe (`doctor`'s) takes the absence it always did, which `doctor` tells as the directory.
+   */
+  measure?: boolean
 }
 
 /**
@@ -357,7 +519,7 @@ function writeFrontmatterless(
   opts: WriteOpts,
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
-  if (!existsSync(abspath)) {
+  if (!presentOnDisk(abspath, opts.measure === true)) {
     put(abspath, content, opts)
     return { path: relpath, outcome: 'created' }
   }
@@ -391,7 +553,7 @@ function writeMarkdown(
   opts: WriteOpts,
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
-  if (!existsSync(abspath)) {
+  if (!presentOnDisk(abspath, opts.measure === true)) {
     put(abspath, content, opts)
     return { path: relpath, outcome: 'created' }
   }
@@ -422,7 +584,7 @@ function removeFrontmatterless(
   priorHash: string | undefined,
   opts: WriteOpts,
 ): WriteResult | undefined {
-  if (!existsSync(abspath)) return undefined
+  if (!presentOnDisk(abspath)) return undefined
   const existing = readFileSync(abspath, 'utf8')
   if (opts.force || (priorHash !== undefined && computeContentHash(existing) === priorHash)) {
     drop(abspath, opts)
@@ -437,7 +599,7 @@ function removeMarkdown(
   relpath: string,
   opts: WriteOpts,
 ): WriteResult | undefined {
-  if (!existsSync(abspath)) return undefined
+  if (!presentOnDisk(abspath)) return undefined
   const existing = readFileSync(abspath, 'utf8')
   const meta = readManagedMeta(existing)
   if (meta?.author !== MANAGED_AUTHOR || meta.contentHash === undefined) return undefined
@@ -450,8 +612,6 @@ function removeMarkdown(
 }
 
 // --- the generation engine -------------------------------------------------
-
-const MANIFEST_RELPATH = 'openspec/.cospec-manifest.json'
 
 export interface GenerateOptions {
   harnesses: HarnessName[]
@@ -489,12 +649,25 @@ export interface GenerateOptions {
   /** With `dryRun`, a plan that foresees the permission and path-type failures a run would meet. */
   probeWrites?: boolean
   /**
+   * The files the caller could not read while it decided what to generate (detection, the
+   * installed set, the shared-root marker, the manifest, the Copilot decision). They are listed
+   * with the files `generate()` meets itself, deduped by path, and a read that decides what a run
+   * writes or keeps counts as a failed write for the cleanup decision (design D4).
+   */
+  readFailures?: ReadFailures
+  /**
    * With `dryRun`, count a manifest that would be refused or fail its probe as a failed write, as
    * a run always does. Absent, a plan sets that failure aside (`uncountedManifestFailure`): it
    * changes what the run does only when a removal, the `.codex/skills` migration or a legacy move
    * is pending ({@link manifestHoldsBack}), which the caller decides before planning again.
    */
   countManifestFailure?: boolean
+  /**
+   * Where the opt-in read's warnings go (`could not parse … ignoring it`). Absent, stderr. A caller
+   * that runs the generation only to ask a question (`setupReadsBlocked`) silences it, so the run
+   * that follows is the one that warns, once.
+   */
+  warn?: (line: string) => void
 }
 
 /** One generated file `generate()` could not write, sidecar or remove (design decision 10). */
@@ -526,6 +699,13 @@ export interface GenerateResult {
    * either, since no failed tool names the cause.
    */
   setupBlocked: boolean
+  /**
+   * A read that decides what a run writes or keeps failed (detection, the installed set, the
+   * manifest, the marker, the Copilot decision, a caller's own): it belongs to no tool, so
+   * {@link setupBlocked} holds every tool's legacy copies, and so must the legacy tool-root moves
+   * that run before generation (design D4).
+   */
+  readsBlocked: boolean
   /** What a blocked run would have removed and kept in place instead; empty when not blocked. */
   withheld: WriteResult[]
   /**
@@ -546,10 +726,45 @@ export interface GenerateResult {
   /** The harness row that rendered each emitted path (home paths absolute). */
   harnessOfPath: ReadonlyMap<string, string>
   /**
+   * The paths a plan could not measure: a file it could not read, so what the run would do to it
+   * is not known and nothing is planned for it. A real run lists them like any failed file; a plan
+   * never calls one current, even a Copilot cloud file, which a real run only warns about.
+   */
+  unmeasured: ReadonlySet<string>
+  /**
    * A plan's manifest failure it did not count (`countManifestFailure` absent): the plan is the
    * one `main` made, with no manifest failure in it. Absent from every real run, which counts it.
    */
   uncountedManifestFailure?: FailedWrite
+  /**
+   * The files whose text depends on a workflow the run could not measure and that would have
+   * changed (design D13): measured, never written, created or rewritten. Each outcome is what a
+   * run that guessed the workflow absent would have done, so `--check` still fails where that run
+   * would have found drift.
+   */
+  held: WriteResult[]
+  /**
+   * What the run could not measure, once each: a directory nothing may search that hides what the
+   * run would have read (unless a listed failure names it), and each {@link held} file with why.
+   * Its own outcome: never a failure, never absent and never current, and it blocks nothing.
+   */
+  notMeasured: FailedWrite[]
+}
+
+/**
+ * The most unknown workflows one held file's text may depend on for `generate()` to render every
+ * text the file could have been given (2^n - 1 renders). The canon body that names the most
+ * workflows names six; a file over the bound stays held, which reports less, never a guess.
+ */
+const MAX_HELD_CANDIDATE_WORKFLOWS = 6
+
+/** The cache key of a render with `extra` workflows added to row `id`'s set. */
+const variantKey = (id: HarnessName, extra: readonly string[]): string =>
+  `${id}\0${[...extra].toSorted().join('\0')}`
+
+/** Why a held file was left as it is: the workflows its text depends on. */
+function heldReason(workflows: ReadonlySet<string>): string {
+  return `left as it is: its text depends on workflows that could not be measured (${[...workflows].join(', ')})`
 }
 
 /**
@@ -557,13 +772,28 @@ export interface GenerateResult {
  * project, or a permission or path-type errno, is listed in `into` against `path`; anything else
  * is not the run's to hide and is rethrown.
  */
-export function failureRecorder(into: FailedWrite[]): (path: string, error: unknown) => void {
+export function failureRecorder(
+  into: FailedWrite[],
+  /** Record each path once: a pass that reads a file again does not list it again. */
+  unique = false,
+): (path: string, error: unknown) => void {
   return (path, error) => {
     const message =
       error instanceof OutsideProjectError ? error.message : isolatedWriteFailure(error)
     if (message === undefined) throw error
+    if (unique && into.some((f) => f.path === path)) return
     into.push({ path, error: message })
   }
+}
+
+/** Whether a cloud path guard failed for lack of permission to look: nothing is known of the file. */
+const isUnreadableGuard = (error: unknown): boolean =>
+  error instanceof CopilotCloudError && error.unreadable
+
+/** The failures with a path listed once: the first reason wins. */
+function uniqueByPath(failures: readonly FailedWrite[]): FailedWrite[] {
+  const seen = new Set<string>()
+  return failures.filter((f) => !seen.has(f.path) && seen.add(f.path))
 }
 
 /**
@@ -606,9 +836,17 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     force: opts.force ?? false,
     contain: cwd,
     probe: opts.probeWrites ?? false,
+    measure: !(opts.dryRun ?? false) || (opts.probeWrites ?? false),
   }
   const version = opts.version ?? CURRENT_GENERATED_BY
-  const prev = readManifest(cwd)
+  // Every read outside the per-file isolation below lands here (design D1): the caller's own,
+  // then those of the manifest, the marker, the installed set and the Copilot decision.
+  const reads = new ReadFailures()
+  if (opts.readFailures !== undefined) reads.merge(opts.readFailures)
+  const prev = readManifest(cwd, reads)
+  // An unreadable manifest is not an absent one: the files it tracks are not told from files
+  // cospec never wrote, so none of them is measured and the manifest is left as it is (D5).
+  const manifestUnreadable = reads.has(MANIFEST_RELPATH)
   const prevFiles = prev?.files ?? {}
 
   const flat: FlatFile[] = []
@@ -634,34 +872,108 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   // Harness files. A shared skills root is rendered from its one writer, read from disk
   // (marker, then evidence) before anything is written.
   const table = opts.adapters ?? HARNESS_TABLE
-  const skillWriters = resolveSharedSkillWriters(cwd, opts.harnesses, table)
+  const skillWriters = resolveSharedSkillWriters(cwd, opts.harnesses, table, reads)
   // A home-scoped file (a row with `globalSkillsDir`) lives under the resolved home directory
   // and is reported by its absolute path, which no project path can equal. Skills are
   // self-describing markdown, so no home path is ever a manifest key.
   const home = resolveHomeDir()
   // A profile selects what a row gets by default; it never takes away what the row already
-  // has (design D4). Each row renders the profile's set plus the workflows it has installed.
+  // has (design D4). Each row renders the profile's set plus the workflows this run read as
+  // installed. A workflow it could not read (an unreadable file, or one a directory nothing may
+  // search hides) is neither (design D13): it is not rendered, so nothing of it is written in any
+  // surface, and a file whose text depends on whether it is installed is held (below).
+  const unknownByHarness = new Map<HarnessName, Set<string>>()
   const workflowsByHarness =
     opts.workflows === undefined
       ? undefined
       : new Map(
-          opts.harnesses.map((id) => [
-            id,
-            new Set([
-              ...opts.workflows!,
-              ...installedWorkflowIds(cwd, adapterFor(id, table), prevFiles, home),
-            ]),
-          ]),
+          opts.harnesses.map((id) => {
+            const presence = workflowPresence(cwd, adapterFor(id, table), prevFiles, home, reads)
+            const base = new Set([...opts.workflows!, ...presence.installed])
+            const unknown = new Set<string>()
+            for (const [workflow, hidden] of presence.unknown) {
+              // A workflow the profile renders anyway is the same whatever the file system says:
+              // its writes below a hidden directory fail per file, as they always did.
+              if (base.has(workflow)) continue
+              unknown.add(workflow)
+              for (const h of hidden) reads.addUnmeasured(h.dir, h.error)
+            }
+            if (unknown.size > 0) unknownByHarness.set(id, unknown)
+            return [id, base] as const
+          }),
         )
-  const rendered = renderHarnessFiles({
-    harnesses: opts.harnesses,
-    typeTable: TYPE_TABLE,
-    version,
-    adapters: opts.adapters,
-    skillWriters,
-    workflowsByHarness,
-    delivery: opts.delivery,
-  })
+  const renderWith = (
+    byHarness: typeof workflowsByHarness,
+  ): ReturnType<typeof renderHarnessFiles> =>
+    renderHarnessFiles({
+      harnesses: opts.harnesses,
+      typeTable: TYPE_TABLE,
+      version,
+      adapters: opts.adapters,
+      skillWriters,
+      workflowsByHarness: byHarness,
+      delivery: opts.delivery,
+    })
+  const rendered = renderWith(workflowsByHarness)
+  const renderedPath = (f: (typeof rendered)[number]): string =>
+    f.scope === 'home' ? join(home, f.path) : f.path
+  // The files whose text depends on a workflow this run could not measure: rendered once more with
+  // each such workflow installed, a file that reads differently names it. Every conditional names
+  // one workflow and blocks never nest, so toggling one workflow at a time finds every file that
+  // depends on any of them. Such a file is held: measured, never written, created or rewritten,
+  // since whichever text it got would rest on a guess (design D13).
+  const held = new Map<string, Set<string>>()
+  // The row whose unknown workflows each held file's text depends on (one row renders a path).
+  const heldRow = new Map<string, HarnessName | null>()
+  // Every render with some of a row's unknown workflows installed, by row and sorted ids: the
+  // candidate texts a held file could have been given (design D13).
+  const variantTexts = new Map<string, Map<string, string>>()
+  const renderVariant = (id: HarnessName, extra: readonly string[]): Map<string, string> => {
+    const key = variantKey(id, extra)
+    const cached = variantTexts.get(key)
+    if (cached !== undefined) return cached
+    const variant = new Map(workflowsByHarness)
+    variant.set(id, new Set([...workflowsByHarness!.get(id)!, ...extra]))
+    const texts = new Map(renderWith(variant).map((f) => [renderedPath(f), f.content]))
+    variantTexts.set(key, texts)
+    return texts
+  }
+  if (workflowsByHarness !== undefined && unknownByHarness.size > 0) {
+    const baseText = new Map(rendered.map((f) => [renderedPath(f), f.content]))
+    for (const [id, unknown] of unknownByHarness) {
+      for (const workflow of unknown) {
+        for (const [path, content] of renderVariant(id, [workflow])) {
+          const text = baseText.get(path)
+          if (text === undefined || text === content) continue
+          const by = held.get(path) ?? new Set<string>()
+          by.add(workflow)
+          held.set(path, by)
+          const row = heldRow.get(path)
+          heldRow.set(path, row === undefined || row === id ? id : null)
+        }
+      }
+    }
+  }
+  /**
+   * The texts a held file could have been given other than the base render: one per non-empty set
+   * of the workflows its text depends on. Each conditional names one workflow and blocks never
+   * nest, so these are all of them. Undefined when they cannot be told (more than
+   * {@link MAX_HELD_CANDIDATE_WORKFLOWS} workflows, or two rows), and the file then stays held.
+   */
+  const heldCandidates = (path: string): string[] | undefined => {
+    const id = heldRow.get(path)
+    const depends = [...(held.get(path) ?? [])]
+    if (id === undefined || id === null || depends.length > MAX_HELD_CANDIDATE_WORKFLOWS) {
+      return undefined
+    }
+    const out: string[] = []
+    for (let mask = 1; mask < 1 << depends.length; mask++) {
+      const extra = depends.filter((_, i) => (mask & (1 << i)) !== 0)
+      const text = renderVariant(id, extra).get(path)
+      if (text !== undefined) out.push(text)
+    }
+    return out
+  }
   // Checked over the whole rendered set before anything is written, so a body that skipped
   // conditional resolution never reaches disk (design D6).
   for (const file of rendered) {
@@ -712,11 +1024,17 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   // The Copilot cloud files (design decisions 7 and 8): emitted while the directive is `write`,
   // taken away while it is `remove`, left alone (record and all) otherwise. A profile conflict
   // or a path guard costs the cloud files only; the rest of the run still writes.
-  const cloudDirective = opts.cloud ?? implicitCopilotCloudDirective(cwd, opts.harnesses, prev)
+  const cloudDirective =
+    opts.cloud ?? implicitCopilotCloudDirective(cwd, opts.harnesses, prev, opts.warn, reads)
   let cloudActive = cloudDirective !== 'leave'
   let removeManagedAgent = false
   // Set once removal's guards passed: only then is a cloud file's manifest record settled.
   let removalRan = false
+  // What a removal found each cloud file to be, asked before cleanup is decided and the reads are
+  // folded in: a file it could not read is listed (the binary's one warning for `update`, a failed
+  // GitHub Copilot setup for `init`), keeps its manifest record and is removed on no guess.
+  const cloudStates = new Map<string, CloudFileState>()
+  const unmeasured = new Set<string>()
   // A refused removal guard is a removal that could not be made, not a failed write: it is listed
   // once cleanup has been decided, and neither blocks cleanup nor names a failed tool.
   const removalGuardFailures: FailedWrite[] = []
@@ -724,15 +1042,19 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     try {
       assertCopilotCloudRemovalPaths(cwd)
       removalRan = true
+      for (const relpath of [COPILOT_CLOUD_FILES.setupSteps, COPILOT_CLOUD_FILES.agent]) {
+        cloudStates.set(relpath, classifyCloudFile(cwd, relpath, prev, reads, true, true))
+      }
     } catch (error) {
       const failure = expectedCloudFailure(error, COPILOT_CLOUD_FILES.agent)
       if (failure === undefined) throw error
       removalGuardFailures.push(failure)
+      if (isUnreadableGuard(error)) unmeasured.add(failure.path)
     }
   } else if (cloudDirective === 'write') {
     try {
       assertCopilotCloudPaths(cwd)
-      const reconciliation = classifyCopilotAgentReconciliation(cwd, prev)
+      const reconciliation = classifyCopilotAgentReconciliation(cwd, prev, reads)
       flat.push({
         relpath: COPILOT_CLOUD_FILES.setupSteps,
         abspath: join(cwd, COPILOT_CLOUD_FILES.setupSteps),
@@ -751,9 +1073,13 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
       const failure = expectedCloudFailure(error, COPILOT_CLOUD_FILES.agent)
       if (failure === undefined) throw error
       failed.push(failure)
+      if (isUnreadableGuard(error)) unmeasured.add(failure.path)
       cloudActive = false
     }
   }
+  // A cloud file the decision or the removal could not read is not measured: nothing is planned
+  // for it, so a plan cannot call it current.
+  for (const r of reads.entries()) if (isCopilotCloudPath(r.path)) unmeasured.add(r.path)
   // A permission or path-type error costs only its own file (design decision 10); any other
   // error is not this run's to hide and propagates.
   const isolate = failureRecorder(failed)
@@ -779,11 +1105,62 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     } catch (error) {
       // A read that fails here failed in the attempt too, and is recorded against this path.
       if (isolatedWriteFailure(error) === undefined) throw error
+      unmeasured.add(path)
       return {}
     }
   }
+  // A held file (above) is measured as a plan that probes measures it, and nothing is written: a
+  // failure is listed as the write's would be, an unchanged file is unchanged, and a change is
+  // held and told as not measured, never created, updated or written beside (design D13). Only the
+  // outcome that depends on the unknown workflow is held: where the file system gives the same
+  // answer for every text the file could have been given (it is absent, edited since cospec wrote
+  // it, foreign, or different from every candidate), a plan and `doctor` report that outcome with
+  // its own label, as the floor did; where the candidates disagree (the file is one of them), what
+  // the run would do to it is not known, and nothing is reported but the hold.
+  const heldChanges: WriteResult[] = []
+  const measureHeld = (
+    path: string,
+    content: string,
+    o: WriteOpts,
+    op: (content: string, o: WriteOpts) => WriteResult,
+    scope?: 'home',
+  ): WriteResult | undefined => {
+    const before = failed.length
+    const measured = attempt(path, () =>
+      op(content, { ...o, dryRun: true, probe: o.probe || !o.dryRun }),
+    )
+    if (measured === undefined || failed.length !== before) return undefined
+    const result = scope === undefined ? measured : { ...measured, scope }
+    if (result.outcome === 'unchanged') return result
+    heldChanges.push(result)
+    if (o.dryRun) {
+      const candidates = heldCandidates(path)
+      // Read only: the file was just measured, so these ask nothing the file system can refuse.
+      const readOnly: WriteOpts = { ...o, dryRun: true, probe: false, contain: undefined }
+      const agree =
+        candidates !== undefined &&
+        candidates.every((text) => op(text, readOnly).outcome === measured.outcome)
+      if (agree) results.push(result)
+    }
+    return undefined
+  }
 
   for (const f of flat) {
+    // Measured against a manifest that cannot be read, a file could only be called foreign: it is
+    // left alone, neither given an outcome nor a sidecar (the manifest is the one failed file).
+    if (manifestUnreadable) continue
+    if (held.has(f.relpath)) {
+      const same = measureHeld(f.relpath, f.content, writeOpts, (content, o) =>
+        writeFrontmatterless(f.abspath, f.relpath, content, prevFiles[f.relpath], o),
+      )
+      if (same !== undefined) {
+        results.push(same)
+        newManifest.files[f.relpath] = computeContentHash(f.content)
+      } else if (prevFiles[f.relpath] !== undefined) {
+        newManifest.files[f.relpath] = prevFiles[f.relpath]!
+      }
+      continue
+    }
     const { done: written, planned } = attemptPlanned(f.relpath, writeOpts, (o) =>
       writeFrontmatterless(f.abspath, f.relpath, f.content, prevFiles[f.relpath], o),
     )
@@ -807,6 +1184,17 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     // and a home path is refused only when it is, or runs through, a link loop.
     const mdOpts =
       f.scope === 'home' ? { ...writeOpts, contain: undefined, refuseLoops: true } : writeOpts
+    if (held.has(f.relpath)) {
+      const same = measureHeld(
+        f.relpath,
+        f.content,
+        mdOpts,
+        (content, o) => writeMarkdown(f.abspath, f.relpath, content, o),
+        f.scope,
+      )
+      if (same !== undefined) results.push(same)
+      continue
+    }
     const { done, planned } = attemptPlanned(f.relpath, mdOpts, (o) =>
       writeMarkdown(f.abspath, f.relpath, f.content, o),
     )
@@ -853,6 +1241,18 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     attribute(harnessOfPath.get(f.path))
   }
   for (const f of setupFailures) attribute(f.harness)
+  // A read that decides what this run writes or keeps (detection, the installed set, the marker,
+  // the manifest, the Copilot decision) is a failed write for the cleanup decision, and belongs to
+  // no tool: it may be the very file a removal would replace, so no tool's legacy copies move
+  // either. A cloud file's is the binary's one warning for `update`, as a cloud write's is.
+  const deciding = reads
+    .entries()
+    .filter((r) => r.blocks && (!isCopilotCloudPath(r.path) || opts.cloudFailureBlocks === true))
+  if (deciding.length > 0) unattributed = true
+  for (const r of reads.entries()) {
+    if (!r.blocks || failed.some((f) => f.path === r.path)) continue
+    failed.push({ path: r.path, error: r.error })
+  }
   if (retry.size > 0) newManifest.retry = [...retry]
 
   // The manifest is generated output too, and the one write left for after the removals (its
@@ -873,6 +1273,7 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     (relpath) => isCopilotCloudPath(relpath) && !removalRan,
   )
   const manifestUnchanged =
+    !manifestUnreadable &&
     manifestKnown &&
     manifestUpToDate(cwd, {
       ...newManifest,
@@ -882,7 +1283,8 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
       },
     })
   const manifestFailures: FailedWrite[] = []
-  if (!manifestUnchanged) {
+  // An unreadable manifest is listed already and is never rewritten: what it records is unknown.
+  if (!manifestUnchanged && !manifestUnreadable) {
     try {
       assertInsideProject(cwd, manifestPath(cwd))
       if (!writeOpts.dryRun || writeOpts.probe) probeWrite(manifestPath(cwd))
@@ -891,7 +1293,8 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     }
   }
   const manifestFailure = manifestFailures[0]
-  const manifestWritable = !manifestUnchanged && manifestFailure === undefined
+  const manifestWritable =
+    !manifestUnchanged && !manifestUnreadable && manifestFailure === undefined
   const countManifest = !writeOpts.dryRun || opts.countManifestFailure === true
   if (manifestFailure !== undefined && countManifest) {
     failed.push(manifestFailure)
@@ -912,6 +1315,12 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   // made, which are listed but name no failed tool: a refused removal blocks nothing.
   const writeFailures = failed.slice()
   failed.push(...removalGuardFailures)
+  // A read that only decides whether one file is removed or moved is listed, and blocks nothing.
+  for (const r of reads.entries()) {
+    if (!r.blocks && !failed.some((f) => f.path === r.path)) {
+      failed.push({ path: r.path, error: r.error })
+    }
+  }
   // What a blocked run would have removed: planned in a dry run so the receipt can say what was
   // kept. Nothing is attempted, so nothing is checked or probed either.
   const removeOpts: WriteOpts = cleanupBlocked
@@ -923,7 +1332,9 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   const cloud = cloudActive ? emptyCopilotCloudReport() : undefined
   if (cloud !== undefined) {
     const removeCloudFile = (relpath: string): void => {
-      const state = classifyCloudFile(cwd, relpath, prev)
+      // A removal asked before cleanup was decided; the reconciliation of an alternate profile
+      // (a managed agent to remove) is classified here, its read was made by that decision.
+      const state = cloudStates.get(relpath) ?? classifyCloudFile(cwd, relpath, prev, reads, false)
       if (state === 'managed') {
         if (cleanupBlocked) {
           withheld.push({ path: relpath, outcome: 'removed' })
@@ -981,6 +1392,15 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     // key like `../victim.txt` resolves outside and is skipped entirely.
     const abspath = resolveContainedPath(cwd, relpath, MANAGED_REMOVAL_ROOTS)
     if (abspath === undefined) continue
+    // Behind a directory nothing may search the file is neither there to remove nor gone: it is
+    // not measured, keeps its record, and is not a failure, since `existsSync` saw nothing to
+    // remove there and the run went on (design D13).
+    const hidden = statEvidence(cwd, abspath)
+    if (hidden.state === 'unmeasured') {
+      reads.addUnmeasured(hidden.dir, hidden.error)
+      newManifest.files[relpath] = prevFiles[relpath]!
+      continue
+    }
     const { done: removed, planned } = attemptPlanned(relpath, removeOpts, (o) =>
       removeFrontmatterless(abspath, relpath, prevFiles[relpath], o),
     )
@@ -1002,6 +1422,7 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     removeOpts,
     attempt,
     attemptPlanned,
+    (dir, error) => reads.addUnmeasured(dir, error),
   )) {
     removals.push(removed)
   }
@@ -1032,27 +1453,56 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     (row) => failedTools.has(row.id) && legacySkillsRoots(row).includes(LEGACY_CODEX_SKILL_ROOT),
   )
   const holdMigration = rootFailed || codexFailed || unattributed
+  // The copies the migration cannot read are listed whether it runs or is held back: held back is
+  // about writing, never about reading.
+  const migrationReads = new ReadFailures()
+  // A legacy copy goes only once its replacement is on disk and current after this run: a held
+  // replacement is never written, and a failed one is not there.
+  const notCurrent = new Set([...heldChanges.map((r) => r.path), ...failed.map((f) => f.path)])
+  const current = new Set([...mdEmitted].filter((path) => !notCurrent.has(path)))
   const migrated = migrateLegacySkills(
     cwd,
     mdEmitted,
     holdMigration
-      ? { dryRun: true, force: writeOpts.force }
+      ? { dryRun: true, force: writeOpts.force, reads: migrationReads, current }
       : {
           dryRun: writeOpts.dryRun,
           force: writeOpts.force,
           probe: writeOpts.probe,
           onFailure: isolate,
+          reads: migrationReads,
+          current,
         },
   )
+  for (const r of migrationReads.entries()) {
+    if (!failed.some((f) => f.path === r.path)) failed.push({ path: r.path, error: r.error })
+  }
+  for (const u of migrationReads.unmeasured()) reads.addUnmeasured(u.path, u.error)
   if (holdMigration) withheld.push(...migrated)
   const migration = holdMigration ? [] : migrated
 
+  // What the run could not measure, told once each (design D13): a directory nothing may search,
+  // unless a listed failure already names it or a path below it, and each held file that would
+  // have changed.
+  const named = (dir: string): boolean =>
+    failed.some(
+      (f) => f.path === dir || f.path.startsWith(`${dir}/`) || dir.startsWith(`${f.path}/`),
+    )
+  const notMeasured: FailedWrite[] = [
+    ...reads.unmeasured().filter((u) => !named(u.path)),
+    ...heldChanges.map((r) => ({ path: r.path, error: heldReason(held.get(r.path)!) })),
+  ]
+
   return {
+    held: heldChanges,
+    notMeasured,
     results,
-    failed,
+    // A path is listed once, however many of the reads and writes above met it (design D3).
+    failed: uniqueByPath(failed),
     cleanupBlocked,
     writeFailed: cleanupBlocked || manifestFailed,
     setupBlocked: unattributed,
+    readsBlocked: deciding.length > 0,
     withheld,
     failedTools,
     migration,
@@ -1061,10 +1511,42 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     cloud,
     cloudDirective,
     harnessOfPath,
+    unmeasured,
     ...(manifestFailure !== undefined && !countManifest
       ? { uncountedManifestFailure: manifestFailure }
       : {}),
   }
+}
+
+/**
+ * Whether a read that decides what a run writes already fails, asked before the legacy tool-root
+ * moves that run ahead of generation: the move of a renamed tool's root (`.kimi` to `.kimi-code`)
+ * is a removal a run that cannot read what it needs must not make, as it makes none after a failed
+ * write (design D4). It is a plan of the generation, which writes nothing, over the harnesses
+ * detected now and the caller's own (`harnesses`), with what the caller could not read (`reads`).
+ */
+export function setupReadsBlocked(
+  cwd: string,
+  opts: {
+    harnesses?: readonly HarnessName[]
+    workflows?: ReadonlySet<string>
+    delivery?: Delivery
+    reads?: ReadFailures
+  } = {},
+): boolean {
+  const reads = new ReadFailures()
+  if (opts.reads !== undefined) reads.merge(opts.reads)
+  const harnesses = [
+    ...new Set([...detectHarnesses(cwd, undefined, reads), ...(opts.harnesses ?? [])]),
+  ]
+  return generate(cwd, {
+    harnesses,
+    dryRun: true,
+    workflows: opts.workflows,
+    delivery: opts.delivery,
+    readFailures: reads,
+    warn: () => {},
+  }).readsBlocked
 }
 
 /**
@@ -1097,9 +1579,31 @@ function removeOrphanMarkdown(
   opts: WriteOpts,
   attempt: Attempt,
   attemptPlanned: PlannedAttempt,
+  /** Note a directory nothing may search that hides what the sweep would look at. */
+  unmeasured: (dir: string, error: string) => void,
 ): WriteResult[] {
+  // A directory nothing may search hides what a sweep would look at: whatever is below it is not
+  // measured, so it is told as such, removes nothing and fails nothing, as `existsSync`'s "not
+  // there" let the run go on (design D13). `root` is where the search for that directory starts.
+  const hidden = (root: string, abs: string, scope: 'project' | 'home'): boolean => {
+    const stat = statEvidence(root, abs, {
+      show: (dir) => (scope === 'home' ? dir : shownPath(cwd, dir)),
+    })
+    if (stat.state !== 'unmeasured') return false
+    unmeasured(stat.dir, stat.error)
+    return true
+  }
+  const searchable = (root: string, abs: string, scope: 'project' | 'home'): boolean =>
+    !hidden(root, abs, scope) && statManaged(abs, { existenceTest: true }).state === 'stat'
   // A removal that could not be made is listed by `attemptPlanned`; a plan still reports it.
-  const remove = (relpath: string, abspath: string, o: WriteOpts): WriteResult | undefined => {
+  const remove = (
+    relpath: string,
+    abspath: string,
+    o: WriteOpts,
+    root: string,
+    scope: 'project' | 'home',
+  ): WriteResult | undefined => {
+    if (hidden(root, abspath, scope)) return undefined
     const { done, planned } = attemptPlanned(relpath, o, (oo) =>
       removeMarkdown(abspath, relpath, oo),
     )
@@ -1126,7 +1630,8 @@ function removeOrphanMarkdown(
     // A home-scoped base is swept at its absolute path; what it removes is contained in it.
     const absBase = scope === 'home' ? join(home, base) : join(cwd, base)
     const shown = scope === 'home' ? absBase : base
-    if (!existsSync(absBase)) continue
+    const root = scope === 'home' ? home : cwd
+    if (!searchable(root, absBase, scope)) continue
     const entries = attempt(shown, () => readdirSync(absBase, { withFileTypes: true }))
     for (const entry of entries ?? []) {
       if (!entry.isDirectory()) continue
@@ -1136,25 +1641,35 @@ function removeOrphanMarkdown(
       if (scope === 'home' && resolveContainedPath(cwd, abspath, [], [absBase]) === undefined) {
         continue
       }
+      // An OpenSpec skill in a home skills directory is a leftover candidate: one its own folder
+      // hides is the home leftover scan's to tell (edit-aware-leftover-cleanup design U), never told
+      // here as not measured. It is never cospec's to remove either way.
+      if (
+        scope === 'home' &&
+        (OPENSPEC_SKILL_DIRS as readonly string[]).includes(entry.name) &&
+        statEvidence(root, abspath).state === 'unmeasured'
+      ) {
+        continue
+      }
       // A home-scoped orphan lives outside the project by design; only a project path is contained,
       // and a home path is checked for a link loop wherever a project path would be checked.
       const removeOpts =
         scope === 'home'
           ? { ...opts, contain: undefined, refuseLoops: opts.contain !== undefined }
           : opts
-      const removed = remove(relpath, abspath, removeOpts)
+      const removed = remove(relpath, abspath, removeOpts, root, scope)
       if (removed) out.push(scope === 'home' ? { ...removed, scope } : removed)
     }
   }
   for (const [dir, extensions] of commandDirs) {
     const abs = join(cwd, dir)
-    if (!existsSync(abs)) continue
+    if (!searchable(cwd, abs, 'project')) continue
     const entries = attempt(dir, () => readdirSync(abs, { withFileTypes: true }))
     for (const entry of entries ?? []) {
       if (!entry.isFile() || ![...extensions].some((ext) => entry.name.endsWith(ext))) continue
       const relpath = `${dir}/${entry.name}`
       if (emitted.has(relpath)) continue
-      const removed = remove(relpath, join(cwd, relpath), opts)
+      const removed = remove(relpath, join(cwd, relpath), opts, cwd, 'project')
       if (removed) out.push(removed)
     }
   }
@@ -1256,16 +1771,30 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   // A legacy file that cannot be moved stays where it is and is listed, as the binary leaves it.
   const moveFailed: FailedWrite[] = []
-  const onMoveFailure = failureRecorder(moveFailed)
+  const onMoveFailure = failureRecorder(moveFailed, true)
+  // A legacy file a directory nothing may search hides moves nothing and is told as not measured.
+  const moveReads = new ReadFailures()
+  // A profile or delivery applies only when the user set one in the machine-global config;
+  // upstream's built-in default is not a choice they made, so a repo that sets nothing keeps
+  // every workflow and both surfaces.
+  const selection = selectWorkflows(undefined, settings.global)
   // Upstream's order: legacy tool roots move before detection, so a renamed tool's files
-  // are where its row looks; the consent-gated ones are asked about (or, unattended, moved).
+  // are where its row looks; the consent-gated ones are asked about (or, unattended, moved). Not
+  // while a read that decides what the run writes fails: that belongs to no tool, so every tool's
+  // legacy copies stay (design D4), and what would have moved is planned and told as withheld.
+  const holdMoves = setupReadsBlocked(cwd, {
+    workflows: selection.installed,
+    delivery: selection.delivery,
+  })
   const moves: LegacyToolMove[] = moveLegacyToolRoots(cwd, {
     timing: 'before-generation',
-    dryRun: check,
+    dryRun: check || holdMoves,
     probe: check,
     onFailure: onMoveFailure,
+    reads: moveReads,
   })
-  if (!check) {
+  const heldMoves: LegacyToolMove[] = holdMoves ? moves.splice(0) : []
+  if (!check && !holdMoves) {
     const interactive = canAskLegacyConsent({
       stdinIsTTY: process.stdin.isTTY === true,
       stdoutIsTTY: process.stdout.isTTY === true,
@@ -1273,15 +1802,18 @@ export async function run(ctx: CommandContext): Promise<number> {
       force,
     })
     moves.push(
-      ...consentLegacyMoves(cwd, { interactive, ask: askOnTerminal, onFailure: onMoveFailure }),
+      ...consentLegacyMoves(cwd, {
+        interactive,
+        ask: askOnTerminal,
+        onFailure: onMoveFailure,
+        reads: moveReads,
+      }),
     )
   }
 
-  const harnesses = detectHarnesses(cwd)
-  // A profile or delivery applies only when the user set one in the machine-global config;
-  // upstream's built-in default is not a choice they made, so a repo that sets nothing keeps
-  // every workflow and both surfaces.
-  const selection = selectWorkflows(undefined, settings.global)
+  // What detection could not read is listed with the files `generate()` meets.
+  const detectReads = new ReadFailures()
+  const harnesses = detectHarnesses(cwd, undefined, detectReads)
   const generateOpts: GenerateOptions = {
     harnesses,
     force,
@@ -1290,6 +1822,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     delivery: selection.delivery,
     // A plan, and `--check`, foresee the write a permission refuses, as the run would meet it.
     probeWrites: check,
+    readFailures: detectReads,
   }
   // A legacy copy goes only once its replacement is there, and only for a tool that set up: a
   // failed tool's stay where they are, as for the binary, and the receipt says so.
@@ -1300,6 +1833,7 @@ export async function run(ctx: CommandContext): Promise<number> {
       dryRun: check,
       probe: check,
       onFailure: failureRecorder(afterFailed),
+      reads: moveReads,
     })
   }
   let generated = generate(cwd, generateOpts)
@@ -1319,14 +1853,25 @@ export async function run(ctx: CommandContext): Promise<number> {
   // The binary catches a failed cloud sync into one Warning and keeps the exit code; cospec does
   // the same for the failures it expects there (a profile conflict, a path guard, the errno set)
   // and leaves every other failed write a failed run.
-  const cloudWarnings = generated.failed.filter(cloudWarning)
+  // A plan never warns about a cloud file it could not read: nothing is planned for it, so it is
+  // listed as a failure and the plan fails, as it does for every other file it cannot measure.
+  const warns = (f: FailedWrite): boolean =>
+    cloudWarning(f) && !(check && generated.unmeasured.has(f.path))
+  const cloudWarnings = generated.failed.filter(warns)
   moves.push(...after.moves)
-  const failed = [...generated.failed.filter((f) => !cloudWarning(f)), ...moveFailed]
+  // A path is listed once, however many reads and moves met it (design D3).
+  const failed = uniqueByPath([...generated.failed.filter((f) => !warns(f)), ...moveFailed])
+  const notMeasured = withUnmeasured(generated.notMeasured, moveReads, [
+    ...generated.failed,
+    ...moveFailed,
+  ])
   // Only a failed write withholds anything; a removal that could not be made is listed, not this.
   // A manifest that failed after generation's removals still holds back the moves that follow.
   const cleanupSkipped =
     generated.writeFailed &&
-    (generated.withheld.some((r) => r.outcome === 'removed') || movesAnything(after.withheld))
+    (generated.withheld.some((r) => r.outcome === 'removed') ||
+      movesAnything(after.withheld) ||
+      movesAnything(heldMoves))
   // A remaining legacy layout is drift: `cospec update --check` (and therefore
   // `generate:check` in CI) must fail while `.codex/skills` still holds cospec files,
   // or while a legacy tool root holds OpenSpec files the update would move.
@@ -1338,9 +1883,14 @@ export async function run(ctx: CommandContext): Promise<number> {
     (e) => e.outcome === 'moved' || e.outcome === 'removed',
   )
 
+  // A held file would have changed in a run that guessed: `--check` finds the drift that run would
+  // have found, and says nothing else about what it could not measure (design D13).
+  const heldDrift = generated.held.length > 0
   // A file that could not be written is a failed run, in every mode.
   const exitCode =
-    failed.length > 0 || (check && !dryRun && (drifted.length > 0 || wouldMove)) ? 1 : 0
+    failed.length > 0 || (check && !dryRun && (drifted.length > 0 || wouldMove || heldDrift))
+      ? 1
+      : 0
 
   if (dryRun) {
     const plan = dryRunPlan({
@@ -1348,11 +1898,12 @@ export async function run(ctx: CommandContext): Promise<number> {
       results,
       migration,
       moves,
-      failed: [...generated.failed, ...moveFailed],
+      failed: uniqueByPath([...generated.failed, ...moveFailed]),
       harnessOfPath: generated.harnessOfPath,
       harnesses,
       priorManifest,
       cleanupSkipped,
+      notMeasured,
     })
     process.stdout.write(
       flags.json
@@ -1387,6 +1938,7 @@ export async function run(ctx: CommandContext): Promise<number> {
           delivery: selection.delivery,
           files: results,
           failed,
+          ...(notMeasured.length > 0 ? { notMeasured } : {}),
           migration: [...migration, ...legacyMoveEntries(moves)],
           installation: installationDocument(choice, settings),
         },
@@ -1404,6 +1956,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     hadManifest: existsSync(manifestPath(cwd)),
     movesPending: wouldMove,
     failed: failed.length > 0,
+    held: heldDrift,
   })
   const workflowsNote = workflowsLine(selection)
   if (workflowsNote !== undefined) process.stdout.write(`${workflowsNote}\n`)
@@ -1415,6 +1968,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   for (const line of migrationLines(migration, check)) process.stdout.write(`${line}\n`)
   for (const line of legacyMoveLines(moves, check)) process.stdout.write(`${line}\n`)
   for (const line of failedLines(failed)) process.stdout.write(`${line}\n`)
+  for (const line of notMeasuredLines(notMeasured)) process.stdout.write(`${line}\n`)
   if (cleanupSkipped) process.stdout.write(`${cleanupLine(generated)}\n`)
   const cloudLines = copilotCloudUpdateLines({
     directive: generated.cloudDirective,
@@ -1434,9 +1988,18 @@ export async function run(ctx: CommandContext): Promise<number> {
   return exitCode
 }
 
-/** The repo-relative paths a `generate()` run wrote or would write (everything but removals). */
-export function emittedPaths(results: readonly WriteResult[]): Set<string> {
-  return new Set(results.filter((r) => r.outcome !== 'removed').map((r) => r.path))
+/**
+ * The repo-relative paths a `generate()` run wrote or would write (everything but removals), less
+ * the held ones (design D13): a held file is never written, so a legacy copy it would replace stays.
+ */
+export function emittedPaths(
+  results: readonly WriteResult[],
+  held: readonly WriteResult[] = [],
+): Set<string> {
+  const notWritten = new Set(held.map((r) => r.path))
+  return new Set(
+    results.filter((r) => r.outcome !== 'removed' && !notWritten.has(r.path)).map((r) => r.path),
+  )
 }
 
 /**
@@ -1447,11 +2010,11 @@ export function emittedPaths(results: readonly WriteResult[]): Set<string> {
  */
 export function afterGenerationMoves(
   cwd: string,
-  generated: Pick<GenerateResult, 'results' | 'failed' | 'failedTools' | 'setupBlocked'>,
+  generated: Pick<GenerateResult, 'results' | 'failed' | 'failedTools' | 'setupBlocked' | 'held'>,
   harnesses: readonly string[],
-  opts: Pick<LegacyMoveOptions, 'dryRun' | 'probe' | 'onFailure'>,
+  opts: Pick<LegacyMoveOptions, 'dryRun' | 'probe' | 'onFailure' | 'reads'>,
 ): { moves: LegacyToolMove[]; withheld: LegacyToolMove[] } {
-  const emitted = emittedPaths(generated.results)
+  const emitted = emittedPaths(generated.results, generated.held)
   // A failure no tool owns keeps every tool's legacy copies in place, as a failed tool's own stay.
   const isFailed = (id: string): boolean => generated.setupBlocked || generated.failedTools.has(id)
   const moves = moveLegacyToolRoots(cwd, {
@@ -1517,7 +2080,11 @@ export function updateRestartLine(
  */
 export function migrationLines(migration: WriteResult[], check: boolean): string[] {
   const removed = migration.filter((r) => r.outcome === 'removed')
-  const kept = migration.filter((r) => r.outcome === 'preserved-modified')
+  const kept = migration.filter((r) => r.outcome === 'preserved-modified' && !r.noReplacement)
+  // A copy kept with no current copy in `.agents/skills` this run differs from nothing.
+  const unreplaced = migration.filter(
+    (r) => r.outcome === 'preserved-modified' && r.noReplacement === true,
+  )
   const lines: string[] = []
   if (removed.length > 0) {
     lines.push(
@@ -1533,6 +2100,14 @@ export function migrationLines(migration: WriteResult[], check: boolean): string
         'once you have kept anything you customised (or re-run with --force).',
     )
     for (const r of kept) lines.push(`  ${r.path}`)
+  }
+  if (unreplaced.length > 0) {
+    lines.push(
+      `Left ${unreplaced.length} file(s) in ${LEGACY_CODEX_SKILL_ROOT} that have no current copy ` +
+        'in .agents/skills this run — nothing was removed. Each stays until a run writes its copy ' +
+        'there; delete it by hand if you no longer use that skill.',
+    )
+    for (const r of unreplaced) lines.push(`  ${r.path}`)
   }
   return lines
 }
@@ -1559,6 +2134,31 @@ export function failedLines(failed: readonly FailedWrite[]): string[] {
   return ['Failed:', ...failed.map((f) => `  ${f.path}  ${f.error}`)]
 }
 
+/**
+ * `notMeasured` with what a step outside `generate()` could not measure (a legacy move's source)
+ * added, once each, unless a listed failure names the path or one below it (design D13).
+ */
+export function withUnmeasured(
+  notMeasured: readonly FailedWrite[],
+  extra: ReadFailures,
+  failed: readonly FailedWrite[],
+): FailedWrite[] {
+  const named = (dir: string): boolean =>
+    failed.some(
+      (f) => f.path === dir || f.path.startsWith(`${dir}/`) || dir.startsWith(`${f.path}/`),
+    )
+  return uniqueByPath([...notMeasured, ...extra.unmeasured().filter((u) => !named(u.path))])
+}
+
+/**
+ * The receipt's block for what a run could not measure (design D13), one line per directory
+ * nothing may search and per held file; empty when none. Shared with `init`'s receipt.
+ */
+export function notMeasuredLines(notMeasured: readonly FailedWrite[]): string[] {
+  if (notMeasured.length === 0) return []
+  return ['Not measured (left as they are):', ...notMeasured.map((f) => `  ${f.path}  ${f.error}`)]
+}
+
 function renderHuman(
   results: WriteResult[],
   opts: {
@@ -1567,13 +2167,16 @@ function renderHuman(
     hadManifest: boolean
     movesPending: boolean
     failed: boolean
+    /** A held file would have changed, so `--check` cannot say there is no drift. */
+    held: boolean
   },
 ): void {
   const changed = results.filter(isDrift)
   const kept = keptLines(results)
   if (changed.length === 0) {
-    // The legacy-root and `Failed:` lines that follow say what changed (or would, or could not).
-    if (!opts.movesPending && !opts.failed) {
+    // The legacy-root, `Failed:` and `Not measured` lines that follow say what changed (or would,
+    // or could not, or was left as it is).
+    if (!opts.movesPending && !opts.failed && !opts.held) {
       process.stdout.write(
         opts.check ? 'cospec update --check: no drift\n' : 'cospec update: everything up to date\n',
       )
@@ -1644,6 +2247,8 @@ export interface UpdatePlan {
   changes: PlanChange[]
   notes: { code: string; message: string }[]
   failures: { tool: string; error: string; path: string; row: string | null }[]
+  /** What the plan could not measure (design D13); present only when there is any. */
+  notMeasured?: { path: string; error: string }[]
 }
 
 /**
@@ -1692,8 +2297,11 @@ function updateReason(
   priorManifest: Manifest | undefined,
 ): PlanReason {
   const abspath = r.scope === 'home' ? r.path : join(cwd, r.path)
-  if (existsSync(abspath)) {
-    const meta = readManagedMeta(readFileSync(abspath, 'utf8'))
+  // A file that cannot be read has no stamp to compare: it is the plan's failure, listed by
+  // `generate()`, and the reason falls back to the manifest's.
+  const read = readManaged(abspath, { existenceTest: true })
+  if (read.state === 'text') {
+    const meta = readManagedMeta(read.text)
     if (meta?.generatedBy !== undefined)
       return meta.generatedBy === CURRENT_GENERATED_BY ? 'canon-drift' : 'stale-stamp'
   }
@@ -1719,6 +2327,8 @@ export function dryRunPlan(input: {
   priorManifest: Manifest | undefined
   /** The run would remove or move nothing because a file would fail to write. */
   cleanupSkipped?: boolean
+  /** What the plan could not measure (design D13), listed beside the failures. */
+  notMeasured?: readonly FailedWrite[]
   home?: string
 }): UpdatePlan {
   const home = input.home ?? resolveHomeDir()
@@ -1798,18 +2408,31 @@ export function dryRunPlan(input: {
     const row = rowOf(f.path)
     return { tool: toolOf(f.path, row), error: f.error, path: f.path, row }
   })
+  const notMeasured = input.notMeasured ?? []
   return {
     changes: [...changes.values()].toSorted((a, b) => a.path.localeCompare(b.path)),
     notes,
     failures,
+    ...(notMeasured.length > 0
+      ? { notMeasured: notMeasured.map((f) => ({ path: f.path, error: f.error })) }
+      : {}),
   }
 }
 
 /** The dry run's text form: upstream's `formatUpdatePlan` lines, each with its row and reason. */
 export function renderPlan(plan: UpdatePlan): string {
   const lines: string[] = []
-  if (plan.changes.length === 0) lines.push('No changes: managed files are up to date.')
-  else {
+  // A file the plan could not measure is not up to date: say only that nothing else would change.
+  const notMeasured = plan.notMeasured ?? []
+  if (plan.changes.length === 0) {
+    lines.push(
+      plan.failures.length > 0
+        ? 'No changes planned beyond the failures below.'
+        : notMeasured.length > 0
+          ? 'No changes planned beyond what could not be measured below.'
+          : 'No changes: managed files are up to date.',
+    )
+  } else {
     lines.push(`${plan.changes.length} file(s) would change:`)
     const width = Math.max(...plan.changes.map((c) => c.action.length))
     for (const c of plan.changes)
@@ -1820,5 +2443,6 @@ export function renderPlan(plan: UpdatePlan): string {
     lines.push('Failures:')
     for (const f of plan.failures) lines.push(`  ${f.path}  ${f.error}`)
   }
+  lines.push(...notMeasuredLines(notMeasured))
   return `${lines.join('\n')}\n`
 }

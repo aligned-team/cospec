@@ -521,17 +521,24 @@ reached, a candidate it never read is kept as `unreadable` (exit 0), and
 anything else it never read is not reported; a new read in the scan takes the
 row of the read it replaces, never a stricter one. The reads before the scan
 (harness detection's `hasHomeSkillEvidence`, a legacy move's compare, doctor's
-harness-markdown walk) are not the scan's and still end the run on a bare errno,
-as before; the `unreadable-managed-files` change owns them. Tests that plant a
-leftover use real release bytes from `test/fixtures/released-leftovers.ts`,
-never a hand-written lookalike: a synthetic file at a leftover path is
-classified as kept (`edited`), not removable. Every removal of another tool's
-file goes through one deleter, `harness/leftover-remove.ts` (`removeLeftover`,
-`stripReleasedBlock` and `stripReleasedBlocks`, which strips two names of one
-file once, `dropLegacyCopy`, `pruneLeftoverDirs`), which re-checks the same
-containment right before each delete as defense in depth and decides from fresh
-bytes it reads itself through a no-follow handle (removable only at a path an
-OpenSpec release wrote and with bytes in the vendored released-output table,
+harness-markdown walk) are not the scan's: they go through
+`core/managed-read.ts`, as every read of cospec's own managed files does
+(below), and none ends a run on a bare errno; an unreadable OpenSpec skill read
+as evidence blocks nothing (its name alone is the evidence). Two hidden places
+are left to the scan and never told as `Not measured`: an OpenSpec skill folder
+in a home skills directory, and the global prompts folder; what the scan cannot
+read there is `recordRead`'s alone. A hidden folder under a project's managed
+skills base is told under `Not measured` whatever its name, since it could hold
+anything. Tests that plant a leftover use real release bytes from
+`test/fixtures/released-leftovers.ts`, never a hand-written lookalike: a
+synthetic file at a leftover path is classified as kept (`edited`), not
+removable. Every removal of another tool's file goes through one deleter,
+`harness/leftover-remove.ts` (`removeLeftover`, `stripReleasedBlock` and
+`stripReleasedBlocks`, which strips two names of one file once,
+`dropLegacyCopy`, `pruneLeftoverDirs`), which re-checks the same containment
+right before each delete as defense in depth and decides from fresh bytes it
+reads itself through a no-follow handle (removable only at a path an OpenSpec
+release wrote and with bytes in the vendored released-output table,
 `harness/released-fingerprints.ts`, which `vendor:openspec` writes and is never
 hand-edited; anything else is kept and listed with a reason, and no flag deletes
 it); a legacy move's equal-drop calls it too, and
@@ -567,32 +574,86 @@ and a new `init` write goes through `containedWrite` ahead of `generate()`. A
 removal, strip, move or read that fails, a refused Copilot cloud removal guard
 included, is recorded through `failureRecorder` (an `OnFailure` for the legacy
 moves) as a failure of its own file after that decision and blocks nothing; a
-new one does the same, never a bare errno or a skip with a note. A refused
-`config.yaml` is skipped, as the binary skips it, unless `--language` needs it.
-A refused Copilot cloud file fails the tool for `init` and is a warning for
-`update`, as for the binary, yet drift for `--check`; one whose path loops is a
-failed file for both, since `main` ended every mode there. The legacy moves
-after generation are per tool (`afterGenerationMoves`), as the binary does them,
-and a write failure no tool owns keeps every tool's in place. `update --dry-run`
-and `--check` probe each write, removal and move (`probeWrites`,
-`probeWrite`/`probeRemove`), so a plan lists the failure a permission would
-cause, and every write and removal goes through `attemptPlanned`, so a plan
-still names the change a refused or unwritable file needs and `--check` never
-passes where `main` failed; a new write or removal goes through it too. An
-up-to-date file is never written or probed. Every hash and equivalence compare
-of a generated file goes through `normalizeEquivalent` (BOM and CRLF only), a
-removal that left an edited file in place is `isKeptEdited` (kept and reported,
-never drift, no sidecar), and the pre-opsx `openspec/AGENTS.md` is one directly
-probed path (`OPSX_AGENTS_FILE`), recognised by the released template's opening
-and reached only through `reachesWithoutLink`, never by a scan of `openspec/`.
-It detects a real OpenCode opsx command leftover (`.opencode/commands/`) only by
-the combination of one of the 12 workflow ids the pinned dist ever generates,
-its description-only frontmatter shape, and the `PROJECT_ROOT_GUARD` template's
-literal lead sentence plus its command reference — never a bare `opsx-*` path or
-a bare command substring. Each row's expected output is the pinned OpenSpec
-binary's own `init --tools <id>` capture in
-`apps/cli/test/fixtures/upstream-init/<id>.json`, never cospec's output. After a
-pin bump, re-take the captures with
+new one does the same, never a bare errno or a skip with a note. Every read of a
+managed or measured file goes through `core/managed-read.ts` (`readManaged`,
+`listManaged`, `statManaged`, `readEvidence`, `statEvidence`), never a bare
+`readFileSync`/`existsSync`/`readdirSync` whose errno nothing isolates:
+`ENOENT`/`ENOTDIR`/`ELOOP` are absence, `EACCES`/`EPERM`/`EISDIR` are
+`unreadable`, every other errno propagates, unless the read replaced an
+`existsSync` gate (`{ existenceTest: true }`, which
+`readEvidence`/`statEvidence` always are): then any failure but a permission one
+is "not there", as before, so no input the code before it answered ends a run. A
+read outside `generate()`'s per-file isolation is recorded in a `ReadFailures`
+collector (`GenerateOptions.readFailures`) as `blocks: true` when it decides
+what a run writes or keeps (detection, the installed set, the marker, the
+manifest, the Copilot decision, `mise.toml`: folded into `failed` before cleanup
+is decided, owned by no tool) or `blocks: false` when it decides one removal or
+move (listed after, blocks nothing); `doctor` tells each path once through
+`UnreadableFiles`, and a walk passes `onUnreadable`. `isOutsideProject` throws
+for `EACCES`/`EPERM` (use `containmentOf`). An unreadable manifest is not an
+absent one, and an unreadable shared-root marker leaves its root without a
+writer. What cospec could not measure changes nothing it can measure: a file a
+directory nothing may search hides is neither absent, current nor created, and
+for everything a run can measure its writes, removals, exit code and `doctor`
+findings are what `existsSync`'s "absent" gave before. No directory proves what
+is below it (`readEvidence`/`statEvidence` answer `unmeasured`, record nothing);
+`workflowPresence` reads a workflow's surfaces in the floor's order and stops at
+the first one read as cospec's, so a later surface is never read or recorded,
+and answers `installed` (read) or `unknown` (unreadable or hidden); `generate()`
+renders the profile plus the installed only and holds a file whose text depends
+on an unknown workflow (`GenerateResult.held`, measured, never written; a plan
+and `doctor` still report its outcome when every text it could have gives the
+same one), a write to a hidden path fails as before and a plan
+(`WriteOpts.measure`) plans nothing for it, a removal of a hidden path is not
+made and keeps its record, and a legacy copy a hidden directory holds, or whose
+replacement is held, is not moved or removed. What could not be measured is
+noted with `ReadFailures.addUnmeasured`, never a failure, and told once as
+`Not measured` and `notMeasured` (`--json`, only when non-empty); `doctor` tells
+the directory as `unreadable-file`, after every other finding of cospec's own
+checks. A read that replaces a short-circuiting one (`some`, `||`, `&&`, an
+early return) keeps its order and its stopping point, so it reads nothing the
+old one never read. Every file-system read on a `generate()`, `init`, `update`
+or `doctor` path is a row of `test/unit/read-site-inventory.test.ts`, naming
+what it reads and the measuring helper it goes through, or why it needs none.
+Its scope is the import graph of those three commands and `harness/`: every
+module they reach that touches the file system is inventoried or named in its
+`OUT_OF_SCOPE` with the reason. A new read fails that test until its row is
+added, and so does a read the scanner cannot count (a default import of
+`node:fs`, `require`, `createRequire`, `import.meta.require`,
+`process.getBuiltinModule`, a dynamic `import()` of it or of a computed
+specifier, a `Bun` member that is no known non-read one, a read passed as a
+value, a call split across lines, `fs.promises`), so how it answers a hidden or
+unreadable file is decided where it is written. The legacy-root moves that run
+before generation are held, planned and told as withheld, when
+`setupReadsBlocked` (a dry run of the generation) finds a deciding read failing,
+and the plan covers only the roots the run would have moved (`asApplied`: `init`
+reads `.windsurf` only for a selected `devin`). A refused `config.yaml` is
+skipped, as the binary skips it, unless `--language` needs it. A refused Copilot
+cloud file fails the tool for `init` and is a warning for `update`, as for the
+binary, yet drift for `--check`; one a plan could not read
+(`GenerateResult.unmeasured`) is a failure for `--check` and `--dry-run`, never
+"no drift"; one whose path loops is a failed file for both, since `main` ended
+every mode there. The legacy moves after generation are per tool
+(`afterGenerationMoves`), as the binary does them, and a write failure no tool
+owns keeps every tool's in place. `update --dry-run` and `--check` probe each
+write, removal and move (`probeWrites`, `probeWrite`/`probeRemove`), so a plan
+lists the failure a permission would cause, and every write and removal goes
+through `attemptPlanned`, so a plan still names the change a refused or
+unwritable file needs and `--check` never passes where `main` failed; a new
+write or removal goes through it too. An up-to-date file is never written or
+probed. Every hash and equivalence compare of a generated file goes through
+`normalizeEquivalent` (BOM and CRLF only), a removal that left an edited file in
+place is `isKeptEdited` (kept and reported, never drift, no sidecar), and the
+pre-opsx `openspec/AGENTS.md` is one directly probed path (`OPSX_AGENTS_FILE`),
+recognised by the released template's opening and reached only through
+`reachesWithoutLink`, never by a scan of `openspec/`. It detects a real OpenCode
+opsx command leftover (`.opencode/commands/`) only by the combination of one of
+the 12 workflow ids the pinned dist ever generates, its description-only
+frontmatter shape, and the `PROJECT_ROOT_GUARD` template's literal lead sentence
+plus its command reference — never a bare `opsx-*` path or a bare command
+substring. Each row's expected output is the pinned OpenSpec binary's own
+`init --tools <id>` capture in `apps/cli/test/fixtures/upstream-init/<id>.json`,
+never cospec's output. After a pin bump, re-take the captures with
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/upstream-init-fixtures.test.ts`
 (run in `apps/cli`), then `mise run format:fix`; the regenerator is
 `apps/cli/test/contract/support/upstream-init-capture.ts`. Edit the canon or the

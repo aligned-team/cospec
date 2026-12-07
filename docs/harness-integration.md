@@ -227,31 +227,113 @@ after it while the run's other removals and moves proceed. Every read, removal,
 strip and move goes through one `failureRecorder` (`commands/update.ts`; the
 legacy moves take it as `OnFailure` in `harness/legacy-skills.ts`): a refused
 link or an `isolatedWriteFailure` errno is a failure of its own file, anything
-else propagates. A refused `config.yaml` is the binary's `createConfig`
-`skipped` (receipt `Config:  skipped`, `--json` `config.skipped`), not a
-failure, unless `--language` needs it. The legacy tool-root moves after
-generation follow the binary, which moves each tool that set up whichever other
-tool failed: `afterGenerationMoves` (`commands/update.ts`) runs them for every
-selected row without a failed file (`GenerateResult.failedTools`) and plans a
-failed row's in a dry run for the receipt. A failed write that belongs to no
-tool (a schema, the manifest, a gate file) sets `GenerateResult.setupBlocked`,
-which keeps every tool's in place, and the `.codex/skills` migration is held
-back by that, by a failed codex row, and by a failed file under
-`.agents/skills`. The moves before generation (`.kimi`, `.windsurf`) precede
-generation and are never gated. A `--dry-run` or `--check` runs the same
-containment check and, with `probeWrites`, asks the file system (`probeWrite`:
-`access` on the nearest existing directory, then a directory or an immutable
-file already at the path; `probeRemove` for a removal or a move, in
-`harness/scan-walk.ts`) whether each write, delete and legacy move would be
-allowed, so it lists the permission, path-type or immutable-file failure a run
-would meet and withholds the removals as the run does. Every write and removal
-goes through `attemptPlanned` (and the plan branches of `migrateLegacySkills`
-and `moveOne`): a plan whose attempt is refused or fails the probe still records
-what the operation would do, so `--check` names the drift `main` named for every
-class, a Copilot cloud write or removal included. An up-to-date file is never
-written, so never probed; the manifest is compared through `normalizeEquivalent`
-too. A plan sets a manifest it could not write aside
-(`uncountedManifestFailure`) and plans again counting it
+else propagates. Every read of a file cospec manages or measures goes through
+`core/managed-read.ts`, never a bare `readFileSync`, `existsSync` or
+`readdirSync` whose errno nothing isolates: `readManaged` (and `listManaged`,
+`statManaged`) answers `absent` for `ENOENT`, `ENOTDIR` and `ELOOP` (a loop is
+PR 6's refusal where a write meets it), `unreadable` for `EACCES`, `EPERM` and
+`EISDIR`, and rethrows every other errno, except when the read replaced an
+`existsSync` gate and passes `{ existenceTest: true }`: then any failure but a
+permission one means the file is not there, as `existsSync` answered, so no
+input the code before it answered ends a run; `readEvidence` and `statEvidence`
+are always that, and read a file whose presence is evidence: a path a directory
+nothing may search hides answers `unmeasured`, with that directory, and is no
+evidence. A read outside `generate()`'s own per-file isolation records the file
+in a `ReadFailures` collector (`GenerateOptions.readFailures` carries a
+caller's, deduped by path) in the role it plays: `blocks: true` for a read that
+decides what a run writes or keeps (detection, the installed set, the marker,
+the manifest, the Copilot decision, `mise.toml`), which `generate()` folds into
+`failed` before cleanup is decided and counts as a failure no tool owns;
+`blocks: false` for a read that only decides one removal or move, which is
+listed after and blocks nothing. A new read takes the collector and the role,
+and a new walk passes `onUnreadable`. `isOutsideProject` throws for
+`EACCES`/`EPERM` (`containmentOf` answers it), so a mode-000 path is unreadable
+on macOS and Linux alike and never "outside the project". An unreadable manifest
+is not an absent one: `generate()` measures no frontmatter-less file against it
+and does not rewrite it. A file a permission hides, a directory above it that
+nothing may search, is a third answer beside present and absent, and what cospec
+could not measure changes nothing it can measure (design D13 of
+`unreadable-managed-files`): for everything a run can measure, what it writes,
+creates, rewrites, removes or moves, its exit code and `doctor`'s findings are
+what they were when `existsSync` read such a file as absent. No directory proves
+what is below it, whatever its name (`readEvidence` and `statEvidence` answer
+`unmeasured` and record nothing). `workflowPresence` answers `installed` (a
+skill or command the run read) or `unknown` (one it could not read: an
+unreadable file, or one a hidden directory holds): `generate()` renders the
+profile's set plus the installed ones only, so nothing of an unknown workflow is
+written in any surface, and renders once more per unknown workflow to find the
+files whose text depends on it, which it holds (`GenerateResult.held`: measured
+as a probing plan measures them, never written; `--check` counts one that would
+change). Only the outcome that depends on the unknown workflow is held: a plan
+measures a held file against every text it could have been given (2^n - 1 more
+renders for the n unknown workflows its text names), and where every candidate
+gives the same outcome (absent, edited by its own hash, foreign, or different
+from all of them) it reports that outcome with its own label, so `--check`,
+`--dry-run` and `doctor` keep the finding. A legacy copy goes only once its
+replacement is on disk and current after the run (`MigrateOptions.current`,
+`emittedPaths(results, held)`), so a held replacement keeps its copy; a copy
+kept with no current replacement carries `noReplacement: true` in `migration`
+and its own receipt line (`migrationLines`), never the line for a copy that
+differs. A write to a hidden path fails as before and a plan plans nothing for
+it; a removal of a hidden path (a tracked file, an orphan, the delivery prune, a
+sweep's base directory) is not made and keeps its manifest record; a legacy copy
+a hidden directory holds (a `.codex/skills` copy, a legacy tool-root file) is
+not moved or removed and is noted as not measured. Only two hidden places are
+left to the leftover scan's `recordRead` (edit-aware-leftover-cleanup decision
+U) and never noted as not measured: an OpenSpec skill folder in a home skills
+directory (`removeOrphanMarkdown` passes it over) and the global prompts folder.
+A hidden folder under a project's managed skills base is noted as not measured
+whatever its name, an OpenSpec-named one included, since it could hold anything
+(exit codes and tree stay as before). `workflowPresence` reads a workflow's
+surfaces in the old order (each skills base, then the command) and stops at the
+first one read as cospec's, so a surface the old `some(…) || …` never read is
+neither read nor recorded; every read that replaced a short-circuiting one keeps
+its order and stopping point. Every read on a `generate()`, `init`, `update` or
+`doctor` path is a row of `test/unit/read-site-inventory.test.ts`, which names
+what it reads and the measuring helper it goes through or why it needs none. Its
+scope is the import graph of `update`, `init`, `doctor` and `harness/`: every
+module they reach that touches the file system is inventoried, or named in
+`OUT_OF_SCOPE` with the reason. A new read fails it until its row is added, and
+so does a read the scanner cannot count (a default import of `node:fs`,
+`require`, `createRequire`, `import.meta.require`, `process.getBuiltinModule`, a
+dynamic `import()` of a read module or of a computed specifier, a `Bun` member
+that is no known non-read one, a read passed as a value, a call split across
+lines, `fs.promises`). What a run could not measure is noted in `ReadFailures`
+(`addUnmeasured`), never a failure: it blocks nothing and changes no exit code,
+and is told once, under `Not measured (left as they are):` and as `notMeasured`
+in `--json` (only when there is any), and by `doctor` as an `unreadable-file`
+finding for the directory, whose drift, missing-file, outside-the-profile and
+would-install findings are otherwise the ones it made before. A refused
+`config.yaml` is the binary's `createConfig` `skipped` (receipt
+`Config:  skipped`, `--json` `config.skipped`), not a failure, unless
+`--language` needs it. The legacy tool-root moves after generation follow the
+binary, which moves each tool that set up whichever other tool failed:
+`afterGenerationMoves` (`commands/update.ts`) runs them for every selected row
+without a failed file (`GenerateResult.failedTools`) and plans a failed row's in
+a dry run for the receipt. A failed write that belongs to no tool (a schema, the
+manifest, a gate file) sets `GenerateResult.setupBlocked`, which keeps every
+tool's in place, and the `.codex/skills` migration is held back by that, by a
+failed codex row, and by a failed file under `.agents/skills`. The moves before
+generation (`.kimi`, `.windsurf`) run before any write, so no failed write gates
+them; `update` and `init` hold them only when `setupReadsBlocked` (a dry run of
+the generation) finds a read that decides what they write failing: they move
+nothing, the receipt says `Cleanup skipped` and no `Migrated` line, and
+`migration` and a plan's `changes` carry none of them. Held, `init` plans the
+roots it would have moved and reads no other (`moveLegacyToolRoots`'
+`asApplied`): `.windsurf` only for a selected `devin`. A `--dry-run` or
+`--check` runs the same containment check and, with `probeWrites`, asks the file
+system (`probeWrite`: `access` on the nearest existing directory, then a
+directory or an immutable file already at the path; `probeRemove` for a removal
+or a move, in `harness/scan-walk.ts`) whether each write, delete and legacy move
+would be allowed, so it lists the permission, path-type or immutable-file
+failure a run would meet and withholds the removals as the run does. Every write
+and removal goes through `attemptPlanned` (and the plan branches of
+`migrateLegacySkills` and `moveOne`): a plan whose attempt is refused or fails
+the probe still records what the operation would do, so `--check` names the
+drift `main` named for every class, a Copilot cloud write or removal included.
+An up-to-date file is never written, so never probed; the manifest is compared
+through `normalizeEquivalent` too. A plan sets a manifest it could not write
+aside (`uncountedManifestFailure`) and plans again counting it
 (`countManifestFailure`) only when `manifestHoldsBack`: a removal, the
 `.codex/skills` migration or a legacy move after generation is pending, the only
 steps a manifest written last can hold back. A manifest-only difference keeps
@@ -468,12 +550,17 @@ merged entry. If it does not parse, cospec prints the snippet and skips.
   a candidate it never read, or listed by name only, is `unread` and kept as
   `unreadable` (exit 0, a doctor WARNING); anything else it never read is
   nothing. Reads before the scan (harness detection's `hasHomeSkillEvidence`,
-  the legacy-root move's compare, doctor's harness-markdown walk) still end the
-  run on a bare errno, as before; the `unreadable-managed-files` change owns
-  them. A legacy tool root is pruned only after a copy its move kept is deleted
-  under it (`pruneLeftoverDirs`' `legacyCopies`). `--force` never deletes a
-  leftover. The released-output table is vendored from the pinned package as
-  `harness/released-fingerprints.ts` (generated by
+  the legacy-root move's compare, doctor's harness-markdown walk) are not the
+  scan's: they go through `core/managed-read.ts`, as above, and none ends the
+  run on a bare errno. An unreadable OpenSpec skill in a home skills directory
+  is evidence only for `init`'s auto-selection and is recorded blocking nothing
+  (its name alone is the evidence); `moveOne` asks `samePath` first, through
+  `realPathOf`, which needs no permission on the file, so a link back moves
+  nothing on macOS and Linux alike, then reads both copies and lists an
+  unreadable one, blocking nothing. A legacy tool root is pruned only after a
+  copy its move kept is deleted under it (`pruneLeftoverDirs`' `legacyCopies`).
+  `--force` never deletes a leftover. The released-output table is vendored from
+  the pinned package as `harness/released-fingerprints.ts` (generated by
   `scripts/mise-tasks/vendor/released-fingerprints.ts` from `vendor:openspec`,
   drift-gated by `vendor:openspec:check` and
   `test/contract/released-fingerprints-drift.test.ts`); the pinned release's own

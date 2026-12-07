@@ -232,10 +232,20 @@ describe('generate() resolving the directive itself', () => {
     expect(has(WORKFLOW) || has(AGENT)).toBe(false)
   })
 
-  test('a config that cannot be read is not swallowed', () => {
+  test("a config that cannot be read reads as undecided, with the binary's warning", () => {
     configured()
     mkdirSync(join(dir, 'openspec/config.yaml'), { recursive: true })
-    expect(() => generate(dir, { harnesses: [...COPILOT] })).toThrow()
+    let out: ReturnType<typeof generate> | undefined
+    const run = capture(() => {
+      out = generate(dir, { harnesses: [...COPILOT] })
+      return 0
+    })
+    // Undecided: the cloud files are left alone and the config is not reported as a failed file.
+    expect(out?.cloudDirective).toBe('leave')
+    expect(out?.failed.map((f) => f.path)).not.toContain('openspec/config.yaml')
+    expect(run.err).toContain('Warning: could not parse ')
+    expect(run.err).toContain('openspec/config.yaml (EISDIR')
+    expect(run.err).toContain('); ignoring it.')
   })
 })
 
@@ -412,10 +422,14 @@ describe('update', () => {
     expect(out.err).toBe('')
   })
 
-  test('a config that cannot be read propagates', async () => {
+  test("a config that cannot be read is ignored with the binary's warning, and the run goes on", async () => {
     configured()
     mkdirSync(join(dir, 'openspec/config.yaml'), { recursive: true })
-    await expect(update()).rejects.toThrow()
+    const out = await update()
+    expect(out.code).toBe(0)
+    expect(out.err).toContain('Warning: could not parse ')
+    expect(out.err).toContain('openspec/config.yaml (EISDIR')
+    expect(out.err).toContain('); ignoring it.')
   })
 })
 

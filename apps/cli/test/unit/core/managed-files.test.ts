@@ -1,5 +1,13 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,6 +24,7 @@ import {
   writeManagedManifestFile,
   writeManifest,
 } from '../../../src/core/managed-files.ts'
+import { ReadFailures } from '../../../src/core/managed-read.ts'
 
 const roots: string[] = []
 
@@ -216,5 +225,47 @@ describe('manifest read/write', () => {
     }
     writeManifest(dir, manifest)
     expect(readManifest(dir)).toEqual(manifest)
+  })
+})
+
+describe('readManifest: missing, unparseable and unreadable are three answers', () => {
+  test('missing and unparseable read as no manifest and record nothing', () => {
+    const dir = tmpRoot()
+    mkdirSync(join(dir, 'openspec'), { recursive: true })
+    const reads = new ReadFailures()
+    expect(readManifest(dir, reads)).toBeUndefined()
+    writeFileSync(join(dir, 'openspec/.cospec-manifest.json'), '{ nope')
+    expect(readManifest(dir, reads)).toBeUndefined()
+    expect(reads.entries()).toEqual([])
+  })
+
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'unreadable reads as no manifest and is recorded as one failed file',
+    () => {
+      const dir = tmpRoot()
+      mkdirSync(join(dir, 'openspec'), { recursive: true })
+      const file = join(dir, 'openspec/.cospec-manifest.json')
+      writeFileSync(file, '{"cospecVersion":"x","files":{}}\n')
+      chmodSync(file, 0)
+      try {
+        const reads = new ReadFailures()
+        expect(readManifest(dir, reads)).toBeUndefined()
+        expect(reads.entries().map((e) => [e.path, e.blocks, e.error.split(':')[0]])).toEqual([
+          ['openspec/.cospec-manifest.json', true, 'EACCES'],
+        ])
+        // Without a collector the answer is the same, and nothing throws.
+        expect(readManifest(dir)).toBeUndefined()
+      } finally {
+        chmodSync(file, 0o644)
+      }
+    },
+  )
+
+  test('a directory where the manifest belongs is no manifest to read: the write reports it', () => {
+    const dir = tmpRoot()
+    mkdirSync(join(dir, 'openspec/.cospec-manifest.json'), { recursive: true })
+    const reads = new ReadFailures()
+    expect(readManifest(dir, reads)).toBeUndefined()
+    expect(reads.entries()).toEqual([])
   })
 })

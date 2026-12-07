@@ -818,12 +818,14 @@ describe.skipIf(!POSIX || AS_ROOT)('what the scan cannot read', () => {
       outcome: { failed: EACCES_OPEN, stops: 'both' },
     },
     {
+      // A folder a walk cannot list is a listed failure on every platform (unreadable-managed-files
+      // design D8); the syscall differs (Linux lists it, macOS cannot take its real path).
       label: 'project · a folder the earlier scan walked',
       plant: () => {
         plant(cwd, CMD, CMD_BYTES)
         return project(dirname(CMD))
       },
-      outcome: DARWIN ? 'none' : { failed: /^EACCES: permission denied, scandir /, stops: 'none' },
+      outcome: { failed: /^EACCES: permission denied, [a-z]+ /, stops: 'none' },
     },
     {
       label: 'project · a root config file',

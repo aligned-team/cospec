@@ -121,9 +121,12 @@ describe('persistCopilotCloudOptIn', () => {
     expect(read()).toBe('schema: a\n')
   })
 
-  test('an unexpected error propagates', () => {
+  test('a directory where the config belongs warns with the code and path, and saves nothing', () => {
     mkdirSync(configPath())
-    expect(() => persistCopilotCloudOptIn(cwd, true, warn)).toThrow()
+    expect(persistCopilotCloudOptIn(cwd, true, warn)).toBe(false)
+    expect(warnings).toEqual([
+      `Warning: could not save githubCopilot.cloudAgent to ${configPath()} (EISDIR).`,
+    ])
   })
 })
 
@@ -168,4 +171,27 @@ describe('readCopilotCloudOptIn', () => {
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toMatch(/could not parse/)
   })
+
+  test('a directory where the config belongs reads as undecided with the binary warning', () => {
+    mkdirSync(configPath())
+    expect(readCopilotCloudOptIn(cwd, warn)).toBeUndefined()
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toStartWith(`Warning: could not parse ${configPath()} (EISDIR`)
+    expect(warnings[0]).toEndWith('); ignoring it.')
+  })
+
+  test.skipIf(process.getuid?.() === 0)(
+    'a config nobody may read reads as undecided with the warning',
+    () => {
+      write('githubCopilot:\n  cloudAgent: true\n')
+      chmodSync(configPath(), 0)
+      try {
+        expect(readCopilotCloudOptIn(cwd, warn)).toBeUndefined()
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toStartWith(`Warning: could not parse ${configPath()} (EACCES`)
+      } finally {
+        chmodSync(configPath(), 0o644)
+      }
+    },
+  )
 })

@@ -6,6 +6,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 import pkg from '../../package.json'
 import { assertInsideProject } from '../harness/scan-walk.ts'
+import { errnoCodeOf, type ReadFailures, readManaged } from './managed-read.ts'
 
 // The managed-file protocol (DESIGN §6.3, §6.5). Every generated file carries
 // provenance so `update` can tell an untouched managed file (rewrite freely)
@@ -63,6 +64,12 @@ export interface WriteResult {
   sidecar?: string
   /** `home` when `path` is an absolute path under the user's home directory, not the project. */
   scope?: 'home'
+  /**
+   * A `.codex/skills` copy the migration kept because this run left no current copy of it in
+   * `.agents/skills` (its workflow was not rendered, or its replacement is held): there is nothing
+   * it could differ from. Present only then.
+   */
+  noReplacement?: true
 }
 
 /**
@@ -354,18 +361,32 @@ export interface Manifest {
   retry?: string[]
 }
 
+/** The manifest's project-relative path, as a report names it. */
+export const MANIFEST_RELPATH = 'openspec/.cospec-manifest.json'
+
 export function manifestPath(cwd: string): string {
   return join(cwd, 'openspec', '.cospec-manifest.json')
 }
 
-/** Read `openspec/.cospec-manifest.json`; `undefined` when absent/unparseable. */
-export function readManifest(cwd: string): Manifest | undefined {
-  const path = manifestPath(cwd)
-  if (!existsSync(path)) return undefined
+/**
+ * Read `openspec/.cospec-manifest.json`; `undefined` when absent or unparseable. A manifest that
+ * cannot be read for a permission is `undefined` too, but is recorded in `reads` as one failed
+ * file: the files it tracks cannot be told from files cospec never wrote, so a caller that finds
+ * it there measures none of them (design D5). A directory where the manifest belongs is no
+ * manifest to read: the write of the manifest is what is refused and listed, as harness-write-safety
+ * decided, and the plan rule it fixed for a manifest that cannot be written stays as it is.
+ */
+export function readManifest(cwd: string, reads?: ReadFailures): Manifest | undefined {
+  const read = readManaged(manifestPath(cwd), { existenceTest: true })
+  if (read.state === 'absent') return undefined
+  if (read.state === 'unreadable') {
+    if (errnoCodeOf(read.cause) !== 'EISDIR') reads?.add(MANIFEST_RELPATH, read.error)
+    return undefined
+  }
   let doc: unknown
   try {
     // A BOM a checkout or an editor put in front is not part of the document.
-    doc = JSON.parse(normalizeEquivalent(readFileSync(path, 'utf8')))
+    doc = JSON.parse(normalizeEquivalent(read.text))
   } catch {
     return undefined
   }

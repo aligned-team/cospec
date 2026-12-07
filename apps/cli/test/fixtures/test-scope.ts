@@ -196,6 +196,13 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
+  // The floor's runs it compares with, imported; the path is only written when re-recording them.
+  'test/integration/unreadable-managed-files.test.ts': {
+    reads: [
+      'apps/cli/test/integration/unreadable-managed-files.floor.darwin.json',
+      'apps/cli/test/integration/unreadable-managed-files.floor.linux.json',
+    ],
+  },
   'test/integration/verification-format.test.ts': { reads: ['bunfig.toml'] },
   'test/unit/core/engines-floor.test.ts': { reads: ['apps/cli/package.json', 'mise.toml'] },
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
@@ -268,6 +275,9 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   // modules, through fs.
   'test/unit/harness/leftover-delete-sites.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/harness/mise-merge.test.ts': { reads: ['apps/cli/src/canon/gate/mise.toml.tpl'] },
+  // Scans the import graph of update, init, doctor and harness/ (any module under src it reaches)
+  // for every file-system read.
+  'test/unit/read-site-inventory.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/harness/no-tool-branches.test.ts': {
     reads: ['apps/cli/src/commands/*.ts', 'apps/cli/src/harness/*.ts'],
   },

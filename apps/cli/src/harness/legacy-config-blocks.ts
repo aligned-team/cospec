@@ -10,8 +10,8 @@ import { join } from 'node:path'
 
 import { detectLineEnding } from '../core/lines.ts'
 import {
+  containmentOf,
   isInsideNestedCheckout,
-  isOutsideProject,
   keepIfUnreadable,
   recordRead,
   resolvesInsideProject,
@@ -144,7 +144,9 @@ export function findLegacyConfigBlocks(
       continue
     }
     if (!isFile) continue
-    if (isOutsideProject(cwdReal, abs)) {
+    // A file whose real path cannot be taken for a permission (`containmentOf`'s `unreadable`) was
+    // skipped as outside by the scan before edit-aware cleanup: it is kept as unread (design U).
+    if (containmentOf(cwdReal, abs) !== 'inside') {
       if (resolvesInsideProject(cwd, abs) && !isInsideNestedCheckout(cwd, cwdReal, abs)) {
         keepIfUnreadable(reads, relpath, abs)
       }
