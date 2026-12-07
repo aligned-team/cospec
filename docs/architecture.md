@@ -87,15 +87,36 @@ cospec spawns OpenSpec; it never imports it.
   one thing in the invocation directory that chooses what cospec runs is the
   project's own `node_modules/@fission-ai/openspec` copy of item (1) above,
   resolved before the embedded bundle by design, not by Bun.
-  `test/unit/compile-autoload-flags.test.ts` scans every compile invocation,
-  every source run and every test that spawns the entry for the flags;
-  `test/contract/no-cwd-autoload.test.ts` (the piped calls and a pty handover,
-  against the binary under Node, and a logging `git` for the children) and the
-  standalone pack smoke (a `.env`, a preloading `bunfig.toml` and an `.npmrc`
-  naming a registry that serves a marker package, beside a clean directory) run
-  a hostile project, each with a negative control. Residual: any start of the
-  launcher under Bun (`bun cospec.js`, `bun run --bun`, `bunx` without Node)
-  loads `.env` and `bunfig.toml` before the launcher's first line.
+  `test/unit/compile-autoload-flags.test.ts` scans every compile invocation and
+  every source run for the flags. It also reads the TypeScript under
+  `apps/cli/test`, `packages` and `e2e` and every file under `scripts` for each
+  spawn whose program is Bun, whatever the entry is called: one that does not
+  carry the three flags before its script path must be counted in the test's
+  `BUN_SPAWNS` table with the reason it needs none. Under `bun test`, the test
+  preload (`test/fixtures/bun-spawn-guard.ts`) also refuses at spawn time a run
+  of cospec's entry or the wrapped binary under Bun without the flags before the
+  script, or with a `--config` that is not an empty bunfig (a file that exists
+  and parses to `{}`: a bunfig with a `preload` runs code), through `Bun.spawn`,
+  `Bun.spawnSync`, a pty or `node:child_process`, unless the run sets
+  `COSPEC_TEST_UNISOLATED_BUN` to its reason; only the spawn's own `env` counts,
+  since the preload deletes the variable from `process.env`. The scan accepts a
+  `--config` that names `bunfig.empty.toml`, and reads `fork` among its spawn
+  callees. Neither guard sees a command line built in a variable and run by a
+  shell later, or a runtime passed as a later argument of a shell wrapper; the
+  spawn-time guard also misses every command line a shell runs (`Bun.$`, `exec`,
+  `sh -c`), `-e`/`--eval` code that imports the entry (its walk stops at the
+  flag), a copy or hard link of the Bun binary under another name, a Bun found
+  only through the spawn's own `PATH`, and every spawn outside `bun test`. It
+  resolves the script against a preceding `--cwd` and tries an extensionless
+  path with `.ts`, and refuses a fixture at a path ending in
+  `apps/cli/src/index.ts` on purpose; `test/contract/no-cwd-autoload.test.ts`
+  (the piped calls and a pty handover, against the binary under Node, and a
+  logging `git` for the children) and the standalone pack smoke (a `.env`, a
+  preloading `bunfig.toml` and an `.npmrc` naming a registry that serves a
+  marker package, beside a clean directory) run a hostile project, each with a
+  negative control. Residual: any start of the launcher under Bun
+  (`bun cospec.js`, `bun run --bun`, `bunx` without Node) loads `.env` and
+  `bunfig.toml` before the launcher's first line.
 - **Directory listings in Node's order.** OpenSpec builds several lists straight
   from `fs.readdir` — `Available changes` in an `instructions` refusal, spec and
   schema discovery — and its output is defined by Node, whose libuv `scandir`

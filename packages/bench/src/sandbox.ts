@@ -86,6 +86,25 @@ export function cospecSourceArgv(repoRoot: string, args: readonly string[]): str
 }
 
 /**
+ * The argv that runs the pinned OpenSpec binary with `args`, the openspec arm's stock tool. The
+ * binary runs under Node when a person installs it, which reads none of the sandbox's `.env`
+ * files, `bunfig.toml` or `.npmrc`; the same Bun flags as `cospecSourceArgv` make this Bun run
+ * read none of them either, so the arm stays a faithful stock-OpenSpec run.
+ */
+export function openspecArgv(repoRoot: string, args: readonly string[]): string[] {
+  return [
+    'bun',
+    '--no-env-file',
+    `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+    '--no-install',
+    'run',
+    openspecBin(repoRoot),
+    '--',
+    ...args,
+  ]
+}
+
+/**
  * Create and initialize a sandbox for one cell. Seeds the fixture (if any),
  * makes a baseline git commit so task-completion diffs have a reference point,
  * then runs the arm's init. Throws with an actionable message if init fails, so
@@ -116,10 +135,7 @@ export async function createArmSandbox(
       throw new Error(`cospec init failed in sandbox (exit ${init.exitCode})\n${init.stderr}`)
     }
   } else {
-    const init = await run(
-      ['bun', 'run', openspecBin(repoRoot), '--', 'init', '.', '--tools', 'claude'],
-      dir,
-    )
+    const init = await run(openspecArgv(repoRoot, ['init', '.', '--tools', 'claude']), dir)
     if (init.exitCode !== 0) {
       throw new Error(`openspec init failed in sandbox (exit ${init.exitCode})\n${init.stderr}`)
     }

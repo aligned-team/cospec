@@ -27,12 +27,24 @@
 //    module of the command it runs, or `bun test --changed` (the hooks' and PR CI's selection)
 //    would skip it when that command changes. The wrapped spawn refuses one that does not
 //    (`assertSpawnSelectable`, test/fixtures/test-scope.ts).
+// 7. Bun's isolation flags: a spawn that runs cospec's entry or the wrapped OpenSpec binary under
+//    Bun without `--no-env-file`, `--config=<empty bunfig>` and `--no-install` before the script
+//    is refused (`assertBunIsolated`, test/fixtures/bun-spawn-guard.ts, which says what reaches
+//    it). `node:child_process`'s `spawnSync` turns a throw from `Bun.spawnSync` into its
+//    result's `error`, so it is wrapped to throw the refusal instead. The opt-out variable is
+//    deleted from `process.env` first: only a spawn's own `env` counts.
 
 import { afterAll, beforeEach, mock } from 'bun:test'
+import type * as ChildProcess from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import osDefault, * as nodeOs from 'node:os'
 import { join } from 'node:path'
 
+import {
+  assertBunIsolated,
+  UNISOLATED_BUN_ENV,
+  UnisolatedBunSpawnError,
+} from './bun-spawn-guard.ts'
 import {
   assertGlobalConfigOffRealHome,
   REAL_HOMES_KEY,
@@ -53,10 +65,12 @@ const sandboxed =
   (spawn: Spawn): Spawn =>
   (first, ...rest) => {
     const cmd = Array.isArray(first) ? first : (first as { cmd?: unknown } | undefined)?.cmd
-    if (Array.isArray(cmd)) assertSpawnSelectable(cmd)
-    return Array.isArray(first)
-      ? spawn(first, withEnv(rest[0]), ...rest.slice(1))
-      : spawn(withEnv(first), ...rest)
+    const options = withEnv(Array.isArray(first) ? rest[0] : first)
+    if (Array.isArray(cmd)) {
+      assertSpawnSelectable(cmd)
+      assertBunIsolated(cmd, options as { cwd?: unknown; env?: Record<string, unknown> })
+    }
+    return Array.isArray(first) ? spawn(first, options, ...rest.slice(1)) : spawn(options, ...rest)
   }
 
 const registry = globalThis as {
@@ -68,6 +82,9 @@ const registry = globalThis as {
 if (registry[REAL_HOMES_KEY] === undefined) {
   process.env.OPENSPEC_NO_COMPLETIONS = '1'
   for (const key of REPOSITORY_GIT_KEYS) delete process.env[key]
+  // Only a spawn's own `env` may opt out of the isolation-flags guard: one exported in the shell
+  // would be copied into every spawn's environment and switch the guard off for the whole run.
+  delete process.env[UNISOLATED_BUN_ENV]
 
   const homes = realHomes({ HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE })
   registry[REAL_HOMES_KEY] = homes
@@ -104,6 +121,21 @@ if (registry[REAL_HOMES_KEY] === undefined) {
 
   Bun.spawn = sandboxed(Bun.spawn.bind(Bun) as Spawn) as typeof Bun.spawn
   Bun.spawnSync = sandboxed(Bun.spawnSync.bind(Bun) as Spawn) as typeof Bun.spawnSync
+  // Replaced for `require` (the patched export object) and for ESM imports (the module mock):
+  // an ESM import made before this line, as this file's own imports make, holds a copy.
+  const childProcess = require('node:child_process') as typeof ChildProcess
+  const nodeSpawnSync = childProcess.spawnSync
+  const spawnSync = ((...args: Parameters<typeof nodeSpawnSync>) => {
+    const result = nodeSpawnSync(...args)
+    if (result.error instanceof UnisolatedBunSpawnError) throw result.error
+    return result
+  }) as typeof nodeSpawnSync
+  childProcess.spawnSync = spawnSync
+  mock.module('node:child_process', () => ({
+    ...childProcess,
+    spawnSync,
+    default: childProcess,
+  }))
 
   assertGlobalConfigOffRealHome(process.env, homes)
   beforeEach(() => assertGlobalConfigOffRealHome(process.env, homes))

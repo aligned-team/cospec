@@ -19,7 +19,7 @@ import { parse } from 'yaml'
 
 import { adapterFor, commandPath, skillPath } from '../../src/harness/adapters.ts'
 import { releasedBlock } from '../fixtures/released-leftovers.ts'
-import { cleanupAll, cospec, hashTree } from '../fixtures/support.ts'
+import { cleanupAll, cospec, hashTree, SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
 import {
   ALL_IDS,
   CORE_IDS,
@@ -855,7 +855,7 @@ describe('a canon body with a malformed conditional', () => {
       `${readFileSync(applyPath, 'utf8')}\n[[opsx:if-workflow apply]]x[[opsx:end]]\n`,
     )
     const before = hashTree(s.project)
-    const proc = Bun.spawnSync(['bun', entry, 'update'], {
+    const proc = Bun.spawnSync(['bun', ...SOURCE_RUN_FLAGS, entry, 'update'], {
       cwd: s.project,
       env: { ...process.env, ...s.env, NO_COLOR: '1' },
     })
@@ -879,7 +879,7 @@ describe('a body that skips resolution', () => {
       true,
     )
     const before = hashTree(s.project)
-    const proc = Bun.spawnSync(['bun', entry, 'update'], {
+    const proc = Bun.spawnSync(['bun', ...SOURCE_RUN_FLAGS, entry, 'update'], {
       cwd: s.project,
       env: { ...process.env, ...s.env, NO_COLOR: '1' },
     })

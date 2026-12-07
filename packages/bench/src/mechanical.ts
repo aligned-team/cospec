@@ -52,7 +52,7 @@ import type { Scenario } from '../scenarios/types.ts'
 import type { Arm } from './matrix.ts'
 import {
   cospecSourceArgv,
-  openspecBin,
+  openspecArgv,
   readSandboxFile,
   sandboxExists,
   spawnIn,
@@ -407,7 +407,7 @@ async function armNativeValidate(
   const argv =
     arm === 'cospec'
       ? cospecSourceArgv(repoRoot, ['validate', slug, '--strict'])
-      : ['bun', 'run', openspecBin(repoRoot), '--', 'validate', slug, '--strict']
+      : openspecArgv(repoRoot, ['validate', slug, '--strict'])
   const res = await spawnIn(argv, sandbox)
   return res.exitCode === 0
 }
