@@ -615,15 +615,19 @@ vendored released-output table: `mise run vendor:openspec` regenerates
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/released-output-coverage.test.ts`
 in `apps/cli` re-takes `released-fingerprints-pinned.ts` and
 `mise run format:fix` formats both; `released-fingerprints-drift.test.ts` and
-`released-fingerprints-pin.test.ts` fail until a pin bump is refreshed. Tool
-pins in `mise.toml` are lockfile-backed — bump a version and run `mise run lock`
-in the same commit. `mise.lock` is always what the mise release `mise.toml`'s
-`min_version` names writes, never the mise you have installed: `mise run lock`
-downloads that release (checksum-verified) and runs its `mise lock`, CI runs
-mise at that same release (`.github/actions/setup-mise` reads `min_version`),
-and `mise run lock:check` — CI's "mise lockfile drift gate" and part of
-`mise run check` — fails otherwise. Bumping `min_version` means `mise run lock`
-again.
+`released-fingerprints-pin.test.ts` fail until a pin bump is refreshed. A pin
+bump also runs tier 3 of `test/contract/leftover-cleanup-differential.test.ts`
+by hand, because no CI job does: in `apps/cli`,
+`COSPEC_DIFFERENTIAL_RELEASES=0.12.0,0.23.0,1.0.0,1.2.0,1.5.0,1.8.0,1.11.0,1.15.0 bun test test/contract/leftover-cleanup-differential.test.ts -t "tier 3" --timeout 120000`
+(add the release the pin is leaving if it is not listed) must pass every row;
+`docs/release.md` owns the step. Tool pins in `mise.toml` are lockfile-backed —
+bump a version and run `mise run lock` in the same commit. `mise.lock` is always
+what the mise release `mise.toml`'s `min_version` names writes, never the mise
+you have installed: `mise run lock` downloads that release (checksum-verified)
+and runs its `mise lock`, CI runs mise at that same release
+(`.github/actions/setup-mise` reads `min_version`), and `mise run lock:check` —
+CI's "mise lockfile drift gate" and part of `mise run check` — fails otherwise.
+Bumping `min_version` means `mise run lock` again.
 
 **Tests** — every command change lands with a contract or integration test.
 Contract tests run the real pinned binary; a false archive PASS is a release

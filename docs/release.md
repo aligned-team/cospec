@@ -362,3 +362,24 @@ consumer flake in `nix/test/consumer`, which uses only `overlays.default` and
 checks that `pkgs.cospec --version` matches the pin. CI's `ci-nix` job runs the
 same checks whenever `flake.nix`, `flake.lock`, or `nix/**` change. Bump the
 `nixpkgs` input with `nix flake update` in an ordinary PR.
+
+## Bumping the OpenSpec pin
+
+A bump of the OpenSpec pin (`PINNED_OPENSPEC_VERSION`) runs one step by hand,
+because no CI job runs it: the old-release tier of the leftover-cleanup
+differential test. It installs each listed OpenSpec release into a cache outside
+the repository and takes the `init --tools all` tree that release wrote and
+compares `cospec init --harness none --remove-opsx` with the pinned binary's
+`openspec update` over it, in every mode (untouched, CRLF, BOM, one edited file
+per class). Run it from `apps/cli`, with the release list below plus the release
+the pin is leaving if it is not listed:
+
+```sh
+COSPEC_DIFFERENTIAL_RELEASES=0.12.0,0.23.0,1.0.0,1.2.0,1.5.0,1.8.0,1.11.0,1.15.0 \
+  bun test test/contract/leftover-cleanup-differential.test.ts -t "tier 3" --timeout 120000
+```
+
+Every row must pass. `COSPEC_RELEASE_CACHE` moves the install cache from
+`<tmpdir>/cospec-release-cache`. Without the variable the tier is skipped, and a
+green CI run says nothing about it. The other steps of a bump are under
+"Dependencies" in `.agents/shared.md`.

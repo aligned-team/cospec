@@ -242,6 +242,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/core/scenario-gate.test.ts': { reads: ['apps/cli/src/commands/*.ts'] },
   'test/unit/docs/table-shape.test.ts': { reads: ['docs/**/*.md', 'apps/docs/**/*.md'] },
   'test/unit/docs/opt-out-docs.test.ts': { reads: ['apps/docs/**/*.md'] },
+  'test/unit/docs/admonition-containers.test.ts': { reads: ['apps/docs/**/*.md'] },
   'test/unit/core/json-callers.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/core/opt-out-readers.test.ts': { reads: ['apps/cli/src/**/*.ts'] },
   'test/unit/install-ps1-ci.test.ts': {

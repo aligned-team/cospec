@@ -31,6 +31,13 @@ wide; the pin is narrow and load-bearing, and the floor is deliberately not
 raised just because the pin moved) but never to fall out of sync with each other
 — a version tripwire test fails first if they do.
 
+To run against a binary outside the accepted range anyway, set
+`COSPEC_ALLOW_OPENSPEC_DRIFT=1` (any other value does nothing). cospec then
+skips the check that refuses an out-of-range binary before a wrapped call. The
+refusal names this switch. `cospec doctor` still reports the version as an
+`openspec-version` finding, `cospec version` still says it is out of range, and
+the switch does not make an out-of-range binary safe to wrap.
+
 A few cospec behaviors are explicitly **version-scoped** rather than uniform
 across the whole accepted range, because upstream itself changed between 1.0.0
 and the current pin:
@@ -107,6 +114,10 @@ and the current pin:
   task parser and its `specs/requirement-too-long` rule follow suit, so
   `cospec apply`, `cospec archive` and the delegated archive reach the same
   verdict (see [Validation rules](/reference/validation-rules)).
+- **From 1.16.0, `openspec validate` warns on a scenario with no trigger or no
+  outcome step.** cospec has no rule of its own for it and relays the binary's
+  warning, which only 1.16.0 or newer emits (see
+  [Scenario steps](/reference/validation-rules#scenario-steps-relayed)).
 
 ## cospec is an opinionated implementation of OpenSpec
 
@@ -232,6 +243,22 @@ the details. See
 [OpenSpec's tracking issue](https://github.com/Fission-AI/OpenSpec/issues/2022).
 It is recorded as a named exception below.
 
+## The update check
+
+`cospec version --check` is cospec's own check, not a port of OpenSpec's. It
+asks the npm registry for the latest `@aligned-team/cospec` on every install
+type, and the update-check opt-out turns it off (see
+[Installation](/guide/installation#opt-out-switches), which owns the switch
+rules). OpenSpec 1.16.1 changed its own check in two ways, and cospec ports
+neither, because both describe OpenSpec's updater:
+
+- An explicit `openspec version --check` no longer honours the telemetry
+  opt-outs or CI detection. cospec's check never read either, so neither stops
+  it (the opt-out switch and a registry URL that is not https still do).
+- The OpenSpec standalone binary now looks for its update in GitHub releases,
+  not on npm. cospec asks the registry for every install type, the standalone
+  binary included.
+
 ## Cleaning up OpenSpec's own files
 
 OpenSpec 1.17.0 deletes the files its earlier releases generated, but only the
@@ -275,8 +302,10 @@ differences from OpenSpec's cleanup are:
 - **No sweep preconditions.** OpenSpec's all-or-nothing rule and its checks that
   the replacement exists first are not ported; cospec's consent and per-file
   rule stand in for them.
-- **Old-release legacy copies.** A copy a legacy-root move kept in `.kimi/` or
-  `.windsurf/` is a leftover, deleted only under `--remove-opsx`.
+- **Old-release legacy copies.** A copy a legacy-root move kept under any
+  [legacy tool root](/guide/harness-setup#legacy-tool-roots) (`.agent/`,
+  `.codex/`, `.kimi/` or `.windsurf/`) is a leftover, deleted only under
+  `--remove-opsx`.
 - **Strict UTF-8.** A file that is not valid UTF-8 is never recognised as
   released, where OpenSpec decodes it leniently.
 - **Hard links.** OpenSpec strips a root config file's block in place, which
@@ -361,9 +390,12 @@ confirmed the behavior it claims to add. cospec's verification ledger requires
 every tracked behavior to resolve to evidence or an explicit, on-the-record
 deferral before archive will proceed.
 
-::: tip We eat our own dogfood cospec self-hosts — this repo's own `openspec/`
-tree is managed by cospec, using the same schemas, gates, and archive verifier
-documented here. :::
+::: tip We eat our own dogfood
+
+cospec self-hosts — this repo's own `openspec/` tree is managed by cospec, using
+the same schemas, gates, and archive verifier documented here.
+
+:::
 
 ## See also
 
