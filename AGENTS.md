@@ -338,9 +338,33 @@ exactly what the shell passed: every `bun build --compile` passes all four
 source run of the entry (`mise run cospec`, `scripts/generate-self`, the eval
 and bench spawns, and every test through `entryArgv` in
 `test/fixtures/support.ts`) passes the three runtime flags with
-`bunfig.empty.toml`; `test/unit/compile-autoload-flags.test.ts` fails on any
-that omits them, a test spawn included. The one thing in the invocation
-directory that chooses what cospec runs is a project's own
+`bunfig.empty.toml`, before the script path; a test builds its argv with
+`entryArgv` or `SOURCE_RUN_FLAGS`, and a test run of the wrapped binary under
+Bun adds `bunIsolationFlags()`. Two guards hold this. At spawn time, the test
+preload (`test/fixtures/bun-spawn-guard.ts`) refuses a run of cospec's entry or
+the wrapped binary under Bun without the three flags before the script, or with
+a `--config` that is not an empty bunfig (a file that exists and parses to `{}`:
+a bunfig with a `preload` runs code), made through `Bun.spawn`, `Bun.spawnSync`,
+a pty or `node:child_process`; a run that leaves them out on purpose sets
+`COSPEC_TEST_UNISOLATED_BUN` to its reason and is listed in
+`test/unit/compile-autoload-flags.test.ts`; only the spawn's own `env` counts,
+since the preload deletes the variable from `process.env`. That static scan
+reads the TypeScript under `apps/cli/test`, `packages` and `e2e` and every file
+under `scripts`, finds each spawn whose program is Bun (`'bun'`,
+`process.execPath`, `process.argv0`, `Bun.argv[0]`, `process.argv[0]`,
+`Bun.which('bun')`, a name assigned from one, a `bun` command in a shell string
+or file), and fails on one that neither carries the flags before its script
+(with a `--config` naming `bunfig.empty.toml`) nor is counted in its
+`BUN_SPAWNS` table with a reason; `fork` is among its callees. Neither sees a
+command line built in a variable and run by a shell later, or a runtime passed
+as a later argument of a shell wrapper; the spawn-time guard also misses every
+command line a shell runs (`Bun.$`, `exec`, `sh -c`), `-e`/`--eval` code that
+imports the entry (the walk stops at the flag), a copy or hard link of the Bun
+binary under another name, a Bun found only through the spawn's own `PATH`, and
+every spawn outside `bun test`. It does resolve the script against a preceding
+`--cwd` and tries an extensionless path with `.ts`, and it refuses a fixture at
+a path ending in `apps/cli/src/index.ts` on purpose. The one thing in the
+invocation directory that chooses what cospec runs is a project's own
 `node_modules/@fission-ai/openspec` (any parent too), resolved before the
 embedded copy by design (docs/architecture.md owns the order). Starting the npm
 launcher under Bun (`bun path/to/cospec.js`) is a residual no cospec code can

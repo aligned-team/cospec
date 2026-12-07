@@ -200,8 +200,8 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/core/engines-floor.test.ts': { reads: ['apps/cli/package.json', 'mise.toml'] },
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   'test/unit/canon/workflow-references.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
-  // Every non-test file that could hold a `--compile` invocation or a source run of the entry,
-  // and the one test that compiles. The scan also reads the other test files; listing them all
+  // Every non-test file that could hold a `--compile` invocation, a source run of the entry or a
+  // spawn of Bun, and the one test that compiles. The scan also reads the other test files; listing them all
   // would select it for any changed test, and PR CI runs the whole unit suite anyway.
   'test/unit/compile-autoload-flags.test.ts': {
     reads: [
@@ -217,7 +217,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
       'nix/**/*.nix',
       'scripts/**/*',
       'apps/cli/test/integration/pack-standalone.test.ts',
-      'packages/*/src/**/*.ts',
+      'packages/**/*.ts',
       'e2e/**/*.ts',
       'bunfig.empty.toml',
     ],

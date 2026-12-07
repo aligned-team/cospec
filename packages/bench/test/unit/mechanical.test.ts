@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +35,17 @@ const roots: string[] = []
 function makeSandbox(): string {
   const dir = mkdtempSync(join(tmpdir(), 'cospec-bench-mechanical-'))
   roots.push(dir)
+  return dir
+}
+
+/**
+ * A repository root the spawn under test never finds an entry in: the run fails and the score
+ * reads the sandbox instead. It holds the empty bunfig the isolation flags name, since the
+ * spawn-time guard refuses a `--config` that does not exist.
+ */
+function unusedRoot(): string {
+  const dir = makeSandbox()
+  copyFileSync(join(REPO_ROOT, 'bunfig.empty.toml'), join(dir, 'bunfig.empty.toml'))
   return dir
 }
 
@@ -563,7 +574,7 @@ describe('scoreMechanical', () => {
   test('no change produced: changeProduced false, missingRequiredArtifacts is the type floor', async () => {
     const sandbox = makeSandbox()
     const scenario = trivialScenario({ type: 'feat', completed: () => false })
-    const m = await scoreMechanical('/repo-root-unused', sandbox, 'cospec', scenario)
+    const m = await scoreMechanical(unusedRoot(), sandbox, 'cospec', scenario)
     expect(m.changeProduced).toBe(false)
     expect(m.changeArchived).toBe(false)
     expect(m.armNativeValidatePass).toBeNull()
@@ -591,7 +602,7 @@ describe('scoreMechanical', () => {
     writeFileSync(join(base, 'design.md'), '# Design\n')
 
     const scenario = trivialScenario({ type: 'ci', completed: () => true })
-    const m = await scoreMechanical('/repo-root-unused', sandbox, 'cospec', scenario)
+    const m = await scoreMechanical(unusedRoot(), sandbox, 'cospec', scenario)
 
     expect(m.changeProduced).toBe(true)
     expect(m.changeArchived).toBe(true)
@@ -615,14 +626,14 @@ describe('scoreMechanical', () => {
     const base = join(sandbox, changeDir)
     mkdirSync(base, { recursive: true })
     writeFileSync(join(base, 'tasks.md'), '## 1. Do it\n\n- [x] 1.1 done\n- [ ] 1.2 not yet\n')
-    const m1 = await scoreMechanical('/repo-root-unused', sandbox, 'cospec', trivialScenario())
+    const m1 = await scoreMechanical(unusedRoot(), sandbox, 'cospec', trivialScenario())
     expect(m1.tasksAllChecked).toBe(false)
 
     const sandbox2 = makeSandbox()
     const base2 = join(sandbox2, 'openspec/changes/archive/2026-05-05-no-tasks')
     mkdirSync(base2, { recursive: true })
     writeFileSync(join(base2, 'proposal.md'), '## Why\n')
-    const m2 = await scoreMechanical('/repo-root-unused', sandbox2, 'cospec', trivialScenario())
+    const m2 = await scoreMechanical(unusedRoot(), sandbox2, 'cospec', trivialScenario())
     expect(m2.tasksAllChecked).toBeNull()
   })
 
@@ -636,7 +647,7 @@ describe('scoreMechanical', () => {
     writeFileSync(join(base, 'tasks.md'), '- [x] done\n')
     // No specs/ dir at all.
     const scenario = trivialScenario({ type: 'feat' })
-    const m = await scoreMechanical('/repo-root-unused', sandbox, 'cospec', scenario)
+    const m = await scoreMechanical(unusedRoot(), sandbox, 'cospec', scenario)
     expect(m.missingRequiredArtifacts).toContain('specs/')
   })
 
@@ -649,7 +660,7 @@ describe('scoreMechanical', () => {
     writeFileSync(join(base, 'blocking-changes.md'), '# Dependencies\n')
     writeFileSync(join(base, 'tasks.md'), '- [x] done\n')
     const scenario = trivialScenario({ type: 'chore' })
-    const m = await scoreMechanical('/repo-root-unused', sandbox, 'cospec', scenario)
+    const m = await scoreMechanical(unusedRoot(), sandbox, 'cospec', scenario)
     expect(m.forbiddenArtifacts).toContain('specs/')
   })
 })

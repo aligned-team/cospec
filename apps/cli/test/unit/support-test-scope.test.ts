@@ -10,12 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { bunTestArgs, parseArgs } from '../fixtures/run-changed.ts'
+import { entryArgv } from '../fixtures/support.ts'
 import {
   assertSpawnSelectable,
   bootModules,
   changedFiles,
   CLI_DIR,
-  CLI_ENTRY_PATH,
   commandModules,
   fixtureUses,
   FS_READERS,
@@ -448,7 +448,7 @@ describe('the runner', () => {
   })
 })
 
-const entry = (...args: string[]): string[] => [process.execPath, CLI_ENTRY_PATH, ...args]
+const entry = (...args: string[]): string[] => entryArgv(args)
 
 describe('the spawn guard', () => {
   const here = import.meta.path

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { COSPEC_ON } from '../fixtures/opt-out-matrix.ts'
 import {
   cleanup,
@@ -194,7 +195,9 @@ describe('NO_UPDATE_CHECK against the binary', () => {
 async function tipShownBy(who: 'binary' | 'cospec', env: Record<string, string>): Promise<boolean> {
   const sb = sandbox()
   const cmd =
-    who === 'binary' ? [process.execPath, openspecBinPath(), 'schemas'] : entryArgv(['schemas'])
+    who === 'binary'
+      ? [process.execPath, ...bunIsolationFlags(), openspecBinPath(), 'schemas']
+      : entryArgv(['schemas'])
   const result = await ptyRun(sb, cmd, {
     cwd: sb.root,
     env: { SHELL: '/bin/zsh', OPENSPEC_TELEMETRY: '0', ...env },

@@ -4,13 +4,17 @@
 // here by name instead of failing an init test over the profile of whoever ran it.
 
 import { describe, expect, test } from 'bun:test'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { runOpenspec } from '../../src/core/openspec.ts'
+import { readdirPreload } from '../../src/core/readdir-preload.ts'
 import { readGlobalConfigDocument } from '../../src/core/root.ts'
+import { assertBunIsolated, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
 import {
   assertGlobalConfigOffRealHome,
   globalConfigPath,
@@ -20,6 +24,8 @@ import {
   realHomes,
   REPOSITORY_GIT_KEYS,
 } from '../fixtures/machine-isolation.ts'
+import { entryArgv, openspecBinPath, SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
+import { CLI_DIR, CLI_ENTRY_PATH } from '../fixtures/test-scope.ts'
 
 const preloaded = (globalThis as { [REAL_HOMES_KEY]?: readonly string[] })[REAL_HOMES_KEY]
 const homes = preloaded ?? realHomes({})
@@ -63,6 +69,8 @@ describe('the test run is off the real home', () => {
   })
 })
 
+// An argv that starts with Bun, for the rows that only ask the guard and spawn nothing.
+const bun = (...rest: string[]): string[] => ['bun', ...rest]
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes).trim()
 const text = async (proc: ReturnType<typeof Bun.spawn>): Promise<string> =>
   (await new Response(proc.stdout as ReadableStream).text()).trim()
@@ -124,7 +132,8 @@ describe('every test root loads the preload and cleans up after it', () => {
   const roots = ['.', 'apps/cli', 'packages/bench', 'e2e']
 
   // Bun reads only the bunfig in its working directory, so each directory a mise task runs
-  // `bun test` from must name the preload itself. The probe runs a bare `bun test` there.
+  // `bun test` from must name the preload itself. The probe runs a bare `bun test` there, and
+  // checks that the sandbox and the spawn-time isolation-flags guard both reach it.
   test.each(roots)('bun test from %s', (root) => {
     const scratch = mkdtempSync(join(tmpdir(), 'cospec-probe-'))
     try {
@@ -140,6 +149,10 @@ describe('every test root loads the preload and cleans up after it', () => {
           "  const out = Bun.spawnSync(['sh', '-c', 'printf %s \"$HOME\"'])",
           '  expect(new TextDecoder().decode(out.stdout)).toBe(process.env.HOME!)',
           '})',
+          "test('refuses a run of the entry under Bun without the isolation flags', () => {",
+          `  const entry = ${JSON.stringify(CLI_ENTRY_PATH)}`,
+          "  expect(() => Bun.spawnSync([process.execPath, entry, '--version'])).toThrow('--no-env-file')",
+          '})',
           '',
         ].join('\n'),
       )
@@ -149,7 +162,7 @@ describe('every test root loads the preload and cleans up after it', () => {
         cwd: join(repo, root),
         env: { ...process.env, TMPDIR: tmp },
       })
-      expect(`${decode(result.stdout)}${decode(result.stderr)}`).toContain('1 pass')
+      expect(`${decode(result.stdout)}${decode(result.stderr)}`).toContain('2 pass')
       expect(result.exitCode).toBe(0)
       expect(readdirSync(tmp)).toEqual([])
     } finally {
@@ -233,5 +246,196 @@ describe('the guard itself', () => {
 
   test('a home that holds the temporary directory is not a real home', () => {
     expect(realHomes({ HOME: tmpdir() })).not.toContain(tmpdir())
+  })
+})
+
+// The spawn-time guard (`fixtures/bun-spawn-guard.ts`): Bun reads the `.env` and `bunfig.toml` of
+// the directory it runs in, and installs from the registry its `.npmrc` names, unless it is
+// started with the three isolation flags before the script. A test that runs cospec's entry or the
+// wrapped OpenSpec binary under Bun without them is refused when it spawns, however it spelled the
+// argv. The refused spawns below never start a child.
+describe('a run of the entry or the wrapped binary under Bun without the isolation flags', () => {
+  const refused = /without --no-env-file, --config=<empty bunfig>, --no-install before the script/
+
+  test('throws, through Bun.spawn and Bun.spawnSync in both call forms', () => {
+    expect(() => Bun.spawnSync(['bun', CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+    expect(() => Bun.spawnSync({ cmd: ['bun', CLI_ENTRY_PATH, '--version'] })).toThrow(refused)
+    expect(() => Bun.spawn(['bun', CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+    expect(() => Bun.spawn({ cmd: ['bun', CLI_ENTRY_PATH, '--version'] })).toThrow(refused)
+  })
+
+  test('throws through node:child_process, whose spawnSync would return it as its error', () => {
+    expect(() => spawnSync('bun', [CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+    expect(() => execFileSync('bun', [CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+    expect(() => spawn('bun', [CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+  })
+
+  test('throws through process.execPath, a renamed variable and a relative path', () => {
+    expect(() => Bun.spawnSync([process.execPath, CLI_ENTRY_PATH, '--version'])).toThrow(refused)
+    const runtime = process.execPath
+    const script = CLI_ENTRY_PATH
+    expect(() => Bun.spawnSync([runtime, script, '--version'])).toThrow(refused)
+    expect(() => Bun.spawnSync([runtime, 'run', 'src/index.ts'], { cwd: CLI_DIR })).toThrow(refused)
+  })
+
+  test('throws for the wrapped OpenSpec binary, with a preload before it or without', () => {
+    const binary = /runs the wrapped OpenSpec binary under Bun without/
+    expect(() => Bun.spawnSync([process.execPath, openspecBinPath(), '--version'])).toThrow(binary)
+    const behindPreload = [process.execPath, '--preload', readdirPreload(), openspecBinPath()]
+    expect(() => Bun.spawnSync(behindPreload)).toThrow(binary)
+  })
+
+  test('throws when the flags come after the entry, where they are its arguments, not Bun’s', () => {
+    const late = [process.execPath, CLI_ENTRY_PATH, ...SOURCE_RUN_FLAGS, '--version']
+    expect(() => Bun.spawnSync(late)).toThrow(refused)
+  })
+
+  test('names the one flag that is missing', () => {
+    const partial = [process.execPath, '--no-env-file', '--no-install', CLI_ENTRY_PATH, '--version']
+    expect(() => Bun.spawnSync(partial)).toThrow(
+      /without --config=<empty bunfig> before the script/,
+    )
+  })
+
+  test('runs when the flags come before the entry', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-guard-'))
+    try {
+      const entry = Bun.spawnSync(entryArgv(['--version']), { cwd: scratch })
+      expect(entry.exitCode, decode(entry.stderr)).toBe(0)
+      const binary = Bun.spawnSync(
+        [process.execPath, ...bunIsolationFlags(), openspecBinPath(), '--version'],
+        { cwd: scratch },
+      )
+      expect(binary.exitCode, decode(binary.stderr)).toBe(0)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('runs with the opt-out, whose value is the reason, and not with an empty one', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-guard-'))
+    try {
+      const env = { ...process.env, [UNISOLATED_BUN_ENV]: 'the guard’s own test of its opt-out' }
+      const run = Bun.spawnSync([process.execPath, CLI_ENTRY_PATH, '--version'], {
+        cwd: scratch,
+        env,
+      })
+      expect(run.exitCode, decode(run.stderr)).toBe(0)
+      const empty = { ...process.env, [UNISOLATED_BUN_ENV]: '' }
+      expect(() => Bun.spawnSync([process.execPath, CLI_ENTRY_PATH], { env: empty })).toThrow(
+        refused,
+      )
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('an exported opt-out does not switch the guard off: only a spawn’s own env counts', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-probe-'))
+    try {
+      const probe = join(scratch, 'probe.test.ts')
+      writeFileSync(
+        probe,
+        [
+          "import { expect, test } from 'bun:test'",
+          `const name = ${JSON.stringify(UNISOLATED_BUN_ENV)}`,
+          "test('the preload dropped the exported variable', () => {",
+          '  expect(process.env[name]).toBeUndefined()',
+          '})',
+          "test('a bare run of the entry without the flags still throws', () => {",
+          `  const script = ${JSON.stringify(CLI_ENTRY_PATH)}`,
+          "  expect(() => Bun.spawnSync([process.execPath, script, '--version'])).toThrow('--no-env-file')",
+          '  expect(() => Bun.spawnSync([process.execPath, script], { env: { ...process.env } })).toThrow(',
+          "    '--no-env-file',",
+          '  )',
+          '})',
+          '',
+        ].join('\n'),
+      )
+      const result = Bun.spawnSync([process.execPath, 'test', probe], {
+        cwd: CLI_DIR,
+        env: { ...process.env, [UNISOLATED_BUN_ENV]: 'exported in the parent environment' },
+      })
+      expect(`${decode(result.stdout)}${decode(result.stderr)}`).toContain('2 pass')
+      expect(result.exitCode).toBe(0)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('refuses a --config that is not an empty bunfig, in either spelling and from the cwd', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-guard-'))
+    try {
+      writeFileSync(join(scratch, 'preloading.toml'), 'preload = ["./p.ts"]\n')
+      writeFileSync(join(scratch, 'empty.toml'), '# nothing\n')
+      writeFileSync(join(scratch, 'broken.toml'), 'preload = [\n')
+      const argv = (...config: string[]): string[] =>
+        bun('--no-env-file', ...config, '--no-install', CLI_ENTRY_PATH)
+      const notEmpty = /--config that is not empty/
+      const preloading = join(scratch, 'preloading.toml')
+      expect(() => assertBunIsolated(argv(`--config=${preloading}`))).toThrow(notEmpty)
+      expect(() => assertBunIsolated(argv('--config', preloading))).toThrow(notEmpty)
+      expect(() => assertBunIsolated(argv('-c', preloading))).toThrow(notEmpty)
+      expect(() => assertBunIsolated(argv('--config=preloading.toml'), { cwd: scratch })).toThrow(
+        /sets preload/,
+      )
+      expect(() => assertBunIsolated(argv('--config=missing.toml'), { cwd: scratch })).toThrow(
+        /does not exist/,
+      )
+      expect(() => assertBunIsolated(argv(`--config=${join(scratch, 'broken.toml')}`))).toThrow(
+        /is not TOML/,
+      )
+      // An empty one passes: the repository's, the one cospec writes, and one resolved from the cwd.
+      expect(() => assertBunIsolated(entryArgv([]))).not.toThrow()
+      expect(() =>
+        assertBunIsolated([process.execPath, ...bunIsolationFlags(), CLI_ENTRY_PATH]),
+      ).not.toThrow()
+      expect(() => assertBunIsolated(argv('--config=empty.toml'), { cwd: scratch })).not.toThrow()
+      // The opt-out of the spawn's own env lets a run name any config.
+      const env = { [UNISOLATED_BUN_ENV]: 'a test of the guard’s opt-out' }
+      expect(() => assertBunIsolated(argv(`--config=${preloading}`), { env })).not.toThrow()
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('resolves the script against a preceding --cwd and appends .ts when it does not exist', () => {
+    const refusedRun = /runs cospec’s entry under Bun without/
+    const extensionless = CLI_ENTRY_PATH.slice(0, -'.ts'.length)
+    expect(() => assertBunIsolated(bun('--cwd', CLI_DIR, 'src/index.ts'))).toThrow(refusedRun)
+    expect(() => assertBunIsolated(bun(`--cwd=${CLI_DIR}`, 'run', 'src/index.ts'))).toThrow(
+      refusedRun,
+    )
+    expect(() => assertBunIsolated(bun(extensionless))).toThrow(refusedRun)
+    expect(() => assertBunIsolated(bun('src/index'), { cwd: CLI_DIR })).toThrow(refusedRun)
+    expect(() => assertBunIsolated(bun('--cwd', CLI_DIR, 'src/index'))).toThrow(refusedRun)
+    // The same relative script from a directory that has no such file is not the entry.
+    expect(() => assertBunIsolated(bun('src/index.ts'), { cwd: tmpdir() })).not.toThrow()
+  })
+
+  test('stops at -e, --eval, -p and --print: no script file runs, so a later path is data', () => {
+    for (const flag of ['-e', '--eval', '-p', '--print'])
+      expect(() => assertBunIsolated(bun(flag, '1+1', CLI_ENTRY_PATH))).not.toThrow()
+    expect(() => assertBunIsolated(bun('--eval=1+1', CLI_ENTRY_PATH))).not.toThrow()
+    expect(() => assertBunIsolated(bun('--print=1', CLI_ENTRY_PATH))).not.toThrow()
+    expect(Bun.spawnSync(bun('-p', '1+1', CLI_ENTRY_PATH)).exitCode).toBe(0)
+  })
+
+  test('refuses a script at a path that ends in apps/cli/src/index.ts, a copy of the tree too', () => {
+    const copy = join(tmpdir(), 'cospec-copy', 'apps', 'cli', 'src', 'index.ts')
+    expect(() => assertBunIsolated(bun(copy))).toThrow(/runs cospec’s entry/)
+  })
+
+  test('leaves every other spawn alone: git, sh, bun --version, bun build, bun test', () => {
+    expect(Bun.spawnSync(['git', '--version']).exitCode).toBe(0)
+    expect(Bun.spawnSync(['sh', '-c', 'true']).exitCode).toBe(0)
+    expect(Bun.spawnSync(['bun', '--version']).exitCode).toBe(0)
+    const build = Bun.spawnSync([process.execPath, 'build', '--no-bundle', CLI_ENTRY_PATH])
+    expect(build.exitCode, decode(build.stderr)).toBe(0)
+    // Not spawned: a nested `bun test` would load this preload and run the suite's machinery.
+    expect(() => assertBunIsolated(['bun', 'test', CLI_ENTRY_PATH])).not.toThrow()
+    expect(() => assertBunIsolated(['bun', '--preload', 'p.ts', 'x', CLI_ENTRY_PATH])).not.toThrow()
+    expect(() => assertBunIsolated(['node', CLI_ENTRY_PATH])).not.toThrow()
+    expect(() => assertBunIsolated(['sh', '-c', `bun ${CLI_ENTRY_PATH}`])).not.toThrow()
   })
 })

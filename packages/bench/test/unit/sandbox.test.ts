@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { captureSandboxDiff, spawnIn } from '../../src/sandbox.ts'
+import { captureSandboxDiff, openspecArgv, spawnIn } from '../../src/sandbox.ts'
 
 const roots: string[] = []
 
@@ -56,5 +56,35 @@ describe('captureSandboxDiff', () => {
     writeFileSync(join(dir, 'openspec', 'proposal.md'), '## Why\n')
     const diff = await captureSandboxDiff(dir)
     expect(diff.trim()).toBe('')
+  })
+})
+
+describe('openspecArgv', () => {
+  const repoRoot = join(import.meta.dir, '../../../..')
+
+  test('puts the three isolation flags before the script, the empty bunfig as the config', () => {
+    const argv = openspecArgv(repoRoot, ['validate', 'x'])
+    const script = argv.findIndex((word) => word.endsWith(join('bin', 'openspec.js')))
+    expect(argv.slice(0, script)).toEqual([
+      'bun',
+      '--no-env-file',
+      `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
+      '--no-install',
+      'run',
+    ])
+    expect(argv.slice(script)).toEqual([argv[script]!, '--', 'validate', 'x'])
+  })
+
+  test('runs the binary without loading the sandbox’s bunfig.toml preload', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cospec-bench-openspec-'))
+    roots.push(dir)
+    writeFileSync(join(dir, 'bunfig.toml'), 'preload = ["./marker.ts"]\n')
+    writeFileSync(
+      join(dir, 'marker.ts'),
+      "import { writeFileSync } from 'node:fs'\nwriteFileSync('loaded', '')\n",
+    )
+    const result = await spawnIn(openspecArgv(repoRoot, ['--version']), dir)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(existsSync(join(dir, 'loaded'))).toBe(false)
   })
 })
