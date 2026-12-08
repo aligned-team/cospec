@@ -28,6 +28,7 @@ import {
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 
 import { optOut } from '../opt-out.ts'
+import { realPathByName } from '../real-path.ts'
 
 export const INSTALL_SHELLS = ['bash', 'zsh', 'fish', 'powershell'] as const
 export type InstallShell = (typeof INSTALL_SHELLS)[number]
@@ -496,7 +497,7 @@ function linkTarget(path: string): string | undefined {
     throw error
   }
   try {
-    return realpathSync.native(path)
+    return realPathByName.native(path)
   } catch (error) {
     if (errnoCode(error) === 'ELOOP') return undefined
     if (errnoCode(error) !== 'ENOENT') throw error
@@ -511,7 +512,7 @@ function linkTarget(path: string): string | undefined {
   let current = path
   for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
     try {
-      if (!lstatSync(current).isSymbolicLink()) return realpathSync.native(current)
+      if (!lstatSync(current).isSymbolicLink()) return realPathByName.native(current)
     } catch (error) {
       if (errnoCode(error) !== 'ENOENT') throw error
       return resolveParent(current)

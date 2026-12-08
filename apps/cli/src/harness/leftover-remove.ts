@@ -30,6 +30,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { isolatedWriteFailure } from '../core/errno.ts'
+import { realPathByName } from '../core/real-path.ts'
 import { HARNESS_TABLE, type HarnessAdapter, legacyCommandDirs, SKILL_FILE } from './adapters.ts'
 import { rowGlobalPromptDir } from './global-prompts.ts'
 import { homeSkillsDir } from './home-root.ts'
@@ -515,7 +516,7 @@ export function pruneLeftoverDirs(
   // nothing.
   const linkTargets = (opts.keptLinks ?? []).flatMap((link) => {
     try {
-      return [realpathSync(join(cwd, link))]
+      return [realPathByName(join(cwd, link))]
     } catch (error) {
       if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(String(errnoCode(error)))) {
         return []

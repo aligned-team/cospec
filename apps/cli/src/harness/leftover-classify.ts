@@ -9,6 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { basename, dirname, join } from 'node:path'
 
 import { MANAGED_AUTHOR, normalizeEquivalent, splitFrontmatter } from '../core/managed-files.ts'
+import { realPathByName } from '../core/real-path.ts'
 import {
   HARNESS_TABLE,
   type HarnessAdapter,
@@ -545,7 +546,7 @@ function firstLinkOn(cwd: string, relpath: string): string | undefined {
 /** Where `abs` resolves; undefined when it, or what a link on its way leads to, is not there. */
 function resolvedOrMissing(abs: string): string | undefined {
   try {
-    return realpathSync(abs)
+    return realPathByName(abs)
   } catch (error) {
     if (isAbsent(error)) return undefined
     throw error

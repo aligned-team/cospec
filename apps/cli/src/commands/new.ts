@@ -35,6 +35,7 @@ import {
   runOpenspecJson,
   threadedArgv,
 } from '../core/openspec.ts'
+import { realPathByName } from '../core/real-path.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { resolveRoot } from '../core/root.ts'
 import { COSPEC_TYPES, getTypeInfo } from '../core/schema-compose.ts'
@@ -119,7 +120,7 @@ export function cospecSchemaInstalled(
     const dir = join(schemas, type)
     const file = join(dir, 'schema.yaml')
     if (!existsSync(file)) return false
-    const rel = relative(realpathSync(dir), realpathSync(file))
+    const rel = relative(realpathSync(dir), realPathByName(file))
     return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
   })
 }

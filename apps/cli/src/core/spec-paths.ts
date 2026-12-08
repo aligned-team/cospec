@@ -8,8 +8,10 @@
  * layout under the area, which silently turns both hard archive gates
  * (verification-incomplete, scenario-preservation) into no-ops for those specs.
  */
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+import { realPathByName } from './real-path.ts'
 
 export interface DiscoveredSpec {
   /**
@@ -50,7 +52,7 @@ function canonicalize(targetPath: string): string {
       // lstat first: it distinguishes a missing path from a dangling symlink,
       // which realpath reports as ENOENT either way.
       lstatSync(existing)
-      return resolve(realpathSync(existing), ...missing)
+      return resolve(realPathByName(existing), ...missing)
     } catch (err) {
       if (errorCode(err) !== 'ENOENT') throw err
       let dangling = false

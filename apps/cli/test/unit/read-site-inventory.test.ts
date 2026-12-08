@@ -129,6 +129,18 @@ const READ_MODULES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['tinyglobby', new Set(['glob', 'globSync'])],
   ['bun', new Set(['file', 'Glob'])],
 ])
+/**
+ * The one helper every real path of what may be a file is taken through (change
+ * `hard-link-realpath`): a call of it is the `realpathSync` it makes, counted where it is called,
+ * under its own name.
+ */
+const REAL_PATH_MODULE = 'apps/cli/src/core/real-path.ts'
+const REAL_PATH_HELPER = 'realPathByName'
+/**
+ * The module's other export, which builds the helper for a platform: `realPathOn('linux')` is the
+ * runtime's bare call on macOS, so no module under `apps/cli/src` but its own may name it.
+ */
+const REAL_PATH_FACTORY = 'realPathOn'
 /** Members of a read module that hand out reads by another name: never followed. */
 const OPAQUE_MEMBERS = new Set(['promises', 'default'])
 /** `Bun` members that read the file system, counted as calls of `Bun.<member>`. */
@@ -601,6 +613,24 @@ function scanModule(root: string, file: string): ModuleScan {
     if (local && form.kind === 'reexport' && !form.typeOnly) {
       imports.push(normalize(join(dirname(file), form.specifier!)))
     }
+    if (
+      local &&
+      !form.typeOnly &&
+      normalize(join(dirname(file), form.specifier!)) === REAL_PATH_MODULE
+    ) {
+      // Only the helper leaves the module: any other import of it could take a raw real path.
+      if (form.kind !== 'named') problem(form.start, `${form.kind} import of core/real-path.ts`)
+      else {
+        for (const [localName, imported] of form.names) {
+          if (imported !== REAL_PATH_HELPER) {
+            problem(form.start, `import of ${imported} from core/real-path.ts`)
+            continue
+          }
+          touchesFs = true
+          readNames.set(localName, REAL_PATH_HELPER)
+        }
+      }
+    }
     if (form.kind === 'require' || form.kind === 'dynamic') {
       // A specifier the scan cannot read could be a read module: it is one until shown otherwise.
       if (form.specifier === undefined || isReadModule(form.specifier)) {
@@ -625,6 +655,12 @@ function scanModule(root: string, file: string): ModuleScan {
       else if (reads.has(imported)) readNames.set(localName, imported)
     }
   }
+  if (file !== REAL_PATH_MODULE) {
+    // `members`: a namespace or a dynamic import of the module reaches it as a member.
+    for (const at of identifierAt(code, REAL_PATH_FACTORY, true)) {
+      if (!insideImport(at)) problem(at, `${REAL_PATH_FACTORY} used outside core/real-path.ts`)
+    }
+  }
   for (const at of identifierAt(code, 'getBuiltinModule', true)) {
     touchesFs = true
     problem(at, 'process.getBuiltinModule')
@@ -647,9 +683,10 @@ function scanModule(root: string, file: string): ModuleScan {
     }
   }
 
-  /** Whether a call follows at `i`: `(`, or `.native(` for `realpathSync`. */
+  /** Whether a call follows at `i`: `(`, or `.native(` for `realpathSync` and the helper. */
   const callAt = (i: number, name: string): boolean =>
-    code[i] === '(' || (name === 'realpathSync' && code.startsWith('.native(', i))
+    code[i] === '(' ||
+    ((name === 'realpathSync' || name === REAL_PATH_HELPER) && code.startsWith('.native(', i))
 
   for (const [localName, imported] of readNames) {
     for (const at of identifierAt(code, localName)) {
@@ -776,6 +813,10 @@ const PROJECT_ROOT =
 const ROOT_REAL = 'the real path of the project root itself, for a containment comparison'
 const MEASURED_FIRST =
   'runs only after `presentOnDisk` found the file, inside `attempt`/`attemptPlanned`, which list its errno as the file’s failure (PR 6)'
+const REAL_PATH_CALLER =
+  'the real path its caller asked for, read where its row says: every failure propagates to that caller, which answers it as it answered its own `realpath` failing'
+const REAL_PATH_CHECK =
+  'the check of an answer the runtime already gave, inside `checked`, which returns the runtime’s answer for anything thrown, of any shape: nothing in it reaches the caller, so it adds no failure. An errno (a string `code`) of a listing, an entry `lstat` or a folder name’s `lstat` leaves that fact undecided (design D1’s residual cases); anything else keeps the runtime’s answer, as the call alone returned it'
 const CONTAINMENT =
   'containment: a permission failure propagates to the caller, which records the path as unreadable (`containmentOf`, D8); a missing or looping path is not inside'
 const PROBE =
@@ -1068,7 +1109,7 @@ const ROWS: readonly Row[] = [
   },
   {
     site: `${SRC}/core/glob.ts:canonicalizePotentialPath`,
-    call: 'realpathSync',
+    call: 'realPathByName',
     count: 1,
     reads: 'the shared-root marker’s nearest existing ancestor',
     via: {
@@ -1076,6 +1117,46 @@ const ROWS: readonly Row[] = [
         'the binary’s `assertPathWithin`: a permission failure propagates to `isProjectPath`, which records the marker as unreadable (D6)',
     },
   },
+  // --- core/real-path.ts (hard-link-realpath) ---
+  {
+    site: `${SRC}/core/real-path.ts:realPathOn`,
+    call: 'realpathSync',
+    count: 4,
+    reads:
+      'the path a caller hands `realPathByName`, by the call it made before (`.native`: the runtime’s other form), once for macOS and once for every other system',
+    via: { exempt: REAL_PATH_CALLER },
+  },
+  ...(
+    [
+      ['byName', 'statSync', 1, 'whether the path reaches a file of several hard links'],
+      ['finalTarget', 'lstatSync', 1, 'each link at the end of the path'],
+      ['finalTarget', 'readlinkSync', 1, 'each link at the end of the path'],
+      ['walk', 'lstatSync', 1, 'each name on the way of a link’s relative text'],
+      ['walk', 'readlinkSync', 1, 'each link on the way of a link’s relative text'],
+      ['folderRealPath', 'realpathSync', 1, 'the real path of a folder a link is in or leads into'],
+      ['folderRealPath', 'lstatSync', 1, 'a folder Bun would not resolve, and its link'],
+      ['folderRealPath', 'readlinkSync', 1, 'a folder Bun would not resolve, and its link'],
+      ['entryOpenedBy', 'readdirSync', 1, 'the entries of the folder the path leads into'],
+      [
+        'isFile',
+        'lstatSync',
+        1,
+        'an entry of that folder equal to the name under folding, or each entry where none is, or the runtime’s answer’s name there when no entry is found',
+      ],
+      [
+        'sameFolder',
+        'lstatSync',
+        2,
+        'each name of the folder the runtime named that is spelled otherwise than in the folder the path leads into, and that name there',
+      ],
+    ] as const
+  ).map(([decl, call, count, reads]): Row => ({
+    site: `${SRC}/core/real-path.ts:${decl}`,
+    call,
+    count,
+    reads: `${reads}, on macOS, for a file of several hard links whose real path the runtime already answered`,
+    via: { exempt: REAL_PATH_CHECK },
+  })),
   // --- core/managed-files.ts ---
   {
     site: `${SRC}/core/managed-files.ts:manifestUpToDate`,
@@ -1442,16 +1523,17 @@ const ROWS: readonly Row[] = [
         'the binary’s linked-root check, asked before either file is read: a destination that is not there is not the same file, as on the floor',
     },
   },
-  {
+  ...(['realPathByName', 'realpathSync'] as const).map((call): Row => ({
     site: `${SRC}/harness/legacy-skills.ts:realPathOf`,
-    call: 'realpathSync',
-    count: 2,
-    reads: 'the real path of a legacy file and of its destination, both found to exist',
+    call,
+    count: 1,
+    reads:
+      'the real path of a legacy file and of its destination, both found to exist (`realPathByName`), or the folder of one whose real path the platform would not take (`realpathSync`)',
     via: {
       exempt:
         'a permission failure (macOS cannot take the real path of a mode 000 file) is answered from the folder’s real path and the leaf’s own link, so both platforms agree (D12); anything else propagates as on the floor',
     },
-  },
+  })),
   ...(['lstatSync', 'readlinkSync'] as const).map((call): Row => ({
     site: `${SRC}/harness/legacy-skills.ts:realPathOf`,
     call,
@@ -1558,7 +1640,7 @@ const ROWS: readonly Row[] = [
   },
   {
     site: `${SRC}/harness/leftover-classify.ts:resolvedOrMissing`,
-    call: 'realpathSync',
+    call: 'realPathByName',
     count: 1,
     reads:
       'a leftover the scan read and its legacy-move destination, once a link is on the destination path (`legacyLink`)',
@@ -1615,16 +1697,21 @@ const ROWS: readonly Row[] = [
         'an empty-folder cleanup after the deleter removed a file: absent or a loop passes, a permission or path type is listed (`isolatedWriteFailure`), anything else propagates (edit-aware-leftover-cleanup design R4)',
     },
   },
-  {
+  ...(
+    [
+      ['realPathByName', 1],
+      ['realpathSync', 2],
+    ] as const
+  ).map(([call, count]): Row => ({
     site: `${SRC}/harness/leftover-remove.ts:pruneLeftoverDirs`,
-    call: 'realpathSync',
-    count: 3,
+    call,
+    count,
     reads:
-      'the project root; where each kept `link-target` link leads (`keptLinks`); and a folder the prune would remove, to tell whether a kept link leads into it',
+      'the project root and a folder the prune would remove, to tell whether a kept link leads into it (`realpathSync`); where each kept `link-target` link leads (`keptLinks`, `realPathByName`)',
     via: {
       exempt: `the root: ${ROOT_REAL}; the rest are the prune's own guard after the deleter removed a file (edit-aware-leftover-cleanup design R4): a kept link that is absent, loops or cannot be resolved for a permission guards nothing, a folder that loops or cannot be resolved for a permission is kept (never removed on a guess), a missing one is passed over, and any other errno propagates`,
     },
-  },
+  })),
   // --- harness/render.ts ---
   {
     site: `${SRC}/harness/render.ts:readWorkflowManifest`,
@@ -1650,7 +1737,7 @@ const ROWS: readonly Row[] = [
   },
   {
     site: `${SRC}/harness/scan-walk.ts:isInsideNestedCheckout`,
-    call: 'realpathSync',
+    call: 'realPathByName',
     count: 1,
     reads: 'a path the walk or a removal already found',
     via: {
@@ -1668,7 +1755,7 @@ const ROWS: readonly Row[] = [
   },
   {
     site: `${SRC}/harness/scan-walk.ts:isOutsideProject`,
-    call: 'realpathSync',
+    call: 'realPathByName',
     count: 1,
     reads: 'a path to judge',
     via: { exempt: CONTAINMENT },
@@ -1718,7 +1805,7 @@ const ROWS: readonly Row[] = [
     reads: 'the project root',
     via: { exempt: ROOT_REAL },
   },
-  ...(['lstatSync', 'realpathSync'] as const).map((call): Row => ({
+  ...(['lstatSync', 'realPathByName'] as const).map((call): Row => ({
     site: `${SRC}/harness/scan-walk.ts:resolveTarget`,
     call,
     count: 1,
@@ -2114,6 +2201,216 @@ describe('every read on a generate, init, update or doctor path is classified', 
       expect(rest.length, file).toBeGreaterThan(20)
       const text = readFileSync(join(REPO, file), 'utf8')
       for (const fn of only) expect(text.includes(`function ${fn}(`), `${file}:${fn}`).toBe(true)
+    }
+  })
+})
+
+// Change `hard-link-realpath`: Bun on macOS can answer the real path of a file with several hard
+// links with another of its names, so every real path of what may be a file is taken through
+// `realPathByName` (`core/real-path.ts`). A real path taken any other way, anywhere under
+// `apps/cli/src` (not only on the graph above), is one of these rows: a directory alone, or an
+// answer nothing compares, each with the reason.
+interface DirectoryRealPath {
+  site: string
+  call: 'realpathSync' | 'realpath'
+  count: number
+  /** Why what it resolves is always a directory, or why its answer decides nothing. */
+  directoriesOnly: string
+}
+
+const DIRECTORY_REAL_PATHS: readonly DirectoryRealPath[] = [
+  {
+    site: `${SRC}/commands/archive.ts:run`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the folder the change was archived to',
+  },
+  {
+    site: `${SRC}/commands/archive.ts:incompleteTrackedTasks`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the change folder',
+  },
+  {
+    site: `${SRC}/commands/new.ts:cospecSchemaInstalled`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'a schema folder (its `schema.yaml` goes through `realPathByName`)',
+  },
+  {
+    site: `${SRC}/core/change-metadata.ts:schemaCandidateDir`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'a schema folder (its `schema.yaml` goes through `realPathByName`)',
+  },
+  {
+    site: `${SRC}/core/completions/install.ts:linkTarget`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the folder holding a link on the way to an rc file',
+  },
+  {
+    site: `${SRC}/core/completions/install.ts:resolveParent`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the folder of the file a dangling rc link leads to',
+  },
+  {
+    site: `${SRC}/core/glob.ts:assertPathWithinAllowingLinkedLeaf`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly:
+      'a managed folder (`openspec/`, `changes`, `specs`) that is a link: only whether it resolves is asked, the answer is not kept',
+  },
+  {
+    site: `${SRC}/core/installation.ts:canonical`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the invocation directory',
+  },
+  {
+    site: `${SRC}/core/root.ts:canonicalize`,
+    call: 'realpathSync',
+    count: 2,
+    directoriesOnly: 'the invocation directory and each project root the resolver finds',
+  },
+  {
+    site: `${SRC}/core/scratch-root.ts:linkKey`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the folder holding a link',
+  },
+  {
+    site: `${SRC}/harness/legacy-config-blocks.ts:findLegacyConfigBlocks`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/legacy-skills.ts:realPathOf`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the folder of a file whose own real path the platform would not take',
+  },
+  {
+    site: `${SRC}/harness/leftover-classify.ts:probeAgentsFile`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/leftover-remove.ts:containProject`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/leftover-remove.ts:pruneLeftoverDirs`,
+    call: 'realpathSync',
+    count: 2,
+    directoriesOnly:
+      'the project root, and a folder `lstatSync` just found to be a directory (not a link)',
+  },
+  {
+    site: `${SRC}/harness/scan-walk.ts:assertInsideProject`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/scan-walk.ts:placementOf`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/scan-walk.ts:reachesWithoutLink`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+  {
+    site: `${SRC}/harness/scan-walk.ts:walkProjectFiles`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the project root',
+  },
+]
+
+/** Every real path taken under `apps/cli/src` of `root` other than in the helper, and what the scan could not count. */
+function realPathSites(root: string): { sites: string[]; problems: string[] } {
+  const sites: string[] = []
+  const problems: string[] = []
+  for (const file of sourceFiles(root, SRC)) {
+    const scan = scanModule(root, file)
+    // A `Bun` member the read inventory does not know (`Bun.stdin`) takes no real path unless it
+    // says so by name; every other form the scan cannot count could hide one.
+    problems.push(
+      ...scan.problems.filter((p) => !p.includes(' Bun.') || p.toLowerCase().includes('realpath')),
+    )
+    if (file === REAL_PATH_MODULE) continue
+    for (const [k, count] of scan.calls) {
+      const [decl, call] = k.split('\0') as [string, string]
+      if (call === 'realpathSync' || call === 'realpath')
+        sites.push(`${file}:${decl} ${call} x${count}`)
+    }
+  }
+  return { sites: sites.toSorted(), problems }
+}
+
+const directoryKey = (r: DirectoryRealPath): string => `${r.site} ${r.call} x${r.count}`
+
+describe('every real path of what may be a file is taken through `realPathByName`', () => {
+  test('the real paths taken any other way are exactly the directory rows', () => {
+    const { sites, problems } = realPathSites(REPO)
+    expect(problems).toEqual([])
+    expect(sites).toEqual(DIRECTORY_REAL_PATHS.map(directoryKey).toSorted())
+    for (const row of DIRECTORY_REAL_PATHS) {
+      expect(row.directoriesOnly.length, row.site).toBeGreaterThan(10)
+    }
+  })
+
+  test('a real path added anywhere under src, through `fs.promises` or through `realPathOn`, fails it', () => {
+    const copy = copyOfTree()
+    const added: [string, string, string][] = [
+      [
+        'core/kebab-id.ts',
+        "\nimport { realpathSync as rp } from 'node:fs'\nexport function addedRealPath(p: string): string {\n  return rp.native(p)\n}\n",
+        'core/kebab-id.ts:addedRealPath realpathSync x1',
+      ],
+      [
+        'commands/view.ts',
+        "\nimport { realpath } from 'node:fs/promises'\nexport async function addedAsync(p: string): Promise<string> {\n  return realpath(p)\n}\n",
+        'commands/view.ts:addedAsync realpath x1',
+      ],
+      [
+        'harness/render.ts',
+        "\nimport * as fsAll from 'node:fs'\nexport const viaPromises = (p: string) => fsAll.promises.realpath(p)\n",
+        'fsAll.promises',
+      ],
+      // The helper built for another platform is the runtime's bare call on macOS.
+      [
+        'core/spec-paths.ts',
+        "\nimport { realPathOn } from './real-path.ts'\nexport const rawOnMacOS = (p: string): string => realPathOn('linux')(p)\n",
+        'import of realPathOn from core/real-path.ts',
+      ],
+      ['core/spec-paths.ts', '', 'realPathOn used outside core/real-path.ts'],
+      [
+        'harness/legacy-config-blocks.ts',
+        "\nimport * as realPaths from '../core/real-path.ts'\nexport const viaNamespace = (p: string): string => realPaths.realPathOn('linux')(p)\n",
+        'namespace import of core/real-path.ts',
+      ],
+    ]
+    for (const [rel, appended] of added) {
+      const path = join(copy, SRC, rel)
+      writeFileSync(path, `${readFileSync(path, 'utf8')}${appended}`)
+    }
+    const { sites, problems } = realPathSites(copy)
+    for (const [, , finds] of added) {
+      expect(
+        [...sites, ...problems].some((n) => n.includes(finds)),
+        finds,
+      ).toBe(true)
     }
   })
 })

@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isolatedWriteFailure } from '../core/errno.ts'
 import { errnoCodeOf, nearestUnsearchable } from '../core/managed-read.ts'
 import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
+import { realPathByName } from '../core/real-path.ts'
 
 /**
  * True when `abs` does NOT resolve (symlinks followed) to somewhere inside `cwdReal`
@@ -36,7 +37,7 @@ import { isNestedWorktreeRoot } from '../core/nested-checkout.ts'
 export function isOutsideProject(cwdReal: string, abs: string): boolean {
   let real: string
   try {
-    real = realpathSync(abs)
+    real = realPathByName(abs)
   } catch (error) {
     const code = errnoCodeOf(error)
     if (code === 'EACCES' || code === 'EPERM') throw error
@@ -99,7 +100,7 @@ function resolveTarget(abs: string): { real: string } | { refused: Refusal } {
     }
     if (isLink !== undefined) {
       try {
-        return { real: resolve(realpathSync.native(at), ...missing) }
+        return { real: resolve(realPathByName.native(at), ...missing) }
       } catch (error) {
         const code = errnoCode(error)
         if (code === 'ELOOP') return { refused: 'loop' }
@@ -412,7 +413,7 @@ export function isInsideNestedCheckout(cwd: string, cwdReal: string, abs: string
   if (chainHasCheckout(resolve(abs), resolve(cwd))) return true
   let real: string
   try {
-    real = realpathSync(abs)
+    real = realPathByName(abs)
   } catch {
     return false
   }
