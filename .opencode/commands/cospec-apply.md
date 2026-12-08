@@ -2,7 +2,7 @@
 description: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says "cospec apply" or "openspec apply".
 metadata:
   author: cospec
-  generatedBy: cospec@0.12.1
+  generatedBy: cospec@1.0.0
   contentHash: sha256:d5ef73763d56114d962066dc3873e7c9166a3461e1a01f1a7b04c423b3661b74
 ---
 

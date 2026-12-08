@@ -1,5 +1,5 @@
 {
-  "cospecVersion": "cospec@0.12.1",
+  "cospecVersion": "cospec@1.0.0",
   "files": {
     "openspec/schemas/build/schema.yaml": "sha256:673d9e153816896f6382f11bf47ea53e4eeadd3feff4526391c7311baa5c7740",
     "openspec/schemas/build/templates/proposal.md": "sha256:b921d427c3e32ffa55c004fcb1daa02bdea923cc112b6af3b12a424eaae7c45b",
@@ -61,7 +61,7 @@
     "openspec/schemas/test/templates/proposal.md": "sha256:e890af4a7d0491363953645b3a44b2cf43de3b8e9e5e353e464b94feff0eedc4",
     "openspec/schemas/test/templates/blocking-changes.md": "sha256:1ca785485ecf0b2e8373fda2d0afbdba927442a72077d8442fb867c20507bf31",
     "openspec/schemas/test/templates/tasks.md": "sha256:068e4983ebd23f48730fa2ca5b30a220287e832eb5e485f4bb5dbb9273ebd8a0",
-    ".codex/rules/cospec.rules": "sha256:39f710f40b8d2e74b3b9d9863d3dccaff1fbb53aa0fab66501f596dab727ba99",
+    ".codex/rules/cospec.rules": "sha256:30f52982a7f15e3a006eb5afd875c8b79476e3a038e1bd6af2f254df22961d46",
     ".agents/skills/.cospec-target": "sha256:243b0dc9b847e66c440dca985e10fe0ce9e29c379b018ddd5747ba8948f84cc8"
   }
 }
