@@ -35,7 +35,7 @@ afterAll(() => {
 })
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function telemetry(overrides: Partial<AgentTelemetry> = {}): AgentTelemetry {
@@ -153,7 +153,7 @@ describe('aggregate', () => {
     const row = rows[0]!
     expect(row.scenarioId).toBe('ci')
     expect(row.arm).toBe('cospec')
-    expect(row.model).toBe('claude-sonnet-5')
+    expect(row.model).toBe('claude-sonnet-5-6')
     expect(row.repeats).toBe(2)
     expect(row.meanQualityOverall).toBe(2)
     expect(row.taskCompletionRate).toBe(0.5)
@@ -185,7 +185,7 @@ describe('aggregate', () => {
         mechanical: mechanical(),
       }),
       result({
-        cell: cell({ model: 'claude-opus-4-8' }),
+        cell: cell({ model: 'claude-opus-5-6' }),
         scenarioId: 'ci',
         telemetry: telemetry(),
         mechanical: mechanical(),
@@ -194,9 +194,9 @@ describe('aggregate', () => {
     expect(rows).toHaveLength(3)
     // Sorted by scenarioId then arm then model.
     expect(rows.map((r) => `${r.scenarioId}|${r.arm}|${r.model}`)).toEqual([
-      'ci|cospec|claude-opus-4-8',
-      'ci|cospec|claude-sonnet-5',
-      'feat|openspec|claude-sonnet-5',
+      'ci|cospec|claude-opus-5-6',
+      'ci|cospec|claude-sonnet-5-6',
+      'feat|openspec|claude-sonnet-5-6',
     ])
   })
 
@@ -418,7 +418,7 @@ describe('writeMarkdown', () => {
     const text = await Bun.file(path).text()
     expect(text).toContain('# cospec vs openspec — benchmark summary')
     expect(text).toContain('judge: disabled (no DEEPSEEK_API_KEY)')
-    expect(text).toContain('| ci | cospec | claude-sonnet-5 | 1 |')
+    expect(text).toContain('| ci | cospec | claude-sonnet-5-6 | 1 |')
   })
 
   test('reports "No cells ran" when the result set is empty', async () => {
@@ -432,11 +432,11 @@ describe('writeMarkdown', () => {
     const runDir = makeRunDir()
     const path = await writeMarkdown(
       runDir,
-      { ...meta, judgeEnabled: true, judgeModel: 'deepseek-v4-flash' },
+      { ...meta, judgeEnabled: true, judgeModel: 'deepseek-flash' },
       [],
     )
     const text = await Bun.file(path).text()
-    expect(text).toContain('judge: deepseek-v4-flash')
+    expect(text).toContain('judge: deepseek-flash')
   })
 
   test('the main table header names conformance (not defects) and carries a rubric-caveat legend', async () => {
@@ -554,7 +554,7 @@ describe('writeMarkdown', () => {
     ])
     const text = await Bun.file(path).text()
     expect(text).toContain('## Repeat spread (n>1 only)')
-    expect(text).toContain('| ci | cospec | claude-sonnet-5 | 2 |')
+    expect(text).toContain('| ci | cospec | claude-sonnet-5-6 | 2 |')
     expect(text).toContain('1000/3000')
   })
 
@@ -653,22 +653,22 @@ describe('writeCellDiff / readCellDiff', () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
     const diff = 'diff --git a/x.ts b/x.ts\n+export const n = 1\n'
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', diff, NO_SENTINELS)
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', diff, NO_SENTINELS)
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack).toBe(diff)
   })
 
   test('an empty (whitespace-only) diff is a no-op — nothing is written', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', '   \n', NO_SENTINELS)
-    expect(await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')).toBeUndefined()
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', '   \n', NO_SENTINELS)
+    expect(await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')).toBeUndefined()
   })
 
   test('readCellDiff returns undefined for a missing key', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    expect(await readCellDiff(runDir, 'nope__cospec__claude-sonnet-5__r1')).toBeUndefined()
+    expect(await readCellDiff(runDir, 'nope__cospec__claude-sonnet-5-6__r1')).toBeUndefined()
   })
 
   test('redacts sentinel values in the diff before persisting', async () => {
@@ -676,11 +676,11 @@ describe('writeCellDiff / readCellDiff', () => {
     await ensureRunDir(runDir)
     await writeCellDiff(
       runDir,
-      'ci__cospec__claude-sonnet-5__r1',
+      'ci__cospec__claude-sonnet-5-6__r1',
       '+const ref = "BENCH-SECRET-TOKEN"\n',
       { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
     )
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack).toContain('[REDACTED:ref:ci:BENCH-SECRET-TOKEN]')
     expect(readBack).not.toContain('"BENCH-SECRET-TOKEN"')
   })
@@ -689,8 +689,8 @@ describe('writeCellDiff / readCellDiff', () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
     const huge = `+${'x'.repeat(300_000)}\n`
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', huge, NO_SENTINELS)
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', huge, NO_SENTINELS)
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack!.length).toBeLessThan(huge.length)
     expect(readBack).toContain('[... diff truncated for report ...]')
   })
@@ -700,7 +700,12 @@ describe('writeArtifactSnapshot', () => {
   test('is a no-op when snapshot is undefined (no change was ever produced)', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeArtifactSnapshot(runDir, 'ci__cospec__claude-sonnet-5__r1', undefined, NO_SENTINELS)
+    await writeArtifactSnapshot(
+      runDir,
+      'ci__cospec__claude-sonnet-5-6__r1',
+      undefined,
+      NO_SENTINELS,
+    )
     const { readdir } = await import('node:fs/promises')
     await expect(readdir(join(runDir, 'snapshots')).catch(() => [])).resolves.toEqual([])
   })
@@ -708,9 +713,14 @@ describe('writeArtifactSnapshot', () => {
   test('writes slug, resolved dir, and files to snapshots/<key>.json', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeArtifactSnapshot(runDir, 'ci__cospec__claude-sonnet-5__r1', snapshot(), NO_SENTINELS)
+    await writeArtifactSnapshot(
+      runDir,
+      'ci__cospec__claude-sonnet-5-6__r1',
+      snapshot(),
+      NO_SENTINELS,
+    )
     const parsed = JSON.parse(
-      await Bun.file(join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5__r1.json')).text(),
+      await Bun.file(join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5-6__r1.json')).text(),
     )
     expect(parsed).toEqual({
       slug: 'add-widget',
@@ -725,12 +735,12 @@ describe('writeArtifactSnapshot', () => {
     await ensureRunDir(runDir)
     await writeArtifactSnapshot(
       runDir,
-      'ci__cospec__claude-sonnet-5__r1',
+      'ci__cospec__claude-sonnet-5-6__r1',
       snapshot({ files: { 'proposal.md': 'ref BENCH-SECRET-TOKEN appears here\n' } }),
       { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
     )
     const text = await Bun.file(
-      join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5__r1.json'),
+      join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5-6__r1.json'),
     ).text()
     // The raw ref is gone from its original spot; only the substitution
     // marker remains there (which, by construction here, embeds the label —
@@ -747,7 +757,7 @@ describe('writeArtifactSnapshot', () => {
     await expect(
       writeArtifactSnapshot(
         runDir,
-        'ci__cospec__claude-sonnet-5__r1',
+        'ci__cospec__claude-sonnet-5-6__r1',
         snapshot({ slug: 'BENCH-SECRET-TOKEN' }),
         { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
       ),

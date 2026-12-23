@@ -5,24 +5,24 @@ Test files are under `packages/bench/test/unit/` and sources under
 
 ## 1. Foundation
 
-- [ ] 1.1 Pin `@anthropic-ai/claude-agent-sdk` to `0.3.357` in
+- [x] 1.1 Pin `@anthropic-ai/claude-agent-sdk` to `0.3.357` in
       `packages/bench/package.json`, regenerate `bun.lock`, and verify a frozen
       install succeeds and the lockfile diff holds only the SDK's own entries
-- [ ] 1.2 Replace `MODELS` in `matrix.ts` with the seven models, add
+- [x] 1.2 Replace `MODELS` in `matrix.ts` with the seven models, add
       `MODEL_HARNESS`, and set `MODEL_EFFORT` to `medium` for opus and astra and
       `high` for the rest; verify with `matrix.test.ts` rows for the exact list,
       the harness and effort of every model, and `--model` refusing
       `claude-sonnet-5`
-- [ ] 1.3 Move the smoke cell to the `ci` scenario, cospec arm,
+- [x] 1.3 Move the smoke cell to the `ci` scenario, cospec arm,
       `claude-haiku-5-5`, one repeat, in `matrix.ts` and
       `packages/bench/mise.toml`; verify with the `--smoke` row in
       `matrix.test.ts` and by reading the task's command
-- [ ] 1.4 Add the shared telemetry, run-config and report types to `agent.ts`
+- [x] 1.4 Add the shared telemetry, run-config and report types to `agent.ts`
       and `report.ts`, set `REVIEW_MODEL` to `claude-haiku-5-5` in `review.ts`
       and the default judge model to `deepseek-flash` in `run.ts`; verify with
       `mise run typecheck` and the existing `review.test.ts` and `judge.test.ts`
       rows
-- [ ] 1.5 Replace the old model ids across `packages/bench/test/**`, and verify
+- [x] 1.5 Replace the old model ids across `packages/bench/test/**`, and verify
       a search for them finds only the row in 1.2 that refuses one and that the
       unit suite passes
 

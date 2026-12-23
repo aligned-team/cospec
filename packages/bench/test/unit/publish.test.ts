@@ -48,7 +48,7 @@ function gitInfo(overrides: Partial<GitInfo> = {}): GitInfo {
 }
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function telemetry(overrides: Partial<AgentTelemetry> = {}): AgentTelemetry {
@@ -139,7 +139,7 @@ describe('commitUrl', () => {
 describe('renderProvenanceLines (mocked git info)', () => {
   test('renders commit link, date, claude code, models, cells, judge — no warning on a clean main branch', () => {
     const provenance = buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, [
-      result({ cell: cell({ model: 'claude-sonnet-5' }) }),
+      result({ cell: cell({ model: 'claude-sonnet-5-6' }) }),
     ])
     const lines = renderProvenanceLines(provenance).join('\n')
     expect(lines).not.toContain('WARNING')
@@ -149,7 +149,7 @@ describe('renderProvenanceLines (mocked git info)', () => {
     expect(lines).toContain('on branch `main`')
     expect(lines).toContain('published: 2026-07-17T12:00:00.000Z')
     expect(lines).toContain('claude code: 2.1.211')
-    expect(lines).toContain('claude-sonnet-5/high')
+    expect(lines).toContain('claude-sonnet-5-6/high')
     expect(lines).toContain('cells: 1 ran, 0 skipped, 1 total (repeats=1)')
     expect(lines).toContain('judge: disabled (no DEEPSEEK_API_KEY)')
   })
@@ -200,10 +200,10 @@ describe('renderProvenanceLines (mocked git info)', () => {
     const provenance = buildProvenance(
       gitInfo(),
       '2026-07-17T12:00:00.000Z',
-      { ...META, judgeEnabled: true, judgeModel: 'deepseek-v4-flash' },
+      { ...META, judgeEnabled: true, judgeModel: 'deepseek-flash' },
       [result()],
     )
-    expect(renderProvenanceLines(provenance).join('\n')).toContain('judge: deepseek-v4-flash')
+    expect(renderProvenanceLines(provenance).join('\n')).toContain('judge: deepseek-flash')
   })
 })
 
@@ -371,11 +371,11 @@ describe('publishFromReportDir', () => {
       now: () => new Date('2026-07-17T12:00:00.000Z'),
     })
     const results = await Bun.file(out.resultsPath).text()
-    expect(results).toContain('| ci | cospec | claude-sonnet-5 |')
-    expect(results).toContain('| ci | openspec | claude-sonnet-5 |')
+    expect(results).toContain('| ci | cospec | claude-sonnet-5-6 |')
+    expect(results).toContain('| ci | openspec | claude-sonnet-5-6 |')
     const readme = await Bun.file(out.readmePath).text()
-    expect(readme).toContain('| cospec | claude-sonnet-5 |')
-    expect(readme).toContain('| openspec | claude-sonnet-5 |')
+    expect(readme).toContain('| cospec | claude-sonnet-5-6 |')
+    expect(readme).toContain('| openspec | claude-sonnet-5-6 |')
   })
 
   test('throws a clear error when the report dir has no aggregate.json', async () => {

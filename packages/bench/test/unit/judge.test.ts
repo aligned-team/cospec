@@ -50,7 +50,7 @@ function config(fetchImpl: typeof fetch, overrides: Partial<JudgeConfig> = {}): 
   return {
     apiKey: 'test-key',
     baseUrl: 'https://judge.invalid',
-    model: 'deepseek-v4-flash',
+    model: 'deepseek-flash',
     samples: 3,
     fetchImpl,
     ...overrides,
@@ -195,7 +195,7 @@ describe('judgeArtifacts', () => {
     expect(seenUrl).toBe('https://judge.invalid/chat/completions')
     expect(seenAuth).toBe('Bearer test-key')
     expect(seenBody['temperature']).toBe(0)
-    expect(seenBody['model']).toBe('deepseek-v4-flash')
+    expect(seenBody['model']).toBe('deepseek-flash')
   })
 })
 

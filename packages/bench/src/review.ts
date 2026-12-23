@@ -29,8 +29,12 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk'
 
 import type { ReviewDefects } from './mechanical.ts'
 
-/** The reviewer/verifier model — a cheap Haiku, distinct from the arms' models. */
-export const REVIEW_MODEL = 'claude-haiku-4-5-20251001'
+/**
+ * The reviewer/verifier model: one fixed, cheap Claude model for every cell,
+ * whichever model or harness produced the diff. It is also a matrix model, so
+ * the haiku cells are reviewed by the model that wrote them.
+ */
+export const REVIEW_MODEL = 'claude-haiku-5-5'
 /** Reviewer reasoning effort (task spec: high). */
 export const REVIEW_EFFORT = 'high'
 /** Independent reviewer runs per cell (task spec: K=2). */

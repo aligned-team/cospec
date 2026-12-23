@@ -12,7 +12,7 @@ import {
 } from '../../src/resume.ts'
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function result(overrides: Partial<CellResult> = {}): CellResult {
@@ -70,7 +70,7 @@ describe('completedCellKeys', () => {
       result({ cell: cell({ scenarioId: 'feat' }), skipped: 'agent did not start' }),
     ])
     expect(keys).toEqual(
-      new Set(['ci__cospec__claude-sonnet-5__r1', 'feat__cospec__claude-sonnet-5__r1']),
+      new Set(['ci__cospec__claude-sonnet-5-6__r1', 'feat__cospec__claude-sonnet-5-6__r1']),
     )
   })
 })
@@ -84,13 +84,13 @@ describe('partitionResumeCells', () => {
     const scenarios = ['build', 'feat', 'fix']
     const cells = expandMatrix(
       scenarios,
-      filters({ repeats: 3, arms: ['cospec', 'openspec'], models: ['claude-sonnet-5'] }),
+      filters({ repeats: 3, arms: ['cospec', 'openspec'], models: ['claude-sonnet-5-6'] }),
     )
     expect(cells).toHaveLength(scenarios.length * 2 * 3)
 
     // 'build' finished completely; 'feat' and 'fix' never started.
     const existing = expandMatrix(['build'], filters({ repeats: 3, arms: ['cospec', 'openspec'] }))
-      .filter((c) => c.model === 'claude-sonnet-5')
+      .filter((c) => c.model === 'claude-sonnet-5-6')
       .map((c) => result({ cell: c }))
 
     const { toRun, skipped } = partitionResumeCells(cells, existing)
@@ -103,7 +103,7 @@ describe('partitionResumeCells', () => {
   test('repeat identity: a partial run of one repeat resumes only the missing repeat, not the whole scenario', () => {
     const cells = expandMatrix(
       ['ci'],
-      filters({ repeats: 3, arms: ['cospec'], models: ['claude-sonnet-5'] }),
+      filters({ repeats: 3, arms: ['cospec'], models: ['claude-sonnet-5-6'] }),
     )
     const existing = [result({ cell: cell({ repeat: 1 }) }), result({ cell: cell({ repeat: 2 }) })]
     const { toRun, skipped } = partitionResumeCells(cells, existing)

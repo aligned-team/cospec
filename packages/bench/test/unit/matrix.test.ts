@@ -6,6 +6,8 @@ import {
   cellKey,
   expandMatrix,
   type MatrixFilters,
+  MODEL_EFFORT,
+  MODEL_HARNESS,
   MODELS,
   parseArgs,
 } from '../../src/matrix.ts'
@@ -217,10 +219,10 @@ describe('parseArgs', () => {
   })
 
   test('accepts --flag value form', () => {
-    const f = parseArgs(['--scenario', 'ci', '--arm', 'cospec', '--model', 'claude-sonnet-5'])
+    const f = parseArgs(['--scenario', 'ci', '--arm', 'cospec', '--model', 'claude-sonnet-5-6'])
     expect(f.scenarios).toEqual(['ci'])
     expect(f.arms).toEqual(['cospec'])
-    expect(f.models).toEqual(['claude-sonnet-5'])
+    expect(f.models).toEqual(['claude-sonnet-5-6'])
   })
 
   test('accepts --flag=value form', () => {
@@ -265,7 +267,18 @@ describe('parseArgs', () => {
   })
 
   test('throws on unknown model value', () => {
-    expect(() => parseArgs(['--model', 'nope'])).toThrow(/unknown model/)
+    const expected =
+      'expected claude-opus-5-6|claude-sonnet-5-6|claude-haiku-5-5|' +
+      'gpt-6.3-astra|gpt-6.2-sol|gpt-6.1-terra|gpt-6-luna'
+    expect(() => parseArgs(['--model', 'nope'])).toThrow(`unknown model: nope (${expected})`)
+    // A model the matrix used to run is refused too, not mapped to its successor.
+    expect(() => parseArgs(['--model', 'claude-sonnet-5'])).toThrow(
+      `unknown model: claude-sonnet-5 (${expected})`,
+    )
+  })
+
+  test('accepts every matrix model', () => {
+    expect(parseArgs(['--model', MODELS.join(',')]).models).toEqual([...MODELS])
   })
 
   test('throws on missing value for a flag', () => {
@@ -282,6 +295,20 @@ describe('parseArgs', () => {
 
   test('throws on --concurrency < 1', () => {
     expect(() => parseArgs(['--concurrency', '0'])).toThrow(/--concurrency/)
+  })
+})
+
+describe('models', () => {
+  test('the exact list, with the harness and effort of each', () => {
+    expect(MODELS.map((m) => [m, MODEL_HARNESS[m], MODEL_EFFORT[m]])).toEqual([
+      ['claude-opus-5-6', 'claude', 'medium'],
+      ['claude-sonnet-5-6', 'claude', 'high'],
+      ['claude-haiku-5-5', 'claude', 'high'],
+      ['gpt-6.3-astra', 'codex', 'medium'],
+      ['gpt-6.2-sol', 'codex', 'high'],
+      ['gpt-6.1-terra', 'codex', 'high'],
+      ['gpt-6-luna', 'codex', 'high'],
+    ])
   })
 })
 
@@ -303,11 +330,12 @@ describe('expandMatrix', () => {
   test('cartesian product over full axes when no filters are set', () => {
     const cells = expandMatrix(SCENARIO_IDS, filters())
     expect(cells).toHaveLength(SCENARIO_IDS.length * ARMS.length * MODELS.length)
+    expect(cells).toHaveLength(42)
     // Spot-check one combination is present.
     expect(cells).toContainEqual({
       scenarioId: 'ci',
       arm: 'cospec',
-      model: 'claude-sonnet-5',
+      model: 'claude-sonnet-5-6',
       repeat: 1,
     })
   })
@@ -315,7 +343,7 @@ describe('expandMatrix', () => {
   test('repeats multiplies cell count and numbers repeats from 1', () => {
     const cells = expandMatrix(
       ['ci'],
-      filters({ repeats: 3, models: ['claude-sonnet-5'], arms: ['cospec'] }),
+      filters({ repeats: 3, models: ['claude-sonnet-5-6'], arms: ['cospec'] }),
     )
     expect(cells).toHaveLength(3)
     expect(cells.map((c) => c.repeat)).toEqual([1, 2, 3])
@@ -332,8 +360,8 @@ describe('expandMatrix', () => {
   })
 
   test('--model filter narrows the model axis', () => {
-    const cells = expandMatrix(SCENARIO_IDS, filters({ models: ['claude-opus-4-8'] }))
-    expect(cells.every((c) => c.model === 'claude-opus-4-8')).toBe(true)
+    const cells = expandMatrix(SCENARIO_IDS, filters({ models: ['claude-opus-5-6'] }))
+    expect(cells.every((c) => c.model === 'claude-opus-5-6')).toBe(true)
   })
 
   test('the default (no --scenario) axis excludes -hard ids unless --hard is set', () => {
@@ -362,14 +390,14 @@ describe('expandMatrix', () => {
       filters({ smoke: true, arms: ['openspec'], repeats: 5 }),
     )
     expect(cells).toEqual([
-      { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1 },
+      { scenarioId: 'ci', arm: 'cospec', model: 'claude-haiku-5-5', repeat: 1 },
     ])
   })
 
   test('--smoke falls back to the first available id when "ci" is absent', () => {
     const cells = expandMatrix(['feat', 'fix'], filters({ smoke: true }))
     expect(cells).toEqual([
-      { scenarioId: 'feat', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1 },
+      { scenarioId: 'feat', arm: 'cospec', model: 'claude-haiku-5-5', repeat: 1 },
     ])
   })
 
@@ -385,7 +413,7 @@ describe('expandMatrix', () => {
 
 describe('cellKey', () => {
   test('joins scenarioId, arm, model, and a zero-padded-free repeat with __', () => {
-    const cell: Cell = { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 2 }
-    expect(cellKey(cell)).toBe('ci__cospec__claude-sonnet-5__r2')
+    const cell: Cell = { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 2 }
+    expect(cellKey(cell)).toBe('ci__cospec__claude-sonnet-5-6__r2')
   })
 })

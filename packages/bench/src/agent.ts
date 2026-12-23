@@ -11,7 +11,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 
-import type { Arm, BenchModel } from './matrix.ts'
+import type { AgentHarness, Arm, BenchModel } from './matrix.ts'
 import { MODEL_EFFORT } from './matrix.ts'
 
 // Tools the agent may use in-sandbox. Intentionally the code-editing minimum —
@@ -48,8 +48,21 @@ export interface TokenUsage {
   cacheCreationInputTokens: number
 }
 
+/** Why a cell failed when the cause is the account, service or setup rather than the model. */
+export type InfraFailure =
+  | 'usage_limit'
+  | 'rate_limit'
+  | 'auth'
+  | 'rerouted'
+  | 'config'
+  | 'overloaded'
+
 export interface AgentTelemetry {
+  /** The coding agent that ran the cell. */
+  harness?: AgentHarness
   claudeCodeVersion?: string
+  /** `codex --version`; Codex cells only. */
+  codexVersion?: string
   resolvedModel?: string
   /** result message subtype: 'success' | 'error_max_turns' | 'error_max_budget_usd' | … */
   resultSubtype?: string
@@ -57,7 +70,11 @@ export interface AgentTelemetry {
   durationMs?: number
   durationApiMs?: number
   numTurns?: number
+  /** Completed command, file-change and MCP items; Codex cells only, which report no turn count. */
+  toolCalls?: number
   totalCostUsd?: number
+  /** Where `totalCostUsd` came from: the agent's own figure, or list prices applied to token usage. */
+  costSource?: 'agent-cli' | 'price-table'
   stopReason?: string | null
   terminalReason?: string
   usage?: TokenUsage
@@ -65,6 +82,8 @@ export interface AgentTelemetry {
   errors?: string[]
   /** Set when the SDK threw before producing a result message (e.g. auth failure). */
   crashed?: string
+  /** Set when the cell failed for a reason that is not the model's doing. */
+  infraFailure?: InfraFailure
 }
 
 export interface AgentRunConfig {
@@ -74,6 +93,12 @@ export interface AgentRunConfig {
   prompt: string
   maxTurns: number
   budgetUsd?: number
+  /** Directory holding only this arm's tool, to prepend to the agent's PATH. */
+  binDir?: string
+  /** Empty directory for the agent's shell startup files: ZDOTDIR for both harnesses, HOME for Codex. */
+  homeDir?: string
+  /** Wall-clock ceiling for the cell. */
+  timeoutMs?: number
 }
 
 /**

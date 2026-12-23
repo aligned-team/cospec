@@ -56,7 +56,11 @@ export interface RunMeta {
   version: number
   startedAt: string
   claudeCodeVersion?: string
+  /** `codex --version`, when the run had Codex cells. */
+  codexVersion?: string
   judgeModel?: string
+  /** The model name the judge API returned; `judgeModel` is the id requested, which can float. */
+  judgeResolvedModel?: string
   judgeEnabled: boolean
   totalCells: number
   ranCells: number

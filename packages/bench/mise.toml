@@ -7,10 +7,10 @@ description = "Run the full cospec-vs-openspec benchmark matrix (advisory, never
 run = "bun run src/run.ts"
 
 [tasks.smoke]
-description = "`cospec __complete` startup timing, then a single cheap bench cell: ci scenario, sonnet-5/high, cospec arm (advisory, never gates CI)"
+description = "`cospec __complete` startup timing, then a single cheap bench cell: ci scenario, haiku-5-5/high, cospec arm (advisory, never gates CI)"
 run = [
   "bun run src/complete-timing.ts",
-  "bun run src/run.ts -- --scenario ci --model claude-sonnet-5 --arm cospec --repeats 1",
+  "bun run src/run.ts -- --scenario ci --model claude-haiku-5-5 --arm cospec --repeats 1",
 ]
 
 [tasks.complete]

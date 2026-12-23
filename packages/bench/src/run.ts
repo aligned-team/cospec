@@ -241,7 +241,7 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
   const judge: JudgeConfig = {
     apiKey: deepseekKey,
     baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-v4-flash',
+    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
     samples: 3,
   }
 
@@ -436,7 +436,7 @@ async function main(): Promise<number> {
     ? {
         apiKey: deepseekKey,
         baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-        model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-v4-flash',
+        model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
         samples: 3,
       }
     : undefined

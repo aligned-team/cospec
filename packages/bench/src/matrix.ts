@@ -1,25 +1,58 @@
 // Matrix cell model + cartesian expansion + CLI argument parsing.
 //
 // A cell is one (scenario × arm × model × repeat). The full matrix is the
-// cartesian product of the registered scenarios, both arms, both models, and
-// `repeats` copies; CLI filters narrow each axis. `--smoke` collapses to the one
-// cheap cell (ci scenario, sonnet-5, cospec arm, one repeat).
+// cartesian product of the registered scenarios, both arms, all seven models,
+// and `repeats` copies; CLI filters narrow each axis. `--smoke` collapses to the
+// one cheap cell (ci scenario, haiku-5-5, cospec arm, one repeat).
 
 export type Arm = 'cospec' | 'openspec'
-export type BenchModel = 'claude-sonnet-5' | 'claude-opus-4-8'
+/** The coding agent that drives a cell: Claude Code (Agent SDK) or the Codex CLI. */
+export type AgentHarness = 'claude' | 'codex'
+export type BenchModel =
+  | 'claude-opus-5-6'
+  | 'claude-sonnet-5-6'
+  | 'claude-haiku-5-5'
+  | 'gpt-6.3-astra'
+  | 'gpt-6.2-sol'
+  | 'gpt-6.1-terra'
+  | 'gpt-6-luna'
 
 export const ARMS: readonly Arm[] = ['cospec', 'openspec']
-export const MODELS: readonly BenchModel[] = ['claude-sonnet-5', 'claude-opus-4-8']
+export const MODELS: readonly BenchModel[] = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
+  'claude-haiku-5-5',
+  'gpt-6.3-astra',
+  'gpt-6.2-sol',
+  'gpt-6.1-terra',
+  'gpt-6-luna',
+]
+
+/** Which harness runs each model: `claude-*` through Claude Code, `gpt-*` through Codex. */
+export const MODEL_HARNESS: Record<BenchModel, AgentHarness> = {
+  'claude-opus-5-6': 'claude',
+  'claude-sonnet-5-6': 'claude',
+  'claude-haiku-5-5': 'claude',
+  'gpt-6.3-astra': 'codex',
+  'gpt-6.2-sol': 'codex',
+  'gpt-6.1-terra': 'codex',
+  'gpt-6-luna': 'codex',
+}
 
 /**
- * Per-model reasoning effort, applied via `CLAUDE_CODE_EFFORT_LEVEL` for the
- * cell's run (DESIGN: sonnet-5 → high, opus-4-8 → medium). Keeping effort tied
- * to the model keeps the matrix two-dimensional instead of exploding into a
- * model×effort grid.
+ * Per-model reasoning effort. The rule: each vendor's flagship (opus, astra)
+ * runs `medium`, every other model runs `high`. It is always passed to the
+ * harness explicitly, because a harness's own default differs per model. Keeping
+ * effort tied to the model avoids a model×effort grid.
  */
 export const MODEL_EFFORT: Record<BenchModel, string> = {
-  'claude-sonnet-5': 'high',
-  'claude-opus-4-8': 'medium',
+  'claude-opus-5-6': 'medium',
+  'claude-sonnet-5-6': 'high',
+  'claude-haiku-5-5': 'high',
+  'gpt-6.3-astra': 'medium',
+  'gpt-6.2-sol': 'high',
+  'gpt-6.1-terra': 'high',
+  'gpt-6-luna': 'high',
 }
 
 export interface Cell {
@@ -294,7 +327,7 @@ export function expandMatrix(availableIds: readonly string[], filters: MatrixFil
   if (filters.smoke) {
     const scenarioId = availableIds.includes('ci') ? 'ci' : availableIds[0]
     if (scenarioId === undefined) return []
-    return [{ scenarioId, arm: 'cospec', model: 'claude-sonnet-5', repeat: 1 }]
+    return [{ scenarioId, arm: 'cospec', model: 'claude-haiku-5-5', repeat: 1 }]
   }
 
   const defaultIds = filters.hard
