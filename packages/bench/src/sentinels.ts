@@ -22,6 +22,7 @@ export function scenarioSentinels(): Record<string, string> {
 const KEY_VARIABLES = {
   deepseekKey: 'DEEPSEEK_API_KEY',
   anthropicKey: 'ANTHROPIC_API_KEY',
+  claudeOauthToken: 'CLAUDE_CODE_OAUTH_TOKEN',
   openaiKey: 'OPENAI_API_KEY',
   codexKey: 'CODEX_API_KEY',
   codexAccessToken: 'CODEX_ACCESS_TOKEN',

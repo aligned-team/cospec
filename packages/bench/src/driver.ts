@@ -35,7 +35,10 @@ export function workflowSystemPrompt(harness: AgentHarness): string {
   )
 }
 
-/** Names of the skills the arm's tool installed in a sandbox: all a cell's agent may be offered. */
+/**
+ * Names of the skills the arm's tool installed in a sandbox. A Codex cell is offered
+ * no others; a Claude cell also gets the ones Claude Code bundles.
+ */
 export function installedSkills(sandboxDir: string, harness: AgentHarness): string[] {
   const root = join(sandboxDir, SKILLS_DIR[harness])
   try {
