@@ -15,7 +15,7 @@
 
 ## 2. docs(cli): say how PowerShell is detected on Windows
 
-- [ ] 2.1 State the rule and its limits in `guide/installation.md`, update the
+- [x] 2.1 State the rule and its limits in `guide/installation.md`, update the
       two completion rows of `reference/commands.md`, add a "Shell detection"
       section to `concepts/how-it-relates-to-openspec.md`, and verify
       `mise run docs:build` exits 0. The archive commit follows this one

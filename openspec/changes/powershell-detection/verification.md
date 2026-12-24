@@ -14,4 +14,4 @@
 
 ## 4. The docs state the rule
 
-- [ ] 4.1 @manual (agent) read the three docs pages against the code -> the rule, both known limits, the refusal's exit code and the difference from OpenSpec 1.17.0 are stated
+- [x] 4.1 @manual (agent) read the three docs pages against the code -> the rule, both known limits, the refusal's exit code and the difference from OpenSpec 1.17.0 are stated -> read against `detectShell`, `resolveShell` and the pinned `shell-detection.js`: all four are stated (three limits listed); `mise run docs:build` exit 0; test/unit/docs 67 pass, 0 fail
