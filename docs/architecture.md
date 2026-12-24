@@ -370,16 +370,24 @@ which rewrites a field only when its whole value is one allowlist entry
 `schema which <name> --json` reports `source: package` (the pinned built-in
 `spec-driven`, never a project or user copy and never one of cospec's types),
 each line of `instruction` and `template` that equals a `SCHEMA_LINES` entry
-(`core/remedies.ts`) after its indentation is spelled too. `--json` re-prints
-the document as the binary formats it; text mode renders it with a port of the
-binary's `printInstructionsText` and reference-block renderer (escape helpers
-included), plus the wrapped text call's non-TTY spinner line on stderr, so every
-byte the user owns is the binary's. Every failure — an artifact's, and the
-no-artifact, no-change, `apply`-without-a-change and `archive` answers, which
-spawn with `wrappedJson` too — is answered from the binary's own failure
-document: its `status[].message` and `status[].fix` pass the same `remedy` rule
-(`FAILURE_FIELDS`), so `Create one with: openspec new change <name>` is spelled
-while a message listing change names (`Available changes:` with a change named
+(`core/remedies.ts`) after its indentation is spelled too. For a change with the
+legacy `schemaVersion` stamp, `withCospecMetadataWarning`
+(`core/change-metadata.ts`, shared with `apply`) replaces the binary's
+unknown-key entry in `warnings` with cospec's, which does not count the stamp.
+It lists each key through `sanitizeInline` (`core/inline-text.ts`, the binary's
+port). This path relays the binary's stderr, which already holds the YAML
+library's warnings about `.openspec.yaml`, so its two reads of the file are
+quiet (`parseMetadataYaml`); every other command's parse prints them. `--json`
+re-prints the document as the binary formats it; text mode renders it with a
+port of the binary's `printInstructionsText` and reference-block renderer
+(escape helpers included), plus the wrapped text call's non-TTY spinner line on
+stderr, so every byte the user owns is the binary's. Every failure — an
+artifact's, and the no-artifact, no-change, `apply`-without-a-change and
+`archive` answers, which spawn with `wrappedJson` too — is answered from the
+binary's own failure document: its `status[].message` and `status[].fix` pass
+the same `remedy` rule (`FAILURE_FIELDS`), so
+`Create one with: openspec new change <name>` is spelled while a message listing
+change names (`Available changes:` with a change named
 `Run: openspec store doctor`) is not one remedy and stays exactly as written.
 `--json` re-prints that document; text mode renders it as the binary's
 `failWithError` does — the branch's non-TTY spinner line

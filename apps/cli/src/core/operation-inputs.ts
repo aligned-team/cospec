@@ -1,12 +1,13 @@
 // The project's own inputs to `cospec apply`, printed in its human transcript (change
 // `canon-workflow-parity`, design D7). Ports of the pinned binary's `printApplyInstructionsText`
 // references section and its `printOperationInputsText` (`dist/commands/workflow/instructions.js`,
-// `@fission-ai/openspec` 1.13.1), over the document cospec relays. The two sections are the
+// `@fission-ai/openspec` 1.17.0), over the document cospec relays. The two sections are the
 // binary's own words, with one deliberate difference: when nothing is configured the binary prints
 // `No project context or operation guidance configured.` and cospec prints nothing, so a project
 // that configures none sees the transcript it always saw.
 
-import { renderReferencedStoresSection, sanitizeInline } from './instructions-render.ts'
+import { sanitizeInline } from './inline-text.ts'
+import { renderReferencedStoresSection } from './instructions-render.ts'
 import type { ApplyInstructionsJson } from './openspec.ts'
 
 /**

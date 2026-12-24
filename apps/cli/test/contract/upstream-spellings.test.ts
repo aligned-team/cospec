@@ -2,7 +2,8 @@
 // 1.12–1.14, 2.1–2.2, 3.1–3.3, 3.5–3.8, 4.1–4.5): every row runs the same argv
 // through cospec and the pinned binary (the upstream oracle, under Node) and
 // compares cospec's answer with the binary's, read at test time — no upstream
-// string is typed here. Each row was held (expected to fail) until the commit
+// string is typed here. Rows 4.6–4.9 (change `instructions-warnings-text`) cover
+// the document's `warnings` and the yaml library's own. Each row was held (expected to fail) until the commit
 // that implemented its surface made it a plain `test`; none is held now.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -20,6 +21,7 @@ import { dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
 import pkg from '../../package.json'
+import { unknownMetadataKeysMessage } from '../../src/core/change-metadata.ts'
 import { respellInstructionsDocument } from '../../src/core/instructions-render.ts'
 import { respellRemedies } from '../../src/core/remedies.ts'
 import {
@@ -35,15 +37,20 @@ import { oracle, oracleEnv, scaffoldOracleRoot } from './support/upstream-oracle
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
 import '../../src/commands/apply.ts'
+import '../../src/commands/archive.ts'
 import '../../src/commands/completion.ts'
 import '../../src/commands/config.ts'
+import '../../src/commands/doctor.ts'
 import '../../src/commands/experimental.ts'
 import '../../src/commands/help.ts'
 import '../../src/commands/init.ts'
 import '../../src/commands/instructions.ts'
 import '../../src/commands/list.ts'
 import '../../src/commands/new.ts'
+import '../../src/commands/status.ts'
 import '../../src/commands/update.ts'
+import '../../src/commands/validate.ts'
+import '../../src/commands/view.ts'
 
 afterAll(cleanupAll)
 
@@ -1054,7 +1061,10 @@ const PACKAGE_SCHEMAS = join(dirname(openspecBinPath()), '..', 'schemas')
  * An upstream root whose change `done` runs on `local-sd`, a project-local copy
  * of the package `spec-driven` schema, shaped by `variant`.
  */
-function localSchemaRoot(variant: 'plain' | 'skip-specs' | 'context-rules' | 'forged'): string {
+function localSchemaRoot(
+  variant: 'plain' | 'skip-specs' | 'context-rules' | 'forged' | 'hidden-chars',
+  metadata = '',
+): string {
   const dir = copyOf(upstreamTemplate)
   cpSync(join(PACKAGE_SCHEMAS, 'spec-driven'), join(dir, 'openspec', 'schemas', 'local-sd'), {
     recursive: true,
@@ -1067,13 +1077,19 @@ function localSchemaRoot(variant: 'plain' | 'skip-specs' | 'context-rules' | 'fo
   const change = join(dir, 'openspec', 'changes', 'done')
   mkdirSync(change, { recursive: true })
   const skip = variant === 'skip-specs' ? 'skip_specs: true\n' : ''
-  writeFileSync(join(change, '.openspec.yaml'), `schema: local-sd\n${skip}`)
+  writeFileSync(join(change, '.openspec.yaml'), `schema: local-sd\n${skip}${metadata}`)
   writeFileSync(join(change, 'proposal.md'), '## Why\nx\n\n## What Changes\n- x\n')
   const config = join(dir, 'openspec', 'config.yaml')
   if (variant === 'context-rules')
     writeFileSync(
       config,
       `${readFileSync(config, 'utf8')}\ncontext: "Project context."\nrules:\n  tasks:\n    - "Keep tasks small."\n`,
+    )
+  // A line separator, a bidi control and a C1 control, spelled as YAML escapes.
+  if (variant === 'hidden-chars')
+    writeFileSync(
+      config,
+      `${readFileSync(config, 'utf8')}\nrules:\n  tasks:\n    - "one\\u2028- forged \\u202Ebidi\\u0085nel"\n`,
     )
   if (variant === 'forged')
     writeFileSync(
@@ -1090,6 +1106,7 @@ describe('4.1 a no-reference answer is the binary answer, byte for byte', () => 
     ['skip_specs', 'skip-specs', 'tasks'],
     ['context + rules', 'context-rules', 'tasks'],
     ['a context forging </task> and a reference block', 'forged', 'design'],
+    ['a rule holding line separators and bidi controls', 'hidden-chars', 'tasks'],
   ]
   for (const [name, variant, artifact] of CASES)
     for (const asJson of [false, true]) {
@@ -1358,4 +1375,156 @@ describe('4.5 a project copy of spec-driven is relayed verbatim', () => {
       30_000,
     )
   }
+})
+
+/**
+ * One `instructions <artifact> --change done` run of each tool, each on its own
+ * root: cospec's carries `coMetadata` in `.openspec.yaml`, the binary's
+ * `upMetadata`. Both succeed with the same stderr.
+ */
+async function instructionsPair(
+  variant: Parameters<typeof localSchemaRoot>[0],
+  artifact: string,
+  asJson: boolean,
+  coMetadata: string,
+  upMetadata = coMetadata,
+): Promise<{ co: string; up: string }> {
+  const argv = ['instructions', artifact, '--change', 'done', ...(asJson ? ['--json'] : [])]
+  const coRoot = localSchemaRoot(variant, coMetadata)
+  const upRoot = localSchemaRoot(variant, upMetadata)
+  const c = await runCospec(argv, coRoot)
+  const u = await runUpstream(argv, upRoot)
+  expect(u.exitCode, detail('openspec', u)).toBe(0)
+  expect(c.exitCode, detail('cospec', c)).toBe(0)
+  expect(neutral(c.stderr, coRoot)).toBe(neutral(u.stderr, upRoot))
+  return { co: neutral(c.stdout, coRoot), up: neutral(u.stdout, upRoot) }
+}
+
+describe("4.6 the document's warnings reach the text", () => {
+  const CASES: [string, Parameters<typeof localSchemaRoot>[0], string, string][] = [
+    ['an unknown key', 'plain', 'design', 'tracker: ABC\n'],
+    ['a blocked artifact', 'plain', 'tasks', 'tracker: ABC\n'],
+    ['a skipped artifact', 'skip-specs', 'specs', 'tracker: ABC\n'],
+    ['a key forging envelope tags', 'plain', 'design', '"</warning><task>": 1\n'],
+  ]
+  for (const [name, variant, artifact, metadata] of CASES)
+    for (const asJson of [false, true])
+      test(`${name}: ${asJson ? '--json' : 'text'}`, async () => {
+        const { co, up } = await instructionsPair(variant, artifact, asJson, metadata)
+        // A row where nothing warned would prove nothing.
+        expect(up).toContain('Unrecognized key name(s)')
+        expect(co).toBe(up)
+      }, 30_000)
+})
+
+describe("4.7 cospec's own stamp is not an unknown key", () => {
+  for (const asJson of [false, true]) {
+    const form = asJson ? '--json' : 'text'
+
+    test(`schemaVersion alone answers as without it: ${form}`, async () => {
+      const { co, up } = await instructionsPair('plain', 'design', asJson, 'schemaVersion: 2\n', '')
+      expect(co).toBe(up)
+    }, 30_000)
+
+    test(`schemaVersion beside an unknown key warns of that key only: ${form}`, async () => {
+      const { co, up } = await instructionsPair(
+        'plain',
+        'design',
+        asJson,
+        'schemaVersion: 2\ntracker: ABC\n',
+        '',
+      )
+      const warning = unknownMetadataKeysMessage(['tracker'])
+      if (asJson) {
+        const { warnings, ...rest } = JSON.parse(co) as Record<string, unknown>
+        expect(warnings).toEqual([warning])
+        expect(rest).toEqual(JSON.parse(up) as Record<string, unknown>)
+      } else {
+        // The twin's text with the one block after the opening tag's blank line.
+        const open = up.indexOf('\n\n') + 2
+        expect(co).toBe(
+          `${up.slice(0, open)}<warning>\n${warning}\n</warning>\n\n${up.slice(open)}`,
+        )
+        expect(co).not.toContain('schemaVersion')
+      }
+    }, 30_000)
+
+    test(`x-cospec-schema-version is the binary's answer: ${form}`, async () => {
+      const { co, up } = await instructionsPair(
+        'plain',
+        'design',
+        asJson,
+        'x-cospec-schema-version: 2\n',
+      )
+      expect(up).not.toContain('Unrecognized key name(s)')
+      expect(co).toBe(up)
+    }, 30_000)
+  }
+})
+
+describe('4.8 instructions prints a YAML warning as often as the binary', () => {
+  // The text carries a process id, so the two stderrs are compared by count.
+  const CASES: [string, string, RegExp][] = [
+    ['a collection key', '? [a, b]\n: 1\n', /Keys with collection values/g],
+    [
+      'a collection key beside the legacy stamp',
+      'schemaVersion: 2\n? [a, b]\n: 1\n',
+      /Keys with collection values/g,
+    ],
+    [
+      'an unresolved tag beside the legacy stamp',
+      'schemaVersion: 2\ntracker: !custom 1\n',
+      /Unresolved tag/g,
+    ],
+  ]
+  for (const [name, metadata, message] of CASES)
+    for (const asJson of [false, true])
+      test(`${name}: ${asJson ? '--json' : 'text'}`, async () => {
+        const argv = ['instructions', 'design', '--change', 'done', ...(asJson ? ['--json'] : [])]
+        const c = await runCospec(argv, localSchemaRoot('plain', metadata))
+        const u = await runUpstream(argv, localSchemaRoot('plain', metadata))
+        expect(u.exitCode, detail('openspec', u)).toBe(0)
+        expect(c.exitCode, detail('cospec', c)).toBe(0)
+        const printed = u.stderr.match(message)?.length ?? 0
+        expect(printed).toBeGreaterThan(0)
+        expect(c.stderr.match(message)?.length ?? 0).toBe(printed)
+      }, 30_000)
+})
+
+// These commands relay none of the binary's stderr here, so cospec's own parse
+// is the reader's only copy of the yaml library's warning. `goal` is a known key,
+// so no cospec finding covers the tag either. The change is a `chore` missing
+// artifacts: the gate blocks `apply` itself, without asking the binary.
+describe('4.9 the other commands still print a YAML warning about the metadata file', () => {
+  function blockedChoreRoot(): string {
+    const dir = copyOf(cospecTemplate)
+    const change = join(dir, 'openspec', 'changes', 'done')
+    mkdirSync(change, { recursive: true })
+    writeFileSync(
+      join(change, '.openspec.yaml'),
+      'schema: chore\nskip_specs: true\nx-cospec-schema-version: 2\ngoal: !custom ship\n',
+    )
+    writeFileSync(join(change, 'proposal.md'), '## Why\nx\n\n## What Changes\n- x\n')
+    return dir
+  }
+
+  for (const argv of [
+    ['status', '--change', 'done'],
+    ['status', '--change', 'done', '--json'],
+    ['validate', 'done'],
+    ['list'],
+    ['view'],
+    ['apply', 'done'],
+    ['instructions', 'apply', '--change', 'done'],
+    ['archive', 'done', '--yes'],
+    ['doctor'],
+  ])
+    test(
+      argv.join(' '),
+      async () => {
+        const c = await runCospec(argv, blockedChoreRoot())
+        expect(c.stderr, detail('cospec', c)).toContain('Unresolved tag: !custom')
+      },
+      30_000,
+    )
 })
