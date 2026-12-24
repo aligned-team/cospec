@@ -36,8 +36,9 @@ pinned OpenSpec 1.17.0 does the same. OpenSpec 2.0.0 fixed it.
 
 ## Impact
 
-- `apps/cli/src/commands/completion.ts` (`detectShell`, `resolveShell`, `run`)
-  and `apps/cli/src/cli.ts` (the completion tip's caller).
+- `apps/cli/src/commands/completion.ts` (`detectShell`, `resolveShell`, `run`),
+  `apps/cli/src/cli.ts` (the completion tip's caller) and
+  `apps/cli/src/core/command-table.ts` (the completion help note).
 - Unit tests of the completion command, and a new contract test that compares
   detection with the pinned binary's.
 - `apps/docs`: `guide/installation.md`, `reference/commands.md`,

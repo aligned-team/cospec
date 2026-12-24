@@ -264,12 +264,12 @@ With no shell detected, the command changes nothing and exits `1`. cmd.exe has
 no completion support, so there you name the shell yourself:
 `cospec completion install powershell` sets up PowerShell from cmd.exe.
 
-The Windows rule reads two variables only, so it has limits:
+The Windows rule reads environment variables only, so it has limits:
 
 - cmd.exe started from PowerShell inherits the session's `PSModulePath` and is
   read as PowerShell.
-- A user-level `PSModulePath` that holds such a folder makes cmd.exe look like
-  PowerShell.
+- A user-level or machine-level `PSModulePath` that holds such a folder outside
+  Program Files makes cmd.exe look like PowerShell.
 - A user-level `PSModulePath` or a `powershell.config.json` that leaves no such
   folder in the value hides a real PowerShell session. Name the shell.
 
@@ -388,7 +388,6 @@ not shown when:
 - your shell is undetected or unsupported, or its completion script is already
   installed.
 
-Omit the shell argument and cospec detects it from `$SHELL`. Completion covers
-every command and flag cospec declares, plus dynamic suggestions for change
-slugs, spec ids, and the eleven conventional-commit types, sourced from a hidden
-`cospec __complete` call at Tab time.
+Completion covers every command and flag cospec declares, plus dynamic
+suggestions for change slugs, spec ids, and the eleven conventional-commit
+types, sourced from a hidden `cospec __complete` call at Tab time.

@@ -2,11 +2,11 @@
 
 ## 1. From cmd.exe, no PowerShell profile is touched [critical]
 
-- [x] 1.1 @regression (agent) `detectShell` win32 rows and `run()` for bare, `install` and `uninstall -y` with the cmd.exe environment and an existing profile, on the unfixed and the fixed code -> fails before; after, exit 1, empty stdout, stderr names the explicit form and cmd.exe, home byte-identical -> unfixed: the 3 `run()` rows fail (bare and `install` write the profile, `uninstall -y` removes it) and, behind the new signature with the old rule, the 6 win32 none rows fail; fixed: completion-command.test.ts 79 pass, 0 fail
+- [x] 1.1 @regression (agent) `detectShell` win32 rows and `run()` for bare, `install` and `uninstall -y` with the cmd.exe environment and an existing profile, on the unfixed and the fixed code -> fails before; after, exit 1, empty stdout, stderr names the explicit form and cmd.exe, home byte-identical -> unfixed: the 3 `run()` rows fail (bare prints the PowerShell script and exits 0 with the profile untouched, `install` writes the profile and exits 0, `uninstall -y` removes the block) and, behind the new signature with the old rule, the 6 win32 none rows fail; fixed: completion-command.test.ts 87 pass, 0 fail
 
 ## 2. Real PowerShell sessions are still detected
 
-- [x] 2.1 @unit (agent) win32 rows for 5.1, 7, OneDrive, UNC, another drive, LocalSystem and forward slashes; `pwsh` rows on macOS and Linux -> each answers `powershell` -> completion-command.test.ts 79 pass, 0 fail, the 7 session rows, cmd.exe from PowerShell and both `pwsh` rows among them
+- [x] 2.1 @unit (agent) win32 rows for 5.1, 7, OneDrive, UNC, another drive, LocalSystem and forward slashes; `pwsh` rows on macOS and Linux -> each answers `powershell` -> completion-command.test.ts 87 pass, 0 fail, the 7 session rows, cmd.exe from PowerShell and both `pwsh` rows among them; 5 rows for entries that are not a per-user folder answer none
 
 ## 3. The difference from the pinned binary is the intended one
 

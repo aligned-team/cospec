@@ -1055,8 +1055,9 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       }),
     ],
     notes: [
-      '(shell omitted: detected from $SHELL; install writes the script and wires your',
-      ' shell to load it, uninstall removes both, and the bare form prints the script)',
+      '(shell omitted: detected from $SHELL, or PSModulePath for PowerShell; install',
+      ' writes the script and wires your shell to load it, uninstall removes both,',
+      ' and the bare form prints the script)',
     ],
   },
   {

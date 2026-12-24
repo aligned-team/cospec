@@ -10,11 +10,11 @@ call the bare binary this repo forbids.
 `cospec completion [bash|zsh|fish|powershell]` prints to stdout only and writes
 nothing. `cospec completion install` and `uninstall` are the only writers: they
 touch cospec's own script and its own rc block, under cospec's own names and
-markers, so they never touch an OpenSpec install. Both detect the shell from
-`$SHELL` when omitted. The hidden `cospec __complete <changes|specs|types>` is
-the dynamic source behind the generated scripts, and its failure contract — exit
-1 with both streams empty — is what keeps a failure from ever corrupting a Tab
-press.
+markers, so they never touch an OpenSpec install. Both detect an omitted shell
+from `$SHELL`, or PowerShell from `PSModulePath`. The hidden
+`cospec __complete <changes|specs|types>` is the dynamic source behind the
+generated scripts, and its failure contract — exit 1 with both streams empty —
+is what keeps a failure from ever corrupting a Tab press.
 
 ## Requirements
 

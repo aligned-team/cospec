@@ -39,8 +39,9 @@ the documentation; none was observed on a Windows machine.
 
 ## Risks
 
-- cmd.exe started from PowerShell, or a User-scope `PSModulePath` holding the
-  per-user folder, is read as PowerShell.
+- cmd.exe started from PowerShell is read as PowerShell. So is cmd.exe under a
+  User-scope or Machine-scope `PSModulePath` that holds such a folder outside
+  Program Files.
 - A User-scope value or a `powershell.config.json` without that folder leaves a
   real session undetected. The refusal names the explicit form.
 

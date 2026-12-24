@@ -105,8 +105,35 @@ describe('SUPPORTED_SHELLS and detectShell', () => {
     expect(detectShell(env, 'win32')).toBe('powershell')
   })
 
-  // The known limit: the child inherits the session's value, so nothing in the
-  // two variables tells it from the session itself.
+  test.each([
+    ['a folder only ending in PowerShell', withFolder('C:\\Tools\\NotPowerShell\\Modules')],
+    ['a folder inside a Modules folder', withFolder('D:\\PowerShell\\Modules\\Pester')],
+    ['Program Files (x86) on D:', withFolder('D:\\Program Files (x86)\\A\\PowerShell\\Modules')],
+    [
+      'a moved ProgramFiles(x86)',
+      { 'ProgramFiles(x86)': 'E:\\x86', PSModulePath: 'E:\\x86\\PowerShell\\Modules' },
+    ],
+    [
+      'a moved ProgramW6432',
+      { ProgramW6432: 'E:\\x64', PSModulePath: 'E:\\x64\\PowerShell\\Modules' },
+    ],
+  ] as const)('win32, not a per-user folder: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBeUndefined()
+  })
+
+  test.each([
+    // An empty prefix would exclude every network share.
+    [
+      'an empty ProgramFiles',
+      { ProgramFiles: '', PSModulePath: '\\\\srv\\u\\PowerShell\\Modules' },
+    ],
+    ['a space around an entry', { PSModulePath: `${MACHINE_MODULES}; D:\\PowerShell\\Modules ` }],
+  ] as const)('win32, still a per-user folder: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBe('powershell')
+  })
+
+  // The known limit: the child inherits the session's value, so nothing the rule
+  // reads tells it from the session itself.
   test('win32, cmd.exe started from PowerShell reads as powershell', () => {
     expect(detectShell(CMD_EXE_FROM_POWERSHELL, 'win32')).toBe('powershell')
   })
@@ -162,6 +189,15 @@ describe('resolveShell', () => {
 
   test('an undetectable shell is refused with the operation named', () => {
     const result = resolveShell('install', undefined, {}, 'linux')
+    if (!('error' in result)) throw new Error('expected a refusal')
+    expect(result.error).toContain(
+      'cospec completion install: could not detect the shell from $SHELL — ',
+    )
+  })
+
+  test('on win32 an unsupported $SHELL is what the refusal names, not PSModulePath', () => {
+    const env = { SHELL: '/bin/tcsh', PSModulePath: MACHINE_MODULES }
+    const result = resolveShell('install', undefined, env, 'win32')
     if (!('error' in result)) throw new Error('expected a refusal')
     expect(result.error).toContain(
       'cospec completion install: could not detect the shell from $SHELL — ',
