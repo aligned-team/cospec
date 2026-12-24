@@ -8,12 +8,18 @@ import type { Cell } from '../../src/matrix.ts'
 import type { ArtifactSnapshot, MechanicalMetrics } from '../../src/mechanical.ts'
 import {
   aggregate,
+  aggregateByArmModel,
   appendCellResult,
   type CellResult,
   ensureRunDir,
   isStaleSchema,
   readCellDiff,
   readCellsJsonl,
+  readPastReport,
+  renderCompactArmModelMarkdown,
+  renderRunMetaLines,
+  renderSummaryBody,
+  rewritePastReport,
   type RunMeta,
   writeAggregate,
   writeArtifactSnapshot,
@@ -35,7 +41,7 @@ afterAll(() => {
 })
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function telemetry(overrides: Partial<AgentTelemetry> = {}): AgentTelemetry {
@@ -153,7 +159,7 @@ describe('aggregate', () => {
     const row = rows[0]!
     expect(row.scenarioId).toBe('ci')
     expect(row.arm).toBe('cospec')
-    expect(row.model).toBe('claude-sonnet-5')
+    expect(row.model).toBe('claude-sonnet-5-6')
     expect(row.repeats).toBe(2)
     expect(row.meanQualityOverall).toBe(2)
     expect(row.taskCompletionRate).toBe(0.5)
@@ -185,7 +191,7 @@ describe('aggregate', () => {
         mechanical: mechanical(),
       }),
       result({
-        cell: cell({ model: 'claude-opus-4-8' }),
+        cell: cell({ model: 'claude-opus-5-6' }),
         scenarioId: 'ci',
         telemetry: telemetry(),
         mechanical: mechanical(),
@@ -194,9 +200,9 @@ describe('aggregate', () => {
     expect(rows).toHaveLength(3)
     // Sorted by scenarioId then arm then model.
     expect(rows.map((r) => `${r.scenarioId}|${r.arm}|${r.model}`)).toEqual([
-      'ci|cospec|claude-opus-4-8',
-      'ci|cospec|claude-sonnet-5',
-      'feat|openspec|claude-sonnet-5',
+      'ci|cospec|claude-opus-5-6',
+      'ci|cospec|claude-sonnet-5-6',
+      'feat|openspec|claude-sonnet-5-6',
     ])
   })
 
@@ -400,6 +406,223 @@ describe('aggregate', () => {
   })
 })
 
+/** One `ci` repeat with this cost (undefined = the cell ended without usage) and outcome. */
+function costed(
+  repeat: number,
+  totalCostUsd: number | undefined,
+  taskCompleted: boolean,
+  overrides: Partial<Cell> = {},
+): CellResult {
+  return result({
+    cell: cell({ repeat, ...overrides }),
+    scenarioId: overrides.scenarioId ?? 'ci',
+    telemetry: telemetry({ totalCostUsd }),
+    mechanical: mechanical({ taskCompleted }),
+  })
+}
+
+function splitRow(line: string): string[] {
+  return line
+    .split('|')
+    .slice(1, -1)
+    .map((c) => c.trim())
+}
+
+/** The cells of the first table row starting with `prefix`, keyed by that table's own header. */
+function tableRow(lines: readonly string[], prefix: string): Record<string, string> {
+  const at = lines.findIndex((l) => l.startsWith(prefix))
+  expect(at).toBeGreaterThan(0)
+  let top = at
+  while (lines[top - 1]?.startsWith('|')) top -= 1
+  const header = splitRow(lines[top]!)
+  const row = splitRow(lines[at]!)
+  expect(splitRow(lines[top + 1]!)).toEqual(header.map(() => '---'))
+  expect(row).toHaveLength(header.length)
+  return Object.fromEntries(header.map((name, i) => [name, row[i]!]))
+}
+
+describe('cost per completed task', () => {
+  test('equals the mean cost when every task completed', () => {
+    const row = aggregate([costed(1, 0.25, true), costed(2, 0.75, true)])[0]!
+    expect(row.costPerCompletedTaskUsd).toBe(0.5)
+    expect(row.costPerCompletedTaskUsd).toBe(row.meanTotalCostUsd)
+    expect(row.unknownCostCells).toBe(0)
+  })
+
+  test('charges failed attempts to the tasks that completed', () => {
+    // 0.5 + 1 + 1.5 = 3 spent, 2 completed.
+    const row = aggregate([costed(1, 0.5, true), costed(2, 1, false), costed(3, 1.5, true)])[0]!
+    expect(row.costPerCompletedTaskUsd).toBe(1.5)
+    expect(row.meanTotalCostUsd).toBe(1)
+  })
+
+  test('is null when no task completed', () => {
+    const row = aggregate([costed(1, 0.5, false), costed(2, 1, false)])[0]!
+    expect(row.costPerCompletedTaskUsd).toBeNull()
+    expect(row.meanTotalCostUsd).toBe(0.75)
+  })
+
+  test('leaves a cell of unknown cost out of the spend and the count, and counts it', () => {
+    const row = aggregate([
+      costed(1, 1, true),
+      costed(2, 2, false),
+      costed(3, undefined, true),
+      costed(4, Number.NaN, false),
+    ])[0]!
+    expect(row.costPerCompletedTaskUsd).toBe(3)
+    expect(row.meanTotalCostUsd).toBe(1.5)
+    expect(row.costSummary?.n).toBe(2)
+    expect(row.unknownCostCells).toBe(2)
+    expect(row.repeats).toBe(4)
+  })
+
+  test('is null, not 0, when no cell has a cost or only a cost-less one completed', () => {
+    const none = aggregate([costed(1, undefined, true)])[0]!
+    expect(none.costPerCompletedTaskUsd).toBeNull()
+    expect(none.meanTotalCostUsd).toBeNull()
+    const mixed = aggregate([costed(1, undefined, true), costed(2, 1, false)])[0]!
+    expect(mixed.costPerCompletedTaskUsd).toBeNull()
+  })
+
+  test('a skipped cell is neither spend nor an unknown cost', () => {
+    const row = aggregate([costed(1, 1, true), { ...costed(2, 5, false), skipped: 'usage limit' }])
+    expect(row[0]!.costPerCompletedTaskUsd).toBe(1)
+    expect(row[0]!.unknownCostCells).toBe(0)
+  })
+
+  test('the arm × model reduction pools spend and completions instead of averaging scenario rows', () => {
+    const row = aggregateByArmModel([
+      costed(1, 1, true),
+      costed(2, 1, true),
+      costed(1, 4, true, { scenarioId: 'feat' }),
+      costed(2, 6, false, { scenarioId: 'feat' }),
+    ])[0]!
+    // 12 spent over 3 completed; the mean of the two scenario rows (1 and 10) would be 5.5.
+    expect(row.costPerCompletedTaskUsd).toBe(4)
+  })
+
+  test('the per-scenario table renders $/task right after cost($), a dash when nothing finished', () => {
+    const lines = renderSummaryBody([
+      costed(1, 1, true),
+      costed(2, 2, false),
+      costed(1, 1, false, { arm: 'openspec' }),
+    ])
+    const cospec = tableRow(lines, '| ci | cospec |')
+    const names = Object.keys(cospec)
+    expect(names.indexOf('$/task‡‡')).toBe(names.indexOf('cost($)††') + 1)
+    expect(cospec['cost($)††']).toBe('1.5000')
+    expect(cospec['$/task‡‡']).toBe('3.0000')
+    expect(tableRow(lines, '| ci | openspec |')['$/task‡‡']).toBe('—')
+  })
+
+  test('the compact arm × model table renders $/task right after cost($)', () => {
+    const lines = renderCompactArmModelMarkdown(
+      aggregateByArmModel([
+        costed(1, 1, true),
+        costed(2, 2, false),
+        costed(1, undefined, true, { arm: 'openspec' }),
+      ]),
+    )
+    const cospec = tableRow(lines, '| cospec |')
+    const names = Object.keys(cospec)
+    expect(names.indexOf('$/task‡‡')).toBe(names.indexOf('cost($)††') + 1)
+    expect(cospec['$/task‡‡']).toBe('3.0000')
+    const openspec = tableRow(lines, '| openspec |')
+    expect(openspec['cost($)††']).toBe('—')
+    expect(openspec['$/task‡‡']).toBe('—')
+  })
+
+  test('the legend says what $/task is and what every cost is based on', () => {
+    const text = renderSummaryBody([costed(1, 1, true)]).join('\n')
+    expect(text).toContain('‡‡ $/task = total spend divided by tasks completed')
+    expect(text).toContain('Equal to cost($) when task-done is 100%')
+    expect(text).toContain('API list-price equivalent, not a bill')
+    expect(text).toContain('Codex does not report cache writes')
+    expect(text).toContain('A cell that ended without usage has no cost and is left out of')
+  })
+
+  test('"Cost per task" has one row per model × arm, sorted by model then arm, before "Repeat spread"', () => {
+    const lines = renderSummaryBody([
+      costed(1, 2, true, { arm: 'openspec', model: 'gpt-6-luna' }),
+      costed(1, 1, true, { model: 'gpt-6-luna' }),
+      costed(1, undefined, false, { model: 'gpt-6-luna', scenarioId: 'feat' }),
+      costed(1, 3, false, { model: 'claude-opus-5-6' }),
+    ])
+    const section = lines.slice(
+      lines.indexOf('## Cost per task'),
+      lines.indexOf('## Repeat spread (n>1 only)'),
+    )
+    expect(lines.findIndex((l) => l.startsWith('‡‡ '))).toBeLessThan(
+      lines.indexOf('## Cost per task'),
+    )
+    expect(section.filter((l) => l.startsWith('|'))).toEqual([
+      '| model | arm | n | task-done | no-cost | cost($)†† | $/task‡‡ |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+      '| claude-opus-5-6 | cospec | 1 | 0% | 0 | 3.0000 | — |',
+      '| gpt-6-luna | cospec | 2 | 50% | 1 | 1.0000 | 1.0000 |',
+      '| gpt-6-luna | openspec | 1 | 100% | 0 | 2.0000 | 2.0000 |',
+    ])
+  })
+
+  test('aggregate.json rows carry the figure and the unknown-cost count', async () => {
+    const runDir = makeRunDir()
+    const path = await writeAggregate(
+      runDir,
+      {
+        version: 1,
+        startedAt: '2026-01-01T00:00:00.000Z',
+        judgeEnabled: false,
+        totalCells: 3,
+        ranCells: 3,
+        skippedCells: 0,
+      },
+      [costed(1, 1, true), costed(2, 2, false), costed(3, undefined, false)],
+      NO_SENTINELS,
+    )
+    const { aggregates } = JSON.parse(await Bun.file(path).text())
+    expect(aggregates[0].costPerCompletedTaskUsd).toBe(3)
+    expect(aggregates[0].unknownCostCells).toBe(1)
+  })
+})
+
+describe('renderRunMetaLines', () => {
+  const meta: RunMeta = {
+    version: 1,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    claudeCodeVersion: '2.1.357',
+    judgeEnabled: true,
+    judgeModel: 'deepseek-flash',
+    totalCells: 1,
+    ranCells: 1,
+    skippedCells: 0,
+  }
+
+  test('a report from before the codex and resolved-judge fields renders as it did', () => {
+    expect(renderRunMetaLines(meta)).toEqual([
+      '- run: 2026-01-01T00:00:00.000Z',
+      '- claude code: 2.1.357',
+      '- judge: deepseek-flash',
+      '- cells: 1 ran, 0 skipped, 1 total',
+    ])
+  })
+
+  test('names the codex version and the model that served the judge id', () => {
+    const lines = renderRunMetaLines({
+      ...meta,
+      codexVersion: '0.180.0',
+      judgeResolvedModel: 'DeepSeek-V4.1-Flash-1214',
+    })
+    expect(lines).toContain('- codex: 0.180.0')
+    expect(lines).toContain('- judge: deepseek-flash (served as DeepSeek-V4.1-Flash-1214)')
+  })
+
+  test('says nothing extra when the served model is the configured id', () => {
+    expect(renderRunMetaLines({ ...meta, judgeResolvedModel: 'deepseek-flash' })).toContain(
+      '- judge: deepseek-flash',
+    )
+  })
+})
+
 describe('writeMarkdown', () => {
   const meta: RunMeta = {
     version: 1,
@@ -418,7 +641,7 @@ describe('writeMarkdown', () => {
     const text = await Bun.file(path).text()
     expect(text).toContain('# cospec vs openspec — benchmark summary')
     expect(text).toContain('judge: disabled (no DEEPSEEK_API_KEY)')
-    expect(text).toContain('| ci | cospec | claude-sonnet-5 | 1 |')
+    expect(text).toContain('| ci | cospec | claude-sonnet-5-6 | 1 |')
   })
 
   test('reports "No cells ran" when the result set is empty', async () => {
@@ -432,11 +655,11 @@ describe('writeMarkdown', () => {
     const runDir = makeRunDir()
     const path = await writeMarkdown(
       runDir,
-      { ...meta, judgeEnabled: true, judgeModel: 'deepseek-v4-flash' },
+      { ...meta, judgeEnabled: true, judgeModel: 'deepseek-flash' },
       [],
     )
     const text = await Bun.file(path).text()
-    expect(text).toContain('judge: deepseek-v4-flash')
+    expect(text).toContain('judge: deepseek-flash')
   })
 
   test('the main table header names conformance (not defects) and carries a rubric-caveat legend', async () => {
@@ -554,7 +777,7 @@ describe('writeMarkdown', () => {
     ])
     const text = await Bun.file(path).text()
     expect(text).toContain('## Repeat spread (n>1 only)')
-    expect(text).toContain('| ci | cospec | claude-sonnet-5 | 2 |')
+    expect(text).toContain('| ci | cospec | claude-sonnet-5-6 | 2 |')
     expect(text).toContain('1000/3000')
   })
 
@@ -653,22 +876,22 @@ describe('writeCellDiff / readCellDiff', () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
     const diff = 'diff --git a/x.ts b/x.ts\n+export const n = 1\n'
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', diff, NO_SENTINELS)
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', diff, NO_SENTINELS)
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack).toBe(diff)
   })
 
   test('an empty (whitespace-only) diff is a no-op — nothing is written', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', '   \n', NO_SENTINELS)
-    expect(await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')).toBeUndefined()
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', '   \n', NO_SENTINELS)
+    expect(await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')).toBeUndefined()
   })
 
   test('readCellDiff returns undefined for a missing key', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    expect(await readCellDiff(runDir, 'nope__cospec__claude-sonnet-5__r1')).toBeUndefined()
+    expect(await readCellDiff(runDir, 'nope__cospec__claude-sonnet-5-6__r1')).toBeUndefined()
   })
 
   test('redacts sentinel values in the diff before persisting', async () => {
@@ -676,11 +899,11 @@ describe('writeCellDiff / readCellDiff', () => {
     await ensureRunDir(runDir)
     await writeCellDiff(
       runDir,
-      'ci__cospec__claude-sonnet-5__r1',
+      'ci__cospec__claude-sonnet-5-6__r1',
       '+const ref = "BENCH-SECRET-TOKEN"\n',
       { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
     )
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack).toContain('[REDACTED:ref:ci:BENCH-SECRET-TOKEN]')
     expect(readBack).not.toContain('"BENCH-SECRET-TOKEN"')
   })
@@ -689,8 +912,8 @@ describe('writeCellDiff / readCellDiff', () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
     const huge = `+${'x'.repeat(300_000)}\n`
-    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1', huge, NO_SENTINELS)
-    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5__r1')
+    await writeCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1', huge, NO_SENTINELS)
+    const readBack = await readCellDiff(runDir, 'ci__cospec__claude-sonnet-5-6__r1')
     expect(readBack!.length).toBeLessThan(huge.length)
     expect(readBack).toContain('[... diff truncated for report ...]')
   })
@@ -700,7 +923,12 @@ describe('writeArtifactSnapshot', () => {
   test('is a no-op when snapshot is undefined (no change was ever produced)', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeArtifactSnapshot(runDir, 'ci__cospec__claude-sonnet-5__r1', undefined, NO_SENTINELS)
+    await writeArtifactSnapshot(
+      runDir,
+      'ci__cospec__claude-sonnet-5-6__r1',
+      undefined,
+      NO_SENTINELS,
+    )
     const { readdir } = await import('node:fs/promises')
     await expect(readdir(join(runDir, 'snapshots')).catch(() => [])).resolves.toEqual([])
   })
@@ -708,9 +936,14 @@ describe('writeArtifactSnapshot', () => {
   test('writes slug, resolved dir, and files to snapshots/<key>.json', async () => {
     const runDir = makeRunDir()
     await ensureRunDir(runDir)
-    await writeArtifactSnapshot(runDir, 'ci__cospec__claude-sonnet-5__r1', snapshot(), NO_SENTINELS)
+    await writeArtifactSnapshot(
+      runDir,
+      'ci__cospec__claude-sonnet-5-6__r1',
+      snapshot(),
+      NO_SENTINELS,
+    )
     const parsed = JSON.parse(
-      await Bun.file(join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5__r1.json')).text(),
+      await Bun.file(join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5-6__r1.json')).text(),
     )
     expect(parsed).toEqual({
       slug: 'add-widget',
@@ -725,12 +958,12 @@ describe('writeArtifactSnapshot', () => {
     await ensureRunDir(runDir)
     await writeArtifactSnapshot(
       runDir,
-      'ci__cospec__claude-sonnet-5__r1',
+      'ci__cospec__claude-sonnet-5-6__r1',
       snapshot({ files: { 'proposal.md': 'ref BENCH-SECRET-TOKEN appears here\n' } }),
       { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
     )
     const text = await Bun.file(
-      join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5__r1.json'),
+      join(runDir, 'snapshots', 'ci__cospec__claude-sonnet-5-6__r1.json'),
     ).text()
     // The raw ref is gone from its original spot; only the substitution
     // marker remains there (which, by construction here, embeds the label —
@@ -747,7 +980,7 @@ describe('writeArtifactSnapshot', () => {
     await expect(
       writeArtifactSnapshot(
         runDir,
-        'ci__cospec__claude-sonnet-5__r1',
+        'ci__cospec__claude-sonnet-5-6__r1',
         snapshot({ slug: 'BENCH-SECRET-TOKEN' }),
         { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' },
       ),
@@ -862,6 +1095,53 @@ describe('writeCellsJsonl — the --judge-report row-update path', () => {
     await expect(
       writeCellsJsonl(runDir, [leaking], { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' }),
     ).rejects.toThrow(/redaction self-check failed/)
+  })
+})
+
+describe('readPastReport / rewritePastReport: the --review-report path', () => {
+  const meta: RunMeta = {
+    version: 1,
+    startedAt: '2026-07-04T00:00:00.000Z',
+    judgeEnabled: false,
+    totalCells: 1,
+    ranCells: 0,
+    skippedCells: 1,
+  }
+  const scored = () => result({ telemetry: telemetry(), mechanical: mechanical() })
+  const skipped = result({ skipped: 'infra: usage_limit' })
+
+  test('review counts reach cells.jsonl, one row per cell, so a later rebuild keeps them', async () => {
+    const runDir = makeRunDir()
+    // An interrupted resume: the newer row is in cells.jsonl only.
+    await writeAggregate(runDir, meta, [skipped], NO_SENTINELS)
+    await appendCellResult(runDir, skipped, NO_SENTINELS)
+    await appendCellResult(runDir, scored(), NO_SENTINELS)
+
+    const report = await readPastReport(runDir)
+    expect(report.cells).toEqual([scored()])
+    expect(report.meta).toEqual({ ...meta, ranCells: 1, skippedCells: 0 })
+
+    report.cells[0]!.mechanical!.reviewDefects = { found: 2, confirmed: 1 }
+    await rewritePastReport(runDir, report, NO_SENTINELS)
+
+    expect(await readCellsJsonl(runDir)).toEqual(report.cells)
+    const aggregateJson = await Bun.file(join(runDir, 'aggregate.json')).json()
+    expect(aggregateJson.cells).toEqual(report.cells)
+    expect(await Bun.file(join(runDir, 'summary.md')).exists()).toBe(true)
+  })
+
+  test('a dir with only aggregate.json is read from it and gains no cells.jsonl', async () => {
+    const runDir = makeRunDir()
+    await writeAggregate(runDir, meta, [scored()], NO_SENTINELS)
+
+    const report = await readPastReport(runDir)
+    expect(report).toEqual({ meta, cells: [scored()], hasCellsJsonl: false })
+
+    report.cells[0]!.mechanical!.reviewDefects = { found: 2, confirmed: 1 }
+    await rewritePastReport(runDir, report, NO_SENTINELS)
+
+    expect(await Bun.file(join(runDir, 'cells.jsonl')).exists()).toBe(false)
+    expect((await readPastReport(runDir)).cells).toEqual(report.cells)
   })
 })
 

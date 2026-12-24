@@ -1,0 +1,4 @@
+schema: test
+created: 2026-12-23
+skip_specs: true
+x-cospec-schema-version: 2

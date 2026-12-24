@@ -18,13 +18,21 @@ export function scenarioSentinels(): Record<string, string> {
   return out
 }
 
+/** Every credential a run may hold in its environment, by the name its redaction mark carries. */
+const KEY_VARIABLES = {
+  deepseekKey: 'DEEPSEEK_API_KEY',
+  anthropicKey: 'ANTHROPIC_API_KEY',
+  openaiKey: 'OPENAI_API_KEY',
+  codexKey: 'CODEX_API_KEY',
+  codexAccessToken: 'CODEX_ACCESS_TOKEN',
+} as const
+
 /** Sentinels for the redaction guard: fixture refs plus any API keys in the env. */
 export function buildSentinels(): Sentinels {
-  const deepseekKey = process.env['DEEPSEEK_API_KEY']
-  const anthropicKey = process.env['ANTHROPIC_API_KEY']
-  return {
-    ...scenarioSentinels(),
-    ...(deepseekKey !== undefined && deepseekKey.length > 0 ? { deepseekKey } : {}),
-    ...(anthropicKey !== undefined && anthropicKey.length > 0 ? { anthropicKey } : {}),
+  const out: Record<string, string> = scenarioSentinels()
+  for (const [name, variable] of Object.entries(KEY_VARIABLES)) {
+    const value = process.env[variable]
+    if (value !== undefined && value.length > 0) out[name] = value
   }
+  return out
 }

@@ -1,13 +1,16 @@
 // Bench harness entry point — `mise run bench` / `mise run bench:smoke`.
 //
 // Expands the (scenario × arm × model × repeat) matrix, runs each cell in an
-// isolated hermetic sandbox through real headless Claude Code (Agent SDK), scores
-// mechanical metrics and an optional DeepSeek quality judge, and writes a
-// gitignored report (JSONL + aggregate JSON + markdown table). Advisory only: it
-// ALWAYS exits 0 and is never part of `mise run check`. Auth is inherited from
-// the process env (session via CLAUDE_CONFIG_DIR; ANTHROPIC_API_KEY wins if set);
-// a cell whose agent cannot authenticate is skipped gracefully.
+// isolated hermetic sandbox through the model's own coding agent (Claude Code via
+// the Agent SDK, or the Codex CLI), scores mechanical metrics and an optional
+// DeepSeek quality judge, and writes a gitignored report (JSONL + aggregate JSON +
+// markdown table). Advisory only: a run ALWAYS exits 0 (a malformed invocation
+// exits 2) and is never part of `mise run check`. Auth is inherited from the
+// process env: CLAUDE_CONFIG_DIR names the Claude account (ANTHROPIC_API_KEY wins
+// if set) and CODEX_HOME the Codex one, which has no default. A cell that fails
+// for the account, the service or the setup is recorded as skipped, not scored.
 
+import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,9 +21,18 @@ import {
   judgeArtifacts,
   type JudgeConfig,
   judgeInputFromArtifactFiles,
+  withListedModel,
 } from './judge.ts'
-import { type Cell, cellKey, expandMatrix, type MatrixFilters, parseArgs } from './matrix.ts'
+import {
+  type Cell,
+  cellKey,
+  expandMatrix,
+  type MatrixFilters,
+  MODEL_HARNESS,
+  parseArgs,
+} from './matrix.ts'
 import { resolveChange, scoreMechanical, snapshotChangeArtifacts } from './mechanical.ts'
+import { formatCellStatus, runHarnessPools } from './pool.ts'
 import { publishFromReportDir, publishResults } from './publish.ts'
 import { redactText, type Sentinels } from './redact.ts'
 import {
@@ -28,8 +40,11 @@ import {
   type CellResult,
   ensureRunDir,
   isStaleSchema,
+  type PastReport,
   readCellDiff,
   readCellsJsonl,
+  readPastReport,
+  rewritePastReport,
   type RunMeta,
   writeAggregate,
   writeArtifactSnapshot,
@@ -37,8 +52,15 @@ import {
   writeCellsJsonl,
   writeMarkdown,
 } from './report.ts'
-import { needsJudgeBackfill, needsReviewBackfill, partitionResumeCells } from './resume.ts'
-import { defaultReviewRunner, reviewDiff } from './review.ts'
+import {
+  countCells,
+  dedupeResults,
+  needsJudgeBackfill,
+  needsReviewBackfill,
+  partitionResumeCells,
+  skipReason,
+} from './resume.ts'
+import { defaultReviewRunner, hasReviewableDiff, reviewDiff } from './review.ts'
 import { captureSandboxDiff, createArmSandbox, teardown } from './sandbox.ts'
 import { buildSentinels } from './sentinels.ts'
 
@@ -48,6 +70,18 @@ const SCENARIOS_DIR = join(HERE, '..', 'scenarios')
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/** The judge the environment configures, or undefined without a key. */
+async function judgeFromEnv(): Promise<JudgeConfig | undefined> {
+  const apiKey = process.env['DEEPSEEK_API_KEY']
+  if (apiKey === undefined || apiKey.trim().length === 0) return undefined
+  return withListedModel({
+    apiKey,
+    baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
+    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
+    samples: 3,
+  })
 }
 
 /** Run one cell end-to-end: sandbox → agent → diff capture → mechanical → judge → teardown. */
@@ -65,10 +99,15 @@ async function runCell(
   const base: CellResult = { cell, scenarioId: scenario.id }
   const fixtureAbsDir = join(SCENARIOS_DIR, scenario.fixtureDir)
 
-  let sandboxDir: string | undefined
+  let sandboxRoot: string | undefined
   try {
-    const sandbox = await createArmSandbox(REPO_ROOT, fixtureAbsDir, cell.arm)
-    sandboxDir = sandbox.dir
+    const sandbox = await createArmSandbox(
+      REPO_ROOT,
+      fixtureAbsDir,
+      cell.arm,
+      MODEL_HARNESS[cell.model],
+    )
+    sandboxRoot = sandbox.root
 
     const telemetry: AgentTelemetry = await runAgent({
       sandboxDir: sandbox.dir,
@@ -76,25 +115,26 @@ async function runCell(
       model: cell.model,
       prompt: scenario.prompt,
       maxTurns: scenario.maxTurns,
+      binDir: sandbox.binDir,
+      homeDir: sandbox.homeDir,
     })
     base.telemetry = telemetry
 
-    // A crash with no result message almost always means auth is unavailable —
-    // skip gracefully rather than reporting a zeroed cell as if it ran.
-    if (telemetry.crashed !== undefined && telemetry.resultSubtype === undefined) {
-      return { ...base, skipped: `agent did not start (${telemetry.crashed})` }
-    }
+    // Not a result, so nothing here may be scored; `--resume` runs the cell again.
+    // The telemetry stays on the row: the pool's breaker reads its `infraFailure`.
+    const skipped = skipReason(telemetry)
+    if (skipped !== undefined) return { ...base, skipped }
 
     // Capture + persist the code diff BEFORE mechanical scoring seeds
     // `hidden-tests/` into the sandbox, so the snapshot is purely the agent's
     // change. Redacted on disk; the same redacted text feeds any review.
-    const rawDiff = await captureSandboxDiff(sandbox.dir)
+    const rawDiff = await captureSandboxDiff(sandbox)
     const diff = redactText(rawDiff, sentinels)
     await writeCellDiff(runDir, cellKey(cell), rawDiff, sentinels)
 
     base.mechanical = await scoreMechanical(REPO_ROOT, sandbox.dir, cell.arm, scenario)
 
-    if (review) {
+    if (review && hasReviewableDiff(diff)) {
       try {
         base.mechanical.reviewDefects = await reviewDiff({
           diff,
@@ -125,48 +165,40 @@ async function runCell(
       const judged = await judgeArtifacts(judge, text)
       base.quality = judged.quality
       if (judged.error !== undefined) base.judgeError = judged.error
+      if (judged.resolvedModel !== undefined) base.judgeResolvedModel = judged.resolvedModel
     } else {
       base.quality = null
     }
 
     return base
   } catch (err) {
-    return { ...base, skipped: `cell error: ${err instanceof Error ? err.message : String(err)}` }
+    return { ...base, skipped: `cell error: ${errMessage(err)}` }
   } finally {
-    if (sandboxDir !== undefined) {
-      await teardown({ dir: sandboxDir, arm: cell.arm })
+    if (sandboxRoot !== undefined) {
+      await teardown({ root: sandboxRoot })
     }
   }
 }
 
-/** Run cells through a bounded worker pool, preserving completion order. */
-async function runPool(
-  cells: readonly Cell[],
-  concurrency: number,
-  runOne: (cell: Cell, index: number) => Promise<void>,
-): Promise<void> {
-  let next = 0
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next
-      next += 1
-      const cell = cells[index]
-      if (cell === undefined) return
-      await runOne(cell, index)
-    }
+/**
+ * Remove what an earlier attempt at a cell persisted. The snapshot writers write
+ * nothing for an empty diff or a missing change, so a second attempt would
+ * otherwise leave the first one's files for a later review or judge backfill.
+ */
+async function removeCellSnapshots(runDir: string, cell: Cell): Promise<void> {
+  for (const ext of ['diff', 'json']) {
+    await rm(join(runDir, 'snapshots', `${cellKey(cell)}.${ext}`), { force: true })
   }
-  const workers = Array.from({ length: Math.min(concurrency, cells.length) }, () => worker())
-  await Promise.all(workers)
 }
 
 /**
  * Standalone `--review-report <dir>` mode: review every cell of a PAST run from
  * its persisted, redacted diffs (`snapshots/<cellKey>.diff`) without re-running
  * any benchmark agent, attach the confirmed-defect counts to each cell's
- * mechanical metrics, and rewrite that run's `aggregate.json` + `summary.md` in
- * place. A cell with no persisted diff (skipped, or a run predating diff
- * capture) is left untouched. Always returns 0 — this is advisory, like the run
- * itself.
+ * mechanical metrics, and rewrite that run's `cells.jsonl` (when it has one),
+ * `aggregate.json` and `summary.md` in place. A cell with no persisted diff
+ * (skipped, no code change, or a run predating diff capture) is left untouched.
+ * Always returns 0 — this is advisory, like the run itself.
  */
 async function reviewPastRun(runDir: string): Promise<number> {
   const aggregatePath = join(runDir, 'aggregate.json')
@@ -174,7 +206,13 @@ async function reviewPastRun(runDir: string): Promise<number> {
     console.error(`bench — no aggregate.json under ${runDir}`)
     return 2
   }
-  const report = (await Bun.file(aggregatePath).json()) as { meta: RunMeta; cells: CellResult[] }
+  let report: PastReport
+  try {
+    report = await readPastReport(runDir)
+  } catch (err) {
+    console.error(`bench — ${errMessage(err)}`)
+    return 2
+  }
   const sentinels = buildSentinels()
 
   let reviewed = 0
@@ -182,7 +220,7 @@ async function reviewPastRun(runDir: string): Promise<number> {
     if (cell.skipped !== undefined || cell.mechanical === undefined) continue
     const key = cellKey(cell.cell)
     const diff = await readCellDiff(runDir, key)
-    if (diff === undefined) continue
+    if (!hasReviewableDiff(diff)) continue
     const scenario = scenarioById(cell.cell.scenarioId)
     if (scenario === undefined) continue
     try {
@@ -200,9 +238,8 @@ async function reviewPastRun(runDir: string): Promise<number> {
     }
   }
 
-  await writeAggregate(runDir, report.meta, report.cells, sentinels)
-  const markdownPath = await writeMarkdown(runDir, report.meta, report.cells)
-  console.log(`bench — reviewed ${reviewed} cell(s); rewrote ${aggregatePath} and ${markdownPath}`)
+  const written = await rewritePastReport(runDir, report, sentinels)
+  console.log(`bench — reviewed ${reviewed} cell(s); rewrote ${written.join(', ')}`)
   return 0
 }
 
@@ -233,25 +270,21 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
   }
   const meta = ((await Bun.file(aggregatePath).json()) as { meta: RunMeta }).meta
 
-  const deepseekKey = process.env['DEEPSEEK_API_KEY']
-  if (deepseekKey === undefined || deepseekKey.trim().length === 0) {
+  const judge = await judgeFromEnv()
+  if (judge === undefined) {
     console.error('bench — DEEPSEEK_API_KEY not set; --judge-report has nothing to score with.')
     return 2
-  }
-  const judge: JudgeConfig = {
-    apiKey: deepseekKey,
-    baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-v4-flash',
-    samples: 3,
   }
 
   let results: CellResult[]
   try {
-    results = await readCellsJsonl(runDir)
+    results = dedupeResults(await readCellsJsonl(runDir))
   } catch (err) {
     console.error(`bench — ${errMessage(err)}`)
     return 2
   }
+  // A resume that was interrupted leaves rows newer than the counts in aggregate.json.
+  Object.assign(meta, countCells(results))
   const sentinels = buildSentinels()
 
   let scored = 0
@@ -281,6 +314,8 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
     r.quality = judged.quality
     if (judged.error !== undefined) r.judgeError = judged.error
     else delete r.judgeError
+    if (judged.resolvedModel !== undefined) r.judgeResolvedModel = judged.resolvedModel
+    else delete r.judgeResolvedModel
     if (judged.quality !== null) {
       scored += 1
       console.log(`  judged ${key} — overall ${judged.quality.overall.toFixed(2)}`)
@@ -289,6 +324,13 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
       console.log(`  judged ${key} — still null (${judged.error ?? 'nothing to judge'})`)
     }
   }
+
+  // A run whose judge was off now has scores, so its report must name what gave them.
+  if (scored > 0 && !meta.judgeEnabled) {
+    meta.judgeEnabled = true
+    meta.judgeModel = judge.model
+  }
+  meta.judgeResolvedModel = results.map((r) => r.judgeResolvedModel).find((v) => v !== undefined)
 
   await writeCellsJsonl(runDir, results, sentinels)
   await writeAggregate(runDir, meta, results, sentinels)
@@ -300,13 +342,6 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
   return 0
 }
 
-/**
- * Standalone `--publish-from <dir>` mode: re-render the committed publish
- * artifacts (`packages/bench/RESULTS.md`, the README managed block) from an
- * EXISTING report dir's `aggregate.json`, with no agent re-run — works with
- * the merged-report layout produced by hand-merging several runs' cells
- * together (e.g. `packages/bench/reports/2026-07-16-full-run-merged/`).
- */
 /**
  * `--resume`'s inline-review backfill: for every already-complete cell that
  * has no `reviewDefects` yet (mechanical scored, but review was off or failed
@@ -322,7 +357,7 @@ async function backfillReview(runDir: string, existing: readonly CellResult[]): 
     if (!needsReviewBackfill(r) || r.mechanical === undefined) continue
     const key = cellKey(r.cell)
     const diff = await readCellDiff(runDir, key)
-    if (diff === undefined) continue
+    if (!hasReviewableDiff(diff)) continue
     const scenario = scenarioById(r.cell.scenarioId)
     if (scenario === undefined) continue
     try {
@@ -342,6 +377,13 @@ async function backfillReview(runDir: string, existing: readonly CellResult[]): 
   return backfilled
 }
 
+/**
+ * Standalone `--publish-from <dir>` mode: re-render the committed publish
+ * artifacts (`packages/bench/RESULTS.md`, the README managed block) from an
+ * EXISTING report dir's `aggregate.json`, with no agent re-run — works with
+ * the merged-report layout produced by hand-merging several runs' cells
+ * together (e.g. `packages/bench/reports/2026-07-16-full-run-merged/`).
+ */
 async function publishPastRun(runDir: string): Promise<number> {
   try {
     const { resultsPath, readmePath } = await publishFromReportDir({ repoRoot: REPO_ROOT, runDir })
@@ -383,8 +425,8 @@ async function main(): Promise<number> {
     }
   }
 
-  const cells = expandMatrix(availableIds, filters)
-  if (cells.length === 0) {
+  const requestedCells = expandMatrix(availableIds, filters)
+  if (requestedCells.length === 0) {
     console.log('bench — no cells to run (check --scenario/--arm/--model filters).')
     return 0
   }
@@ -392,7 +434,7 @@ async function main(): Promise<number> {
   // `--resume`: reuse an existing report dir instead of minting a new one.
   // Its `cells.jsonl` is the live source of already-complete cells — an
   // interrupted run has no `aggregate.json` yet, since that is only written
-  // once at the very end of a full run.
+  // once at the very end of a full run. A skipped row is not a complete cell.
   let runDir: string
   let existingResults: CellResult[] = []
   if (filters.resume !== undefined) {
@@ -410,17 +452,21 @@ async function main(): Promise<number> {
       )
       return 2
     }
+    existingResults = dedupeResults(existingResults)
   } else {
     const startedAt = new Date().toISOString()
     runDir = join(REPO_ROOT, 'packages', 'bench', 'reports', startedAt.replace(/[:.]/g, '-'))
     await ensureRunDir(runDir)
   }
 
-  const { toRun: cellsToRun, skipped: skippedCells } = partitionResumeCells(cells, existingResults)
+  const { toRun: cellsToRun, alreadyComplete } = partitionResumeCells(
+    requestedCells,
+    existingResults,
+  )
   if (filters.resume !== undefined) {
     console.log(
-      `bench — resuming ${runDir}: skipped ${skippedCells.length} already-complete cell(s); ` +
-        `${cellsToRun.length} to run`,
+      `bench — resuming ${runDir}: ${alreadyComplete.length} cell(s) already complete; ` +
+        `${cellsToRun.length} missing or skipped, to run`,
     )
     if (filters.review) {
       const backfilled = await backfillReview(runDir, existingResults)
@@ -430,16 +476,8 @@ async function main(): Promise<number> {
     }
   }
 
-  const deepseekKey = process.env['DEEPSEEK_API_KEY']
-  const judgeEnabled = deepseekKey !== undefined && deepseekKey.trim().length > 0
-  const judge: JudgeConfig | undefined = judgeEnabled
-    ? {
-        apiKey: deepseekKey,
-        baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-        model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-v4-flash',
-        samples: 3,
-      }
-    : undefined
+  const judge = await judgeFromEnv()
+  const judgeEnabled = judge !== undefined
   if (!judgeEnabled) {
     console.log('bench — DEEPSEEK_API_KEY not set; quality judging disabled (quality: null).')
   }
@@ -448,38 +486,50 @@ async function main(): Promise<number> {
   const startedAt = new Date().toISOString()
 
   console.log(
-    `bench — ${cellsToRun.length} cell(s) to run, concurrency ${filters.concurrency}; report ${runDir}`,
+    `bench — ${cellsToRun.length} cell(s) to run, concurrency ${filters.concurrency} per harness; report ${runDir}`,
   )
 
-  const freshResults: CellResult[] = Array.from({ length: cellsToRun.length })
-  await runPool(cellsToRun, filters.concurrency, async (cell, index) => {
-    const result = await runCell(cell, judge, sentinels, runDir, filters.review)
-    freshResults[index] = result
-    await appendCellResult(runDir, result, sentinels)
-    const status =
-      result.skipped !== undefined
-        ? `SKIP (${result.skipped})`
-        : `done (${result.telemetry?.resultSubtype ?? 'no-result'})`
-    console.log(`  [${index + 1}/${cellsToRun.length}] ${cellKey(cell)} — ${status}`)
+  const freshResults = await runHarnessPools({
+    cells: cellsToRun,
+    concurrency: filters.concurrency,
+    runOne: async (cell) => {
+      if (filters.resume !== undefined) await removeCellSnapshots(runDir, cell)
+      return runCell(cell, judge, sentinels, runDir, filters.review)
+    },
+    onResult: async (result, index) => {
+      await appendCellResult(runDir, result, sentinels)
+      console.log(`  [${index + 1}/${cellsToRun.length}] ${formatCellStatus(result)}`)
+    },
+    onBreakerOpen: (harness, remaining) => {
+      console.warn(
+        `bench — ${harness} usage limit reached: ${remaining} queued ${harness} cell(s) will not be ` +
+          `attempted; once it resets, continue with --resume ${runDir} and the same flags`,
+      )
+    },
   })
 
   // The FULL set — pre-existing (resumed) rows plus this invocation's fresh
   // ones — is what aggregate.json/summary.md (and --publish) are rendered
   // from, so a resumed run's report always reads as one complete matrix.
-  const results = [...existingResults, ...freshResults]
+  const results = dedupeResults([...existingResults, ...freshResults])
+  if (filters.resume !== undefined) await writeCellsJsonl(runDir, results, sentinels)
   const ran = results.filter((r) => r.skipped === undefined)
   const claudeCodeVersion = ran
     .map((r) => r.telemetry?.claudeCodeVersion)
     .find((v) => v !== undefined)
+  const codexVersion = ran.map((r) => r.telemetry?.codexVersion).find((v) => v !== undefined)
+  const judgeResolvedModel = results.map((r) => r.judgeResolvedModel).find((v) => v !== undefined)
   const meta: RunMeta = {
     version: 1,
     startedAt,
     claudeCodeVersion,
+    codexVersion,
     judgeModel: judge?.model,
+    judgeResolvedModel,
     judgeEnabled,
-    totalCells: cells.length,
-    ranCells: ran.length,
-    skippedCells: cells.length - ran.length,
+    // Counted from the rows, not the request: a resume with narrower flags than
+    // the original run still reports the original's other cells.
+    ...countCells(results),
   }
 
   const aggregatePath = await writeAggregate(runDir, meta, results, sentinels)

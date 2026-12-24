@@ -3,7 +3,7 @@
     "version": 1,
     "startedAt": "2026-07-17T00:00:00.000Z",
     "claudeCodeVersion": "2.1.211",
-    "judgeModel": "deepseek-v4-flash",
+    "judgeModel": "deepseek-flash",
     "judgeEnabled": true,
     "totalCells": 2,
     "ranCells": 2,
@@ -14,14 +14,14 @@
       "cell": {
         "scenarioId": "ci",
         "arm": "cospec",
-        "model": "claude-sonnet-5",
+        "model": "claude-sonnet-5-6",
         "repeat": 1
       },
       "scenarioId": "ci",
       "telemetry": {
         "isError": false,
         "claudeCodeVersion": "2.1.211",
-        "resolvedModel": "claude-sonnet-5",
+        "resolvedModel": "claude-sonnet-5-6",
         "resultSubtype": "success",
         "durationMs": 100000,
         "durationApiMs": 90000,
@@ -57,14 +57,14 @@
       "cell": {
         "scenarioId": "ci",
         "arm": "openspec",
-        "model": "claude-sonnet-5",
+        "model": "claude-sonnet-5-6",
         "repeat": 1
       },
       "scenarioId": "ci",
       "telemetry": {
         "isError": false,
         "claudeCodeVersion": "2.1.211",
-        "resolvedModel": "claude-sonnet-5",
+        "resolvedModel": "claude-sonnet-5-6",
         "resultSubtype": "success",
         "durationMs": 120000,
         "durationApiMs": 110000,

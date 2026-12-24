@@ -39,7 +39,41 @@ export interface JudgeConfig {
   model: string
   /** k — number of samples to average (DESIGN: 3). */
   samples: number
+  /** What `/models` lists behind `model` (see `withListedModel`). */
+  listedModel?: string
   fetchImpl?: typeof fetch
+}
+
+/**
+ * The name and snapshot DeepSeek's `/models` gives for a model id, such as
+ * "DeepSeek-V4.1-Flash 1214", or undefined when the list does not say. The
+ * snapshot is display metadata, so any part of it may be missing.
+ */
+export function listedModelName(body: unknown, model: string): string | undefined {
+  const { data } = (body ?? {}) as { data?: unknown }
+  if (!Array.isArray(data)) return undefined
+  const entry = data.find((row: { id?: unknown } | null) => row?.id === model) as
+    | {
+        name?: unknown
+        client_metadata?: Record<string, { badge?: { text?: unknown } } | undefined>
+      }
+    | undefined
+  if (typeof entry?.name !== 'string' || entry.name === '') return undefined
+  const snapshot = entry.client_metadata?.['deepseek-harness']?.badge?.text
+  return typeof snapshot === 'string' && snapshot !== '' ? `${entry.name} ${snapshot}` : entry.name
+}
+
+/**
+ * Add what the judge's id stands for right now. A completion names the floating
+ * id itself as its model, so only the model list tells which release answered.
+ * A list that cannot be read leaves the config as it was: it is provenance, and
+ * no reason to stop a run.
+ */
+export async function withListedModel(config: JudgeConfig): Promise<JudgeConfig> {
+  const answer = await request(config, '/models', { method: 'GET' })
+  if (answer === undefined || !answer.res.ok) return config
+  const listedModel = listedModelName(parseJson(answer.text), config.model)
+  return listedModel === undefined ? config : { ...config, listedModel }
 }
 
 const AXES = [
@@ -246,38 +280,90 @@ function parseSample(raw: string): Record<Axis, number> | undefined {
  * scored `quality: null` on all 44 cells with no diagnostic anywhere — see
  * `judgeArtifacts`'s doc comment).
  */
-type SampleOutcome = { ok: true; scores: Record<Axis, number> } | { ok: false; reason: string }
+type SampleOutcome = (
+  | { ok: true; scores: Record<Axis, number> }
+  | { ok: false; reason: string }
+) & {
+  /** What served the sample (see `JudgeResult.resolvedModel`). */
+  resolvedModel?: string
+}
+
+/** One authorized API call, or undefined when the connection failed. */
+async function request(
+  config: JudgeConfig,
+  path: string,
+  init: { method: string; body?: string },
+): Promise<{ res: Response; text: string } | undefined> {
+  const fetchImpl = config.fetchImpl ?? fetch
+  try {
+    const res = await fetchImpl(`${config.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        'content-type': 'application/json',
+      },
+    })
+    return { res, text: await res.text() }
+  } catch {
+    // Everything this block does is network I/O, and the error's text can carry
+    // the URL, so only the fact of it is passed on.
+    return undefined
+  }
+}
+
+/** The parsed body, or undefined when it is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return undefined
+  }
+}
 
 async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
-  const fetchImpl = config.fetchImpl ?? fetch
-  const res = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+  const answer = await request(config, '/chat/completions', {
     method: 'POST',
-    headers: {
-      authorization: `Bearer ${config.apiKey}`,
-      'content-type': 'application/json',
-    },
     body: JSON.stringify({
       model: config.model,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: `Artifacts under review:\n\n${artifactText}` },
       ],
+      // On by default, where it ignores `temperature` and spends the token ceiling
+      // below before any verdict, on long artifacts most often. The prompt asks
+      // for the reasoning itself.
+      thinking: { type: 'disabled' },
       temperature: 0,
       max_tokens: MAX_TOKENS_PER_SAMPLE,
     }),
   })
-  if (!res.ok) return { ok: false, reason: `http ${res.status}` }
-  const body = (await res.json()) as {
-    choices?: { message?: { content?: string }; finish_reason?: string }[]
-  }
+  if (answer === undefined) return { ok: false, reason: 'connection failed' }
+  if (!answer.res.ok) return { ok: false, reason: `http ${answer.res.status}` }
+  const body = parseJson(answer.text) as
+    | {
+        model?: unknown
+        choices?: { message?: { content?: string }; finish_reason?: string }[]
+      }
+    | null
+    | undefined
+  if (body === undefined || body === null) return { ok: false, reason: 'not json' }
+  const named =
+    typeof body.model === 'string' && body.model.trim().length > 0 ? body.model.trim() : undefined
+  // A reply that names the requested id says nothing the request did not.
+  const resolvedModel = named === config.model ? (config.listedModel ?? named) : named
   const choice = body.choices?.[0]
   // Hit the max_tokens ceiling before finishing reasoning + verdict — the tail
   // is a truncated fragment, not a parseable (or trustworthy) JSON object.
-  if (choice?.finish_reason === 'length') return { ok: false, reason: 'finish_reason:length' }
+  if (choice?.finish_reason === 'length') {
+    return { ok: false, reason: 'finish_reason:length', resolvedModel }
+  }
   const content = choice?.message?.content
-  if (typeof content !== 'string') return { ok: false, reason: 'no-content' }
+  if (typeof content !== 'string') return { ok: false, reason: 'no-content', resolvedModel }
   const parsed = parseSample(content)
-  return parsed === undefined ? { ok: false, reason: 'parse_failed' } : { ok: true, scores: parsed }
+  return parsed === undefined
+    ? { ok: false, reason: 'parse_failed', resolvedModel }
+    : { ok: true, scores: parsed, resolvedModel }
 }
 
 export interface JudgeResult {
@@ -290,6 +376,12 @@ export interface JudgeResult {
    * Never contains the API key, a raw completion, or artifact text.
    */
   error?: string
+  /**
+   * The model that served the request, from the first sample whose reply named
+   * one: that name, or `JudgeConfig.listedModel` when the reply only repeats the
+   * id it was sent. Nothing else is taken from the response envelope.
+   */
+  resolvedModel?: string
 }
 
 function summarizeFailures(reasons: readonly string[]): string {
@@ -318,13 +410,15 @@ export async function judgeArtifacts(
 
   const samples: Record<Axis, number>[] = []
   const failures: string[] = []
+  let resolvedModel: string | undefined
   for (let i = 0; i < config.samples; i += 1) {
     const outcome = await oneSample(config, artifactText)
+    resolvedModel ??= outcome.resolvedModel
     if (outcome.ok) samples.push(outcome.scores)
     else failures.push(outcome.reason)
   }
   if (samples.length === 0) {
-    return { quality: null, error: summarizeFailures(failures) }
+    return { quality: null, error: summarizeFailures(failures), resolvedModel }
   }
 
   const mean = (axis: Axis): number => samples.reduce((sum, s) => sum + s[axis], 0) / samples.length
@@ -346,5 +440,6 @@ export async function judgeArtifacts(
       overall,
       samples: samples.length,
     },
+    resolvedModel,
   }
 }

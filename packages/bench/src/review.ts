@@ -25,12 +25,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { query } from '@anthropic-ai/claude-agent-sdk'
-import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { Options, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 
+import { baseAgentEnv } from './driver.ts'
 import type { ReviewDefects } from './mechanical.ts'
 
-/** The reviewer/verifier model — a cheap Haiku, distinct from the arms' models. */
-export const REVIEW_MODEL = 'claude-haiku-4-5-20251001'
+/**
+ * The reviewer/verifier model: one fixed, cheap Claude model for every cell,
+ * whichever model or harness produced the diff. It is also a matrix model, so
+ * the haiku cells are reviewed by the model that wrote them.
+ */
+export const REVIEW_MODEL = 'claude-haiku-5-5'
 /** Reviewer reasoning effort (task spec: high). */
 export const REVIEW_EFFORT = 'high'
 /** Independent reviewer runs per cell (task spec: K=2). */
@@ -176,20 +181,20 @@ function extractJson(raw: string, open: '[' | '{', close: ']' | '}'): string | u
 
 /**
  * Parse a reviewer reply into findings. Tolerant of surrounding prose or code
- * fences (extracts the JSON array); a malformed/absent array yields `[]` (a
- * reviewer that returned nothing usable found nothing, not an error). Entries
+ * fences (extracts the JSON array). `[]` is a reviewer's "no bugs"; a
+ * malformed or absent array is no answer at all, and yields undefined. Entries
  * missing a `title` are dropped; `location`/`explanation` default to ''.
  */
-export function parseFindings(raw: string): ReviewFinding[] {
+export function parseFindings(raw: string): ReviewFinding[] | undefined {
   const json = extractJson(raw, '[', ']')
-  if (json === undefined) return []
+  if (json === undefined) return undefined
   let parsed: unknown
   try {
     parsed = JSON.parse(json)
   } catch {
-    return []
+    return undefined
   }
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(parsed)) return undefined
   const out: ReviewFinding[] = []
   for (const item of parsed) {
     if (typeof item !== 'object' || item === null) continue
@@ -245,20 +250,34 @@ export function dedupeFindings(findings: readonly ReviewFinding[]): ReviewFindin
 }
 
 /**
+ * True when a cell's agent changed code, so there is something to review. Every
+ * review path (inline, `--review-report`, the resume backfill) asks this before
+ * `reviewDiff`; a cell it rejects carries no `reviewDefects`. `undefined` is a
+ * cell with no persisted diff.
+ */
+export function hasReviewableDiff(diff: string | undefined): diff is string {
+  return diff !== undefined && diff.trim().length > 0
+}
+
+/**
  * Review one diff: K reviewer runs → deduped findings (`found`) → a refutation
  * pass per unique finding → `confirmed` = those the verifier could not refute.
- * An empty diff short-circuits to `{found: 0, confirmed: 0}` (nothing was
- * changed, so nothing to review). Every prompt is arm-blind by construction.
+ * Every prompt is arm-blind by construction. Throws when a runner does, or when
+ * a reviewer's reply holds no findings array: a partial review is not reported as
+ * a whole one. Throws on a diff `hasReviewableDiff` rejects, before any runner
+ * call: zero findings there would read as a clean review.
  */
 export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefects> {
   const { diff, taskPrompt, runner } = options
-  if (diff.trim().length === 0) return { found: 0, confirmed: 0 }
+  if (!hasReviewableDiff(diff)) throw new Error('an empty diff has nothing to review')
   const reviewers = options.reviewers ?? DEFAULT_REVIEWERS
 
   const raised: ReviewFinding[] = []
   for (let i = 0; i < reviewers; i += 1) {
     const reply = await runner(buildReviewPrompt(diff, taskPrompt))
-    raised.push(...parseFindings(reply))
+    const findings = parseFindings(reply)
+    if (findings === undefined) throw new Error('a reviewer reply held no findings array')
+    raised.push(...findings)
   }
   const unique = dedupeFindings(raised)
 
@@ -273,13 +292,16 @@ export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefe
 /**
  * Hermetic query options for a reviewer/verifier run: the cheap Haiku, read-only
  * tools, a throwaway empty cwd (nothing sensitive to read), and the same
- * settings-source/MCP lockdown the arms use. The prompt carries the diff inline,
- * so the tools are a belt-and-braces read-only guarantee, not a data source.
+ * MCP lockdown the arms use, with no setting source at all. `tools` is what limits
+ * the tool set (`allowedTools` only pre-approves): a reviewer with a shell could go
+ * and find the sandbox, and with it the arm. The prompt carries the diff inline, so
+ * the tools are not a data source.
  */
-function reviewOptions(cwd: string): Options {
+export function reviewOptions(cwd: string): Options {
   return {
     cwd,
     model: REVIEW_MODEL,
+    tools: REVIEW_TOOLS,
     allowedTools: REVIEW_TOOLS,
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
@@ -290,26 +312,44 @@ function reviewOptions(cwd: string): Options {
     maxTurns: REVIEW_MAX_TURNS,
     maxBudgetUsd: REVIEW_BUDGET_USD,
     executable: 'bun',
-    env: { ...process.env, CLAUDE_CODE_EFFORT_LEVEL: REVIEW_EFFORT },
+    env: { ...baseAgentEnv(process.env, {}), CLAUDE_CODE_EFFORT_LEVEL: REVIEW_EFFORT },
     stderr: () => {},
   }
 }
 
 /**
+ * The reply a finished reviewer or verifier run gave. A run that failed (a login,
+ * a usage limit, its own turn or budget ceiling, an API error, which can arrive
+ * under subtype 'success' with the error as its text) says nothing about the diff,
+ * so it throws and the cell stays unreviewed instead of counting as reviewed and
+ * clean; `--resume --review` or `--review-report` reviews it later.
+ */
+export function reviewReply(result: SDKResultMessage | undefined): string {
+  if (result === undefined) throw new Error('the reviewer gave no result')
+  if (result.subtype === 'success' && !result.is_error && result.result.trim() !== '') {
+    return result.result
+  }
+  throw new Error(`the reviewer gave no usable reply (${result.subtype})`)
+}
+
+/**
  * Production `ReviewRunner`: drive one headless reviewer/verifier via the Agent
  * SDK and return only its final result text. Runs in a fresh empty temp cwd so
- * the read-only tools have nothing of the host repo to read. Returns '' if the
- * run produced no successful result (the caller's parsers treat '' as "no
- * findings" / "refuted", never as a defect).
+ * the read-only tools have nothing of the host repo to read.
  */
 export const defaultReviewRunner: ReviewRunner = async (prompt) => {
   const cwd = await mkdtemp(join(tmpdir(), 'cospec-bench-review-'))
   try {
-    let text = ''
-    for await (const message of query({ prompt, options: reviewOptions(cwd) })) {
-      if (message.type === 'result' && message.subtype === 'success') text = message.result
+    let result: SDKResultMessage | undefined
+    try {
+      for await (const message of query({ prompt, options: reviewOptions(cwd) })) {
+        if (message.type === 'result') result = message
+      }
+    } catch (err) {
+      // The SDK also throws after an error result, which `reviewReply` sorts.
+      if (result === undefined) throw err
     }
-    return text
+    return reviewReply(result)
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }

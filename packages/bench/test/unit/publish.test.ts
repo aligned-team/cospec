@@ -9,6 +9,7 @@ import type { Cell } from '../../src/matrix.ts'
 import type { MechanicalMetrics } from '../../src/mechanical.ts'
 import {
   buildProvenance,
+  collectGitInfo,
   commitUrl,
   type GitInfo,
   parseGitHubRemote,
@@ -20,6 +21,7 @@ import {
   replaceMarkerBlock,
 } from '../../src/publish.ts'
 import type { CellResult, RunMeta } from '../../src/report.ts'
+import { spawnIn } from '../../src/sandbox.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FIXTURES_DIR = join(HERE, '..', 'fixtures')
@@ -43,12 +45,13 @@ function gitInfo(overrides: Partial<GitInfo> = {}): GitInfo {
     repo: 'cospec',
     dirty: false,
     branch: 'main',
+    onMain: true,
     ...overrides,
   }
 }
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function telemetry(overrides: Partial<AgentTelemetry> = {}): AgentTelemetry {
@@ -137,19 +140,19 @@ describe('commitUrl', () => {
 })
 
 describe('renderProvenanceLines (mocked git info)', () => {
-  test('renders commit link, date, claude code, models, cells, judge — no warning on a clean main branch', () => {
+  test('renders commit link, date, claude code, models, cells, judge — no warning on a clean commit of main', () => {
     const provenance = buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, [
-      result({ cell: cell({ model: 'claude-sonnet-5' }) }),
+      result({ cell: cell({ model: 'claude-sonnet-5-6' }) }),
     ])
     const lines = renderProvenanceLines(provenance).join('\n')
     expect(lines).not.toContain('WARNING')
     expect(lines).toContain(
       '[`abcdef123456`](https://github.com/aligned-team/cospec/commit/abcdef1234567890abcdef1234567890abcdef12)',
     )
-    expect(lines).toContain('on branch `main`')
+    expect(lines).toContain(') on `main`')
     expect(lines).toContain('published: 2026-07-17T12:00:00.000Z')
     expect(lines).toContain('claude code: 2.1.211')
-    expect(lines).toContain('claude-sonnet-5/high')
+    expect(lines).toContain('claude-sonnet-5-6/high')
     expect(lines).toContain('cells: 1 ran, 0 skipped, 1 total (repeats=1)')
     expect(lines).toContain('judge: disabled (no DEEPSEEK_API_KEY)')
   })
@@ -164,31 +167,42 @@ describe('renderProvenanceLines (mocked git info)', () => {
     expect(renderProvenanceLines(provenance).join('\n')).toContain('(tag `v0.5.2`)')
   })
 
-  test('emits a WARNING banner when the working tree is dirty', () => {
-    const provenance = buildProvenance(gitInfo({ dirty: true }), '2026-07-17T12:00:00.000Z', META, [
-      result(),
-    ])
-    const lines = renderProvenanceLines(provenance).join('\n')
-    expect(lines).toContain('WARNING')
-    expect(lines).toContain('uncommitted changes')
-    expect(lines).toContain('point-in-time snapshot')
-  })
-
-  test('emits a WARNING banner when the branch is not main', () => {
-    const provenance = buildProvenance(
-      gitInfo({ branch: 'worktree-bench-cospec-vs-openspec' }),
-      '2026-07-17T12:00:00.000Z',
-      META,
-      [result()],
-    )
-    const lines = renderProvenanceLines(provenance).join('\n')
-    expect(lines).toContain('WARNING')
-    expect(lines).toContain('worktree-bench-cospec-vs-openspec')
-  })
+  const DIRTY = 'the working tree had uncommitted changes'
+  const OFF_MAIN = 'the commit was not on `main`'
+  const SKIPPED = '3 of 154 cells were skipped and have no result'
+  test.each([
+    { dirty: false, onMain: true, skipped: 0, reasons: undefined },
+    { dirty: true, onMain: true, skipped: 0, reasons: DIRTY },
+    { dirty: false, onMain: false, skipped: 0, reasons: OFF_MAIN },
+    { dirty: false, onMain: true, skipped: 3, reasons: SKIPPED },
+    { dirty: true, onMain: false, skipped: 0, reasons: `${DIRTY} and ${OFF_MAIN}` },
+    { dirty: true, onMain: false, skipped: 3, reasons: `${DIRTY}, ${OFF_MAIN} and ${SKIPPED}` },
+  ])(
+    'the banner states exactly what is true: dirty=$dirty onMain=$onMain skipped=$skipped',
+    ({ dirty, onMain, skipped, reasons }) => {
+      // The branch is a worktree's in every row: its name alone never causes a warning.
+      const lines = renderProvenanceLines(
+        buildProvenance(
+          gitInfo({ dirty, onMain, branch: 'bench-worktree' }),
+          '2026-07-17T12:00:00.000Z',
+          { ...META, totalCells: 154, ranCells: 154 - skipped, skippedCells: skipped },
+          [result()],
+        ),
+      )
+      const banner = lines.find((l) => l.includes('WARNING'))
+      expect(banner).toBe(
+        reasons === undefined
+          ? undefined
+          : `> **WARNING:** published while ${reasons} — treat this as a point-in-time snapshot, not a release-verified result.`,
+      )
+      const commit = lines.find((l) => l.startsWith('- commit: '))
+      expect(commit).toEndWith(onMain ? ' on `main`' : ' on branch `bench-worktree`')
+    },
+  )
 
   test('still publishes (renders normally) even with the warning present — the caller decides, this never throws', () => {
     const provenance = buildProvenance(
-      gitInfo({ dirty: true, branch: 'some-branch' }),
+      gitInfo({ dirty: true, branch: 'some-branch', onMain: false }),
       '2026-07-17T12:00:00.000Z',
       META,
       [result()],
@@ -200,10 +214,62 @@ describe('renderProvenanceLines (mocked git info)', () => {
     const provenance = buildProvenance(
       gitInfo(),
       '2026-07-17T12:00:00.000Z',
-      { ...META, judgeEnabled: true, judgeModel: 'deepseek-v4-flash' },
+      { ...META, judgeEnabled: true, judgeModel: 'deepseek-flash' },
       [result()],
     )
-    expect(renderProvenanceLines(provenance).join('\n')).toContain('judge: deepseek-v4-flash')
+    expect(renderProvenanceLines(provenance)).toContain('- judge: deepseek-flash')
+  })
+
+  test('names the codex version and the model that served the judge id, when the run recorded them', () => {
+    const lines = renderProvenanceLines(
+      buildProvenance(
+        gitInfo(),
+        '2026-07-17T12:00:00.000Z',
+        {
+          ...META,
+          codexVersion: '0.180.0',
+          judgeEnabled: true,
+          judgeModel: 'deepseek-flash',
+          judgeResolvedModel: 'DeepSeek-V4.1-Flash-1214',
+        },
+        [result()],
+      ),
+    )
+    expect(lines.indexOf('- codex: 0.180.0')).toBe(lines.indexOf('- claude code: 2.1.211') + 1)
+    expect(lines).toContain('- judge: deepseek-flash (served as DeepSeek-V4.1-Flash-1214)')
+  })
+
+  test('has no codex line for a report without a codex version', () => {
+    const lines = renderProvenanceLines(
+      buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, [result()]),
+    )
+    expect(lines.join('\n')).not.toContain('codex')
+  })
+})
+
+describe('collectGitInfo', () => {
+  test('onMain asks whether HEAD is an ancestor of origin/main, whatever the branch is called', async () => {
+    const repo = makeRoot()
+    const git = async (...args: string[]): Promise<void> => {
+      const { exitCode, stderr } = await spawnIn(
+        ['git', '-c', 'user.name=bench', '-c', 'user.email=bench@example.invalid', ...args],
+        repo,
+      )
+      if (exitCode !== 0) throw new Error(`git ${args[0]} failed: ${stderr}`)
+    }
+    await git('init', '-q', '-b', 'work')
+    await git('remote', 'add', 'origin', 'https://github.com/aligned-team/cospec.git')
+    await git('commit', '-q', '--allow-empty', '-m', 'one')
+    // No origin/main at all.
+    expect((await collectGitInfo(repo)).onMain).toBe(false)
+
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const merged = await collectGitInfo(repo)
+    expect(merged.onMain).toBe(true)
+    expect(merged.branch).toBe('work')
+
+    await git('commit', '-q', '--allow-empty', '-m', 'two')
+    expect((await collectGitInfo(repo)).onMain).toBe(false)
   })
 })
 
@@ -234,6 +300,37 @@ describe('renderResultsMarkdown / renderReadmeBlock', () => {
     expect(block).toContain('[`packages/bench/RESULTS.md`](packages/bench/RESULTS.md)')
     // Compact — no per-scenario legend/paired-comparison noise in the README block.
     expect(block).not.toContain('## Paired comparison')
+  })
+})
+
+describe('cost basis in the published documents', () => {
+  const results = [
+    result({
+      telemetry: telemetry({ totalCostUsd: 0.5, costSource: 'agent-cli' }),
+      mechanical: mechanical(),
+    }),
+    result({
+      cell: cell({ model: 'gpt-6-luna' }),
+      telemetry: telemetry({ totalCostUsd: 0.25, costSource: 'price-table' }),
+      mechanical: mechanical(),
+    }),
+  ]
+  const provenance = buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, results)
+
+  test('RESULTS.md explains both cost sources beside the figures', () => {
+    // The legend is wrapped prose, so where its lines break is not part of the claim.
+    const text = renderResultsMarkdown(provenance, results).replace(/\s+/g, ' ')
+    expect(text).toContain('| claude-sonnet-5-6 | cospec | 1 | 100% | 0 | 0.5000 | 0.5000 |')
+    expect(text).toContain('| gpt-6-luna | cospec | 1 | 100% | 0 | 0.2500 | 0.2500 |')
+    expect(text).toContain('API list-price equivalent, not a bill')
+    expect(text).toContain('Claude cells report the figure Claude Code computes')
+    expect(text).toContain('the harness prices those cells from their token counts')
+  })
+
+  test('the README block says its costs are not a bill', () => {
+    const block = renderReadmeBlock(provenance, results)
+    expect(block).toContain('| $/task‡‡ |')
+    expect(block).toContain('Costs are API list-price equivalents, not a bill')
   })
 })
 
@@ -371,11 +468,11 @@ describe('publishFromReportDir', () => {
       now: () => new Date('2026-07-17T12:00:00.000Z'),
     })
     const results = await Bun.file(out.resultsPath).text()
-    expect(results).toContain('| ci | cospec | claude-sonnet-5 |')
-    expect(results).toContain('| ci | openspec | claude-sonnet-5 |')
+    expect(results).toContain('| ci | cospec | claude-sonnet-5-6 |')
+    expect(results).toContain('| ci | openspec | claude-sonnet-5-6 |')
     const readme = await Bun.file(out.readmePath).text()
-    expect(readme).toContain('| cospec | claude-sonnet-5 |')
-    expect(readme).toContain('| openspec | claude-sonnet-5 |')
+    expect(readme).toContain('| cospec | claude-sonnet-5-6 |')
+    expect(readme).toContain('| openspec | claude-sonnet-5-6 |')
   })
 
   test('throws a clear error when the report dir has no aggregate.json', async () => {

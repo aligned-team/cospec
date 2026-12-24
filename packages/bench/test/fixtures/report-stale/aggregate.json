@@ -3,7 +3,7 @@
     "version": 1,
     "startedAt": "2026-07-16T14:34:17.322Z",
     "claudeCodeVersion": "2.1.211",
-    "judgeModel": "deepseek-v4-flash",
+    "judgeModel": "deepseek-flash",
     "judgeEnabled": true,
     "totalCells": 1,
     "ranCells": 1,
@@ -14,7 +14,7 @@
       "cell": {
         "scenarioId": "build",
         "arm": "cospec",
-        "model": "claude-opus-4-8",
+        "model": "claude-opus-5-6",
         "repeat": 1
       },
       "scenarioType": "build",

@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
+
 import {
   assertArmBlind,
   buildReviewPrompt,
   buildVerifierPrompt,
   containsArmIdentifier,
   dedupeFindings,
+  hasReviewableDiff,
   parseFindings,
   parseVerdict,
   reviewDiff,
   type ReviewFinding,
+  reviewOptions,
+  reviewReply,
   type ReviewRunner,
   scrubArmIdentifiers,
 } from '../../src/review.ts'
@@ -100,10 +105,10 @@ describe('parseFindings', () => {
     expect(parseFindings(raw)).toEqual([{ title: 'real', location: '', explanation: 'e' }])
   })
 
-  test('a non-array / malformed reply yields [] (no fabricated findings)', () => {
-    expect(parseFindings('not json at all')).toEqual([])
-    expect(parseFindings('{"title":"single object not array"}')).toEqual([])
-    expect(parseFindings('[unbalanced')).toEqual([])
+  test('a non-array / malformed reply is no answer, not an empty one', () => {
+    expect(parseFindings('not json at all')).toBeUndefined()
+    expect(parseFindings('{"title":"single object not array"}')).toBeUndefined()
+    expect(parseFindings('[unbalanced')).toBeUndefined()
   })
 })
 
@@ -141,15 +146,28 @@ describe('dedupeFindings', () => {
   })
 })
 
+describe('hasReviewableDiff', () => {
+  test('false with no code change: no persisted diff, an empty one, or only whitespace', () => {
+    expect(hasReviewableDiff(undefined)).toBe(false)
+    expect(hasReviewableDiff('')).toBe(false)
+    expect(hasReviewableDiff('  \n')).toBe(false)
+  })
+
+  test('true for a diff with content', () => {
+    expect(hasReviewableDiff(LEAKY_DIFF)).toBe(true)
+  })
+})
+
 describe('reviewDiff (mocked runner)', () => {
-  test('empty diff short-circuits without calling the runner', async () => {
+  test('an empty diff is refused, not scored clean, without calling the runner', async () => {
     let calls = 0
     const runner: ReviewRunner = async () => {
       calls += 1
       return '[]'
     }
-    const result = await reviewDiff({ diff: '   \n  ', taskPrompt: 'task', runner })
-    expect(result).toEqual({ found: 0, confirmed: 0 })
+    await expect(reviewDiff({ diff: '   \n  ', taskPrompt: 'task', runner })).rejects.toThrow(
+      /nothing to review/,
+    )
     expect(calls).toBe(0)
   })
 
@@ -197,6 +215,19 @@ describe('reviewDiff (mocked runner)', () => {
     for (const prompt of seen) expect(containsArmIdentifier(prompt)).toBe(false)
   })
 
+  test('a reviewer or verifier that fails, or a reply with no array, fails the review', async () => {
+    const finding = '[{"title":"bug","location":"x.ts","explanation":"wrong"}]'
+    const limit = (): Promise<string> => Promise.reject(new Error('usage limit'))
+    const review = (runner: ReviewRunner) =>
+      reviewDiff({ diff: '+a', taskPrompt: 'task', runner, reviewers: 1 })
+    await expect(review(limit)).rejects.toThrow('usage limit')
+    await expect(
+      review((prompt) => (prompt.includes('REFUTE') ? limit() : Promise.resolve(finding))),
+    ).rejects.toThrow('usage limit')
+    await expect(review(() => Promise.resolve('No bugs.'))).rejects.toThrow('no findings array')
+    expect(await review(() => Promise.resolve('[]'))).toEqual({ found: 0, confirmed: 0 })
+  })
+
   test('a verifier that refutes every finding yields confirmed=0 (found>0)', async () => {
     const result = await reviewDiff({
       diff: 'diff x',
@@ -209,5 +240,48 @@ describe('reviewDiff (mocked runner)', () => {
     })
     expect(result.found).toBe(1)
     expect(result.confirmed).toBe(0)
+  })
+})
+
+describe('reviewReply', () => {
+  const reply = (fields: Record<string, unknown>) =>
+    reviewReply({ type: 'result', is_error: false, ...fields } as unknown as SDKResultMessage)
+
+  test('returns the text of a successful run', () => {
+    expect(reply({ subtype: 'success', result: '[]' })).toBe('[]')
+  })
+
+  test.each([
+    // An API error (a usage limit, a login) can arrive as a "success" whose text is the error.
+    { subtype: 'success', is_error: true, result: 'limit reached' },
+    { subtype: 'success', result: ' ' },
+    { subtype: 'error_during_execution', is_error: true },
+    { subtype: 'error_max_turns', is_error: true },
+    { subtype: 'error_max_budget_usd', is_error: true },
+  ])('throws for $subtype with is_error=$is_error, so the cell is not counted as clean', (end) => {
+    expect(() => reply(end)).toThrow(`the reviewer gave no usable reply (${end.subtype})`)
+  })
+
+  test('throws when the run ended without a result', () => {
+    expect(() => reviewReply(undefined)).toThrow('the reviewer gave no result')
+  })
+})
+
+describe('reviewOptions', () => {
+  test('limits the reviewer to read-only tools rather than only pre-approving them', () => {
+    expect(reviewOptions('/tmp').tools).toEqual(['Read', 'Grep', 'Glob'])
+  })
+
+  test("does not hand the judge's variables to the reviewer", () => {
+    const before = process.env['DEEPSEEK_MODEL_ID']
+    process.env['DEEPSEEK_MODEL_ID'] = 'judge'
+    try {
+      const env = reviewOptions('/tmp').env ?? {}
+      expect(Object.keys(env).filter((key) => key.startsWith('DEEPSEEK_'))).toEqual([])
+      expect(env['CLAUDE_CODE_EFFORT_LEVEL']).toBe('high')
+    } finally {
+      if (before === undefined) delete process.env['DEEPSEEK_MODEL_ID']
+      else process.env['DEEPSEEK_MODEL_ID'] = before
+    }
   })
 })

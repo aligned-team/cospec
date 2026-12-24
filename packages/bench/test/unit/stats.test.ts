@@ -13,7 +13,7 @@ import {
 } from '../../src/stats.ts'
 
 function cell(overrides: Partial<Cell> = {}): Cell {
-  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5', repeat: 1, ...overrides }
+  return { scenarioId: 'ci', arm: 'cospec', model: 'claude-sonnet-5-6', repeat: 1, ...overrides }
 }
 
 function telemetry(overrides: Partial<AgentTelemetry> = {}): AgentTelemetry {
@@ -162,7 +162,7 @@ describe('pairedComparisons', () => {
     expect(groups).toHaveLength(1)
     const group = groups[0]!
     expect(group.scenarioId).toBe('ci')
-    expect(group.model).toBe('claude-sonnet-5')
+    expect(group.model).toBe('claude-sonnet-5-6')
 
     const cost = group.metrics.find((m) => m.metric === 'cost')!
     expect(cost.pairs).toBe(1)
@@ -281,6 +281,25 @@ describe('pairedComparisons', () => {
     expect(conformance.pairs).toBe(0)
   })
 
+  test.each([undefined, Number.NaN, null])(
+    'a cell of unknown cost (%p) is no cost pair, and still pairs on duration',
+    (unknown) => {
+      const totalCostUsd = unknown as number | undefined
+      const metrics = pairedComparisons([
+        result({ telemetry: telemetry({ totalCostUsd }), mechanical: mechanical() }),
+        result({
+          cell: cell({ arm: 'openspec' }),
+          telemetry: telemetry({ totalCostUsd: 0.9 }),
+          mechanical: mechanical(),
+        }),
+      ])[0]!.metrics
+      const cost = metrics.find((m) => m.metric === 'cost')!
+      expect(cost.pairs).toBe(0)
+      expect(cost.cospecWins + cost.openspecWins + cost.ties).toBe(0)
+      expect(metrics.find((m) => m.metric === 'duration')!.pairs).toBe(1)
+    },
+  )
+
   test('multiple repeats where cospec always wins on cost: distinguishable, verdict names cospec', () => {
     const results: CellResult[] = []
     for (let repeat = 1; repeat <= 3; repeat += 1) {
@@ -341,33 +360,33 @@ describe('pairedComparisons', () => {
     const results: CellResult[] = [
       result({
         scenarioId: 'feat',
-        cell: cell({ arm: 'cospec', model: 'claude-opus-4-8' }),
+        cell: cell({ arm: 'cospec', model: 'claude-opus-5-6' }),
         telemetry: telemetry(),
         mechanical: mechanical(),
       }),
       result({
         scenarioId: 'feat',
-        cell: cell({ arm: 'openspec', model: 'claude-opus-4-8' }),
+        cell: cell({ arm: 'openspec', model: 'claude-opus-5-6' }),
         telemetry: telemetry(),
         mechanical: mechanical(),
       }),
       result({
         scenarioId: 'ci',
-        cell: cell({ arm: 'cospec', model: 'claude-sonnet-5' }),
+        cell: cell({ arm: 'cospec', model: 'claude-sonnet-5-6' }),
         telemetry: telemetry(),
         mechanical: mechanical(),
       }),
       result({
         scenarioId: 'ci',
-        cell: cell({ arm: 'openspec', model: 'claude-sonnet-5' }),
+        cell: cell({ arm: 'openspec', model: 'claude-sonnet-5-6' }),
         telemetry: telemetry(),
         mechanical: mechanical(),
       }),
     ]
     const groups = pairedComparisons(results)
     expect(groups.map((g) => `${g.scenarioId}|${g.model}`)).toEqual([
-      'ci|claude-sonnet-5',
-      'feat|claude-opus-4-8',
+      'ci|claude-sonnet-5-6',
+      'feat|claude-opus-5-6',
     ])
   })
 })

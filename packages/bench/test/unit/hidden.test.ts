@@ -310,7 +310,12 @@ describe('hidden-test registry integrity', () => {
   })
 
   test('createArmSandbox never seeds any file from scenarios/hidden/ into the sandbox', async () => {
-    const sandbox = await createArmSandbox(REPO_ROOT, join(SCENARIOS_DIR, 'fixtures/ci'), 'cospec')
+    const sandbox = await createArmSandbox(
+      REPO_ROOT,
+      join(SCENARIOS_DIR, 'fixtures/ci'),
+      'cospec',
+      'claude',
+    )
     try {
       const glob = new Bun.Glob('**/hidden-tests/**')
       const matches = await Array.fromAsync(glob.scan({ cwd: sandbox.dir }))

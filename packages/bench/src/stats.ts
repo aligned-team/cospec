@@ -109,8 +109,11 @@ interface MatchedPair {
 /** Lower is better for every metric this module compares (cost, duration, conformance issues). */
 function metricValue(metric: PairedMetric, r: CellResult): number | undefined {
   switch (metric) {
-    case 'cost':
-      return r.telemetry?.totalCostUsd
+    case 'cost': {
+      // Same test as report.ts's `completedTaskCost`: an unknown cost is no pair, never a win or tie.
+      const v = r.telemetry?.totalCostUsd
+      return Number.isFinite(v) ? v : undefined
+    }
     case 'duration':
       return r.telemetry?.durationMs
     case 'conformanceIssues': {

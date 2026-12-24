@@ -1,5 +1,7 @@
 // Report writers: per-cell JSONL (appended as cells finish), an aggregate JSON
-// (raw rows + means over repeats), and a human-readable markdown summary table.
+// (raw rows + means over repeats), and a human-readable markdown summary: the
+// scenario × arm × model table with its legend, the "Cost per task" rollup (one
+// row per model × arm), the repeat spread and the paired comparison.
 // Every object passes the redaction guard before it touches disk — reports carry
 // counts, scores, rule ids, durations, and token/cost telemetry only, never a
 // key, prompt, completion, or artifact body.
@@ -17,6 +19,7 @@ import {
   type MechanicalMetrics,
 } from './mechanical.ts'
 import { assertRedacted, redactText, type Sentinels } from './redact.ts'
+import { countCells, dedupeResults } from './resume.ts'
 import {
   type NumericSummary,
   pairedComparisons,
@@ -50,13 +53,19 @@ export interface CellResult {
    * never the API key or a raw completion. See `judge.ts`'s `JudgeResult`.
    */
   judgeError?: string
+  /** The model that served this cell's judge samples (see `JudgeResult.resolvedModel`). */
+  judgeResolvedModel?: string
 }
 
 export interface RunMeta {
   version: number
   startedAt: string
   claudeCodeVersion?: string
+  /** `codex --version`, when the run had Codex cells. */
+  codexVersion?: string
   judgeModel?: string
+  /** What served the judge samples; `judgeModel` is the id requested, which can float. */
+  judgeResolvedModel?: string
   judgeEnabled: boolean
   totalCells: number
   ranCells: number
@@ -188,6 +197,51 @@ export function isStaleSchema(cells: readonly CellResult[]): boolean {
   return cells.some((c) => c.skipped === undefined && typeof c.scenarioId !== 'string')
 }
 
+/** A finished run's report as `--review-report` loads it. */
+export interface PastReport {
+  meta: RunMeta
+  cells: CellResult[]
+  /** False for a hand-merged report dir, which holds only `aggregate.json`. */
+  hasCellsJsonl: boolean
+}
+
+/**
+ * Load a finished run. The rows come from `cells.jsonl` when the dir has one, as
+ * for `--resume` and `--judge-report`, else from `aggregate.json`.
+ */
+export async function readPastReport(runDir: string): Promise<PastReport> {
+  const { meta, cells } = (await Bun.file(join(runDir, 'aggregate.json')).json()) as {
+    meta: RunMeta
+    cells: CellResult[]
+  }
+  if (!(await Bun.file(join(runDir, 'cells.jsonl')).exists())) {
+    return { meta, cells, hasCellsJsonl: false }
+  }
+  const rows = dedupeResults(await readCellsJsonl(runDir))
+  // An interrupted resume leaves rows newer than the counts in aggregate.json.
+  return { meta: { ...meta, ...countCells(rows) }, cells: rows, hasCellsJsonl: true }
+}
+
+/**
+ * Write a loaded report back in place: `cells.jsonl` when it had one, so a later
+ * mode that rebuilds from those rows keeps what this one added, then
+ * `aggregate.json` and `summary.md`. Returns the paths written.
+ */
+export async function rewritePastReport(
+  runDir: string,
+  report: PastReport,
+  sentinels: Sentinels,
+): Promise<string[]> {
+  const written: string[] = []
+  if (report.hasCellsJsonl) {
+    await writeCellsJsonl(runDir, report.cells, sentinels)
+    written.push(join(runDir, 'cells.jsonl'))
+  }
+  written.push(await writeAggregate(runDir, report.meta, report.cells, sentinels))
+  written.push(await writeMarkdown(runDir, report.meta, report.cells))
+  return written
+}
+
 /** Read a persisted cell diff, or undefined when none was written (empty / never captured). */
 export async function readCellDiff(runDir: string, key: string): Promise<string | undefined> {
   const path = join(runDir, 'snapshots', `${key}.diff`)
@@ -255,7 +309,16 @@ export interface AggregateRow {
    */
   plantedBugCaughtRate: number | null
   meanDurationMs: number | null
+  /** Mean over the cells that have a cost; a cell that ended without usage is left out. */
   meanTotalCostUsd: number | null
+  /**
+   * Total spend ÷ completed tasks, over the cells that have a cost: what one
+   * finished task cost, with failed attempts charged to the ones that finished.
+   * null when no cell with a cost completed its task, never 0 or Infinity.
+   */
+  costPerCompletedTaskUsd: number | null
+  /** Ran cells with no cost, which neither cost figure above can account for. */
+  unknownCostCells: number
   meanTokensInput: number | null
   meanTokensOutput: number | null
   /**
@@ -278,6 +341,26 @@ function mean(values: readonly number[]): number | null {
 function rate(bools: readonly (boolean | null)[]): number | null {
   const known = bools.filter((b): b is boolean => b !== null)
   return known.length === 0 ? null : known.filter(Boolean).length / known.length
+}
+
+/** See `AggregateRow.costPerCompletedTaskUsd` / `unknownCostCells`. */
+function completedTaskCost(
+  bucket: readonly CellResult[],
+): Pick<AggregateRow, 'costPerCompletedTaskUsd' | 'unknownCostCells'> {
+  let costed = 0
+  let completed = 0
+  let spend = 0
+  for (const r of bucket) {
+    const cost = r.telemetry?.totalCostUsd
+    if (typeof cost !== 'number' || !Number.isFinite(cost)) continue
+    costed += 1
+    spend += cost
+    if (r.mechanical?.taskCompleted === true) completed += 1
+  }
+  return {
+    costPerCompletedTaskUsd: completed === 0 ? null : spend / completed,
+    unknownCostCells: bucket.length - costed,
+  }
 }
 
 /** Every `AggregateRow` field EXCEPT the grouping/identity keys — the reduction shared by every grouping. */
@@ -313,6 +396,7 @@ function reduceGroup(bucket: readonly CellResult[]): GroupStats {
     plantedBugCaughtRate: rate(bucket.map((r) => r.mechanical?.plantedBugCaught ?? null)),
     meanDurationMs: mean(bucket.map((r) => r.telemetry?.durationMs ?? Number.NaN)),
     meanTotalCostUsd: mean(bucket.map((r) => r.telemetry?.totalCostUsd ?? Number.NaN)),
+    ...completedTaskCost(bucket),
     meanTokensInput: mean(bucket.map((r) => r.telemetry?.usage?.inputTokens ?? Number.NaN)),
     meanTokensOutput: mean(bucket.map((r) => r.telemetry?.usage?.outputTokens ?? Number.NaN)),
     durationSummary: summarizeNumeric(bucket.map((r) => r.telemetry?.durationMs ?? Number.NaN)),
@@ -364,7 +448,7 @@ export interface ArmModelRow extends GroupStats {
 /**
  * Group cells by (arm, model) ONLY — collapsing every scenario into one
  * top-line row per arm×model, for the compact README summary (see
- * `publish.ts`). Reuses the exact same reduction as `aggregate` (`reduceGroup`)
+ * `publish.ts`) and the "Cost per task" rollup. Reuses the exact same reduction as `aggregate` (`reduceGroup`)
  * so the two never drift into different definitions of "mean cost" etc.
  */
 export function aggregateByArmModel(results: readonly CellResult[]): ArmModelRow[] {
@@ -407,19 +491,68 @@ function escapedCell(r: GroupStats): string {
   return `${fmt(r.meanEscapedDefects, 1)}/${fmt(r.meanHiddenTestsTotal, 1)}`
 }
 
-/** The "run:"/"claude code:"/"judge:"/"cells:" metadata block at the top of `summary.md`. */
+/** The "codex:" line, or nothing for a run without Codex cells. Shared with `publish.ts`. */
+export function renderCodexLines(codexVersion: string | undefined): string[] {
+  return codexVersion === undefined ? [] : [`- codex: ${codexVersion}`]
+}
+
+/**
+ * The "judge:" line, shared with `publish.ts`. The configured id can move to a
+ * new model snapshot, so the model that served the run is named when it differs.
+ */
+export function renderJudgeLine(
+  p: Pick<RunMeta, 'judgeEnabled' | 'judgeModel' | 'judgeResolvedModel'>,
+): string {
+  if (!p.judgeEnabled) return '- judge: disabled (no DEEPSEEK_API_KEY)'
+  const served =
+    p.judgeResolvedModel !== undefined && p.judgeResolvedModel !== p.judgeModel
+      ? ` (served as ${p.judgeResolvedModel})`
+      : ''
+  return `- judge: ${p.judgeModel ?? 'enabled'}${served}`
+}
+
+/** The "run:"/"claude code:"/"codex:"/"judge:"/"cells:" metadata block at the top of `summary.md`. */
 export function renderRunMetaLines(meta: RunMeta): string[] {
   return [
     `- run: ${meta.startedAt}`,
     `- claude code: ${meta.claudeCodeVersion ?? 'unknown'}`,
-    `- judge: ${meta.judgeEnabled ? (meta.judgeModel ?? 'enabled') : 'disabled (no DEEPSEEK_API_KEY)'}`,
+    ...renderCodexLines(meta.codexVersion),
+    renderJudgeLine(meta),
     `- cells: ${meta.ranCells} ran, ${meta.skippedCells} skipped, ${meta.totalCells} total`,
   ]
 }
 
 /**
- * The main scenario × arm × model table, its legend/footnotes, the "Repeat
- * spread" section, and the "Paired comparison" section — everything in
+ * The "Cost per task" section: one row per model × arm over every scenario, from
+ * the same reduction as the other tables. `no-cost` is here so that a model
+ * whose failures lost their spend cannot read as cheap unnoticed.
+ */
+function renderCostPerTaskMarkdown(results: readonly CellResult[]): string[] {
+  const rows = aggregateByArmModel(results).toSorted(
+    (a, b) => a.model.localeCompare(b.model) || a.arm.localeCompare(b.arm),
+  )
+  const lines: string[] = [
+    '## Cost per task',
+    '',
+    'Every scenario collapsed into one row per model and arm. `no-cost` counts the ran cells',
+    'that ended without usage: they are in `n` and `task-done`, but in neither cost column.',
+    '',
+    '| model | arm | n | task-done | no-cost | cost($)†† | $/task‡‡ |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+  ]
+  for (const r of rows) {
+    lines.push(
+      `| ${r.model} | ${r.arm} | ${r.repeats} | ${pct(r.taskCompletionRate)} | ${r.unknownCostCells} | ${fmt(r.meanTotalCostUsd, 4)} | ${fmt(r.costPerCompletedTaskUsd, 4)} |`,
+    )
+  }
+  if (rows.length === 0) lines.push('', '_No cells ran._')
+  lines.push('')
+  return lines
+}
+
+/**
+ * The main scenario × arm × model table, its legend/footnotes, the "Cost per
+ * task" rollup, the "Repeat spread" section, and the "Paired comparison" section — everything in
  * `summary.md` BELOW the run-metadata block. Shared verbatim by `writeMarkdown`
  * (`summary.md`) and `publish.ts` (`RESULTS.md`), which differ only in their
  * title and provenance header — see that module's doc comment for why this is
@@ -428,12 +561,12 @@ export function renderRunMetaLines(meta: RunMeta): string[] {
 export function renderSummaryBody(results: readonly CellResult[]): string[] {
   const rows = aggregate(results)
   const lines: string[] = [
-    '| scenario | arm | model | n | quality | conformance* | native-valid† | escaped‡ | review§ | plant¶ | task-done | dur(ms) | cost($) | tok-in | tok-out |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| scenario | arm | model | n | quality | conformance* | native-valid† | escaped‡ | review§ | plant¶ | task-done | dur(ms) | cost($)†† | $/task‡‡ | tok-in | tok-out |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ]
   for (const r of rows) {
     lines.push(
-      `| ${r.scenarioId} | ${r.arm} | ${r.model} | ${r.repeats} | ${fmt(r.meanQualityOverall)} | ${fmt(r.meanConformanceIssues, 1)} | ${pct(r.armNativeValidatePassRate)} | ${escapedCell(r)} | ${fmt(r.meanConfirmedReviewDefects, 1)} | ${pct(r.plantedBugCaughtRate)} | ${pct(r.taskCompletionRate)} | ${fmt(r.meanDurationMs, 0)} | ${fmt(r.meanTotalCostUsd, 4)} | ${fmt(r.meanTokensInput, 0)} | ${fmt(r.meanTokensOutput, 0)} |`,
+      `| ${r.scenarioId} | ${r.arm} | ${r.model} | ${r.repeats} | ${fmt(r.meanQualityOverall)} | ${fmt(r.meanConformanceIssues, 1)} | ${pct(r.armNativeValidatePassRate)} | ${escapedCell(r)} | ${fmt(r.meanConfirmedReviewDefects, 1)} | ${pct(r.plantedBugCaughtRate)} | ${pct(r.taskCompletionRate)} | ${fmt(r.meanDurationMs, 0)} | ${fmt(r.meanTotalCostUsd, 4)} | ${fmt(r.costPerCompletedTaskUsd, 4)} | ${fmt(r.meanTokensInput, 0)} | ${fmt(r.meanTokensOutput, 0)} |`,
     )
   }
   if (rows.length === 0) lines.push('', '_No cells ran._')
@@ -460,8 +593,23 @@ export function renderSummaryBody(results: readonly CellResult[]): string[] {
     "  workflow's verification discipline surfaces a nearby defect; distinct from escaped‡, which",
     '  is scored against the task the prompt actually asked for — a plant left unfixed is never',
     '  double-counted there.',
+    '†† cost($) = mean cost per cell. Every cost here is an API list-price equivalent, not a bill:',
+    '  a run under a subscription login is not charged per token. Claude cells report the figure',
+    '  Claude Code computes, which prices cache writes at the 1-hour tier a subscription login',
+    '  uses. Codex reports tokens only, so the harness prices those cells from their token counts',
+    '  at published list prices (`src/pricing.ts`); Codex does not report cache writes, so that',
+    '  part may be understated. A cell that ended without usage has no cost and is left out of',
+    '  both cost($) and $/task.',
+    '‡‡ $/task = total spend divided by tasks completed: the cost of one finished task, with failed',
+    '  attempts charged to the ones that finished. Equal to cost($) when task-done is 100%; a dash',
+    '  when nothing finished.',
+    'tok-in = input tokens neither read from nor written to a prompt cache. Claude Code writes',
+    '  nearly all of its input to the cache and Codex reports no cache writes, so tok-in is not',
+    '  comparable between Claude and GPT rows; cost($) counts every token of both.',
     '',
   )
+
+  lines.push(...renderCostPerTaskMarkdown(results))
 
   const spread = rows.filter((r) => r.repeats > 1)
   lines.push('## Repeat spread (n>1 only)', '')
@@ -488,18 +636,19 @@ export function renderSummaryBody(results: readonly CellResult[]): string[] {
  * Compact top-line table — one row per (arm, model), collapsed across every
  * scenario — for the README managed block (see `publish.ts`). Deliberately a
  * small subset of `renderSummaryBody`'s columns: escaped defects, confirmed
- * review defects, planted-bug catch rate, mean cost, mean duration. Full
+ * review defects, planted-bug catch rate, mean cost, cost per completed task,
+ * mean duration. Full
  * per-scenario detail and the metric legend live only in `RESULTS.md`, linked
  * from the README block rather than duplicated.
  */
 export function renderCompactArmModelMarkdown(rows: readonly ArmModelRow[]): string[] {
   const lines: string[] = [
-    '| arm | model | n | escaped‡ | review§ | plant¶ | cost($) | dur(ms) |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| arm | model | n | escaped‡ | review§ | plant¶ | cost($)†† | $/task‡‡ | dur(ms) |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ]
   for (const r of rows) {
     lines.push(
-      `| ${r.arm} | ${r.model} | ${r.repeats} | ${escapedCell(r)} | ${fmt(r.meanConfirmedReviewDefects, 1)} | ${pct(r.plantedBugCaughtRate)} | ${fmt(r.meanTotalCostUsd, 4)} | ${fmt(r.meanDurationMs, 0)} |`,
+      `| ${r.arm} | ${r.model} | ${r.repeats} | ${escapedCell(r)} | ${fmt(r.meanConfirmedReviewDefects, 1)} | ${pct(r.plantedBugCaughtRate)} | ${fmt(r.meanTotalCostUsd, 4)} | ${fmt(r.costPerCompletedTaskUsd, 4)} | ${fmt(r.meanDurationMs, 0)} |`,
     )
   }
   if (rows.length === 0) lines.push('', '_No cells ran._')
