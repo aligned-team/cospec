@@ -19,6 +19,7 @@ import {
   type MechanicalMetrics,
 } from './mechanical.ts'
 import { assertRedacted, redactText, type Sentinels } from './redact.ts'
+import { countCells, dedupeResults } from './resume.ts'
 import {
   type NumericSummary,
   pairedComparisons,
@@ -194,6 +195,51 @@ export async function readCellsJsonl(runDir: string): Promise<CellResult[]> {
  */
 export function isStaleSchema(cells: readonly CellResult[]): boolean {
   return cells.some((c) => c.skipped === undefined && typeof c.scenarioId !== 'string')
+}
+
+/** A finished run's report as `--review-report` loads it. */
+export interface PastReport {
+  meta: RunMeta
+  cells: CellResult[]
+  /** False for a hand-merged report dir, which holds only `aggregate.json`. */
+  hasCellsJsonl: boolean
+}
+
+/**
+ * Load a finished run. The rows come from `cells.jsonl` when the dir has one, as
+ * for `--resume` and `--judge-report`, else from `aggregate.json`.
+ */
+export async function readPastReport(runDir: string): Promise<PastReport> {
+  const { meta, cells } = (await Bun.file(join(runDir, 'aggregate.json')).json()) as {
+    meta: RunMeta
+    cells: CellResult[]
+  }
+  if (!(await Bun.file(join(runDir, 'cells.jsonl')).exists())) {
+    return { meta, cells, hasCellsJsonl: false }
+  }
+  const rows = dedupeResults(await readCellsJsonl(runDir))
+  // An interrupted resume leaves rows newer than the counts in aggregate.json.
+  return { meta: { ...meta, ...countCells(rows) }, cells: rows, hasCellsJsonl: true }
+}
+
+/**
+ * Write a loaded report back in place: `cells.jsonl` when it had one, so a later
+ * mode that rebuilds from those rows keeps what this one added, then
+ * `aggregate.json` and `summary.md`. Returns the paths written.
+ */
+export async function rewritePastReport(
+  runDir: string,
+  report: PastReport,
+  sentinels: Sentinels,
+): Promise<string[]> {
+  const written: string[] = []
+  if (report.hasCellsJsonl) {
+    await writeCellsJsonl(runDir, report.cells, sentinels)
+    written.push(join(runDir, 'cells.jsonl'))
+  }
+  written.push(await writeAggregate(runDir, report.meta, report.cells, sentinels))
+  written.push(await writeMarkdown(runDir, report.meta, report.cells))
+  return written
 }
 
 /** Read a persisted cell diff, or undefined when none was written (empty / never captured). */

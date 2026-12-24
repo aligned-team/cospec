@@ -250,16 +250,26 @@ export function dedupeFindings(findings: readonly ReviewFinding[]): ReviewFindin
 }
 
 /**
+ * True when a cell's agent changed code, so there is something to review. Every
+ * review path (inline, `--review-report`, the resume backfill) asks this before
+ * `reviewDiff`; a cell it rejects carries no `reviewDefects`. `undefined` is a
+ * cell with no persisted diff.
+ */
+export function hasReviewableDiff(diff: string | undefined): diff is string {
+  return diff !== undefined && diff.trim().length > 0
+}
+
+/**
  * Review one diff: K reviewer runs → deduped findings (`found`) → a refutation
  * pass per unique finding → `confirmed` = those the verifier could not refute.
- * An empty diff short-circuits to `{found: 0, confirmed: 0}` (nothing was
- * changed, so nothing to review). Every prompt is arm-blind by construction.
- * Throws when a runner does, or when a reviewer's reply holds no findings array:
- * a partial review is not reported as a whole one.
+ * Every prompt is arm-blind by construction. Throws when a runner does, or when
+ * a reviewer's reply holds no findings array: a partial review is not reported as
+ * a whole one. Throws on a diff `hasReviewableDiff` rejects, before any runner
+ * call: zero findings there would read as a clean review.
  */
 export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefects> {
   const { diff, taskPrompt, runner } = options
-  if (diff.trim().length === 0) return { found: 0, confirmed: 0 }
+  if (!hasReviewableDiff(diff)) throw new Error('an empty diff has nothing to review')
   const reviewers = options.reviewers ?? DEFAULT_REVIEWERS
 
   const raised: ReviewFinding[] = []

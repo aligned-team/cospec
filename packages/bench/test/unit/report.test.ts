@@ -15,9 +15,11 @@ import {
   isStaleSchema,
   readCellDiff,
   readCellsJsonl,
+  readPastReport,
   renderCompactArmModelMarkdown,
   renderRunMetaLines,
   renderSummaryBody,
+  rewritePastReport,
   type RunMeta,
   writeAggregate,
   writeArtifactSnapshot,
@@ -1093,6 +1095,53 @@ describe('writeCellsJsonl — the --judge-report row-update path', () => {
     await expect(
       writeCellsJsonl(runDir, [leaking], { 'ref:ci:BENCH-SECRET-TOKEN': 'BENCH-SECRET-TOKEN' }),
     ).rejects.toThrow(/redaction self-check failed/)
+  })
+})
+
+describe('readPastReport / rewritePastReport: the --review-report path', () => {
+  const meta: RunMeta = {
+    version: 1,
+    startedAt: '2026-07-04T00:00:00.000Z',
+    judgeEnabled: false,
+    totalCells: 1,
+    ranCells: 0,
+    skippedCells: 1,
+  }
+  const scored = () => result({ telemetry: telemetry(), mechanical: mechanical() })
+  const skipped = result({ skipped: 'infra: usage_limit' })
+
+  test('review counts reach cells.jsonl, one row per cell, so a later rebuild keeps them', async () => {
+    const runDir = makeRunDir()
+    // An interrupted resume: the newer row is in cells.jsonl only.
+    await writeAggregate(runDir, meta, [skipped], NO_SENTINELS)
+    await appendCellResult(runDir, skipped, NO_SENTINELS)
+    await appendCellResult(runDir, scored(), NO_SENTINELS)
+
+    const report = await readPastReport(runDir)
+    expect(report.cells).toEqual([scored()])
+    expect(report.meta).toEqual({ ...meta, ranCells: 1, skippedCells: 0 })
+
+    report.cells[0]!.mechanical!.reviewDefects = { found: 2, confirmed: 1 }
+    await rewritePastReport(runDir, report, NO_SENTINELS)
+
+    expect(await readCellsJsonl(runDir)).toEqual(report.cells)
+    const aggregateJson = await Bun.file(join(runDir, 'aggregate.json')).json()
+    expect(aggregateJson.cells).toEqual(report.cells)
+    expect(await Bun.file(join(runDir, 'summary.md')).exists()).toBe(true)
+  })
+
+  test('a dir with only aggregate.json is read from it and gains no cells.jsonl', async () => {
+    const runDir = makeRunDir()
+    await writeAggregate(runDir, meta, [scored()], NO_SENTINELS)
+
+    const report = await readPastReport(runDir)
+    expect(report).toEqual({ meta, cells: [scored()], hasCellsJsonl: false })
+
+    report.cells[0]!.mechanical!.reviewDefects = { found: 2, confirmed: 1 }
+    await rewritePastReport(runDir, report, NO_SENTINELS)
+
+    expect(await Bun.file(join(runDir, 'cells.jsonl')).exists()).toBe(false)
+    expect((await readPastReport(runDir)).cells).toEqual(report.cells)
   })
 })
 

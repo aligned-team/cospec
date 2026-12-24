@@ -8,6 +8,7 @@ import {
   buildVerifierPrompt,
   containsArmIdentifier,
   dedupeFindings,
+  hasReviewableDiff,
   parseFindings,
   parseVerdict,
   reviewDiff,
@@ -145,15 +146,28 @@ describe('dedupeFindings', () => {
   })
 })
 
+describe('hasReviewableDiff', () => {
+  test('false with no code change: no persisted diff, an empty one, or only whitespace', () => {
+    expect(hasReviewableDiff(undefined)).toBe(false)
+    expect(hasReviewableDiff('')).toBe(false)
+    expect(hasReviewableDiff('  \n')).toBe(false)
+  })
+
+  test('true for a diff with content', () => {
+    expect(hasReviewableDiff(LEAKY_DIFF)).toBe(true)
+  })
+})
+
 describe('reviewDiff (mocked runner)', () => {
-  test('empty diff short-circuits without calling the runner', async () => {
+  test('an empty diff is refused, not scored clean, without calling the runner', async () => {
     let calls = 0
     const runner: ReviewRunner = async () => {
       calls += 1
       return '[]'
     }
-    const result = await reviewDiff({ diff: '   \n  ', taskPrompt: 'task', runner })
-    expect(result).toEqual({ found: 0, confirmed: 0 })
+    await expect(reviewDiff({ diff: '   \n  ', taskPrompt: 'task', runner })).rejects.toThrow(
+      /nothing to review/,
+    )
     expect(calls).toBe(0)
   })
 

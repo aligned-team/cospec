@@ -40,8 +40,11 @@ import {
   type CellResult,
   ensureRunDir,
   isStaleSchema,
+  type PastReport,
   readCellDiff,
   readCellsJsonl,
+  readPastReport,
+  rewritePastReport,
   type RunMeta,
   writeAggregate,
   writeArtifactSnapshot,
@@ -57,7 +60,7 @@ import {
   partitionResumeCells,
   skipReason,
 } from './resume.ts'
-import { defaultReviewRunner, reviewDiff } from './review.ts'
+import { defaultReviewRunner, hasReviewableDiff, reviewDiff } from './review.ts'
 import { captureSandboxDiff, createArmSandbox, teardown } from './sandbox.ts'
 import { buildSentinels } from './sentinels.ts'
 
@@ -131,7 +134,7 @@ async function runCell(
 
     base.mechanical = await scoreMechanical(REPO_ROOT, sandbox.dir, cell.arm, scenario)
 
-    if (review) {
+    if (review && hasReviewableDiff(diff)) {
       try {
         base.mechanical.reviewDefects = await reviewDiff({
           diff,
@@ -192,10 +195,10 @@ async function removeCellSnapshots(runDir: string, cell: Cell): Promise<void> {
  * Standalone `--review-report <dir>` mode: review every cell of a PAST run from
  * its persisted, redacted diffs (`snapshots/<cellKey>.diff`) without re-running
  * any benchmark agent, attach the confirmed-defect counts to each cell's
- * mechanical metrics, and rewrite that run's `aggregate.json` + `summary.md` in
- * place. A cell with no persisted diff (skipped, or a run predating diff
- * capture) is left untouched. Always returns 0 — this is advisory, like the run
- * itself.
+ * mechanical metrics, and rewrite that run's `cells.jsonl` (when it has one),
+ * `aggregate.json` and `summary.md` in place. A cell with no persisted diff
+ * (skipped, no code change, or a run predating diff capture) is left untouched.
+ * Always returns 0 — this is advisory, like the run itself.
  */
 async function reviewPastRun(runDir: string): Promise<number> {
   const aggregatePath = join(runDir, 'aggregate.json')
@@ -203,7 +206,13 @@ async function reviewPastRun(runDir: string): Promise<number> {
     console.error(`bench — no aggregate.json under ${runDir}`)
     return 2
   }
-  const report = (await Bun.file(aggregatePath).json()) as { meta: RunMeta; cells: CellResult[] }
+  let report: PastReport
+  try {
+    report = await readPastReport(runDir)
+  } catch (err) {
+    console.error(`bench — ${errMessage(err)}`)
+    return 2
+  }
   const sentinels = buildSentinels()
 
   let reviewed = 0
@@ -211,7 +220,7 @@ async function reviewPastRun(runDir: string): Promise<number> {
     if (cell.skipped !== undefined || cell.mechanical === undefined) continue
     const key = cellKey(cell.cell)
     const diff = await readCellDiff(runDir, key)
-    if (diff === undefined) continue
+    if (!hasReviewableDiff(diff)) continue
     const scenario = scenarioById(cell.cell.scenarioId)
     if (scenario === undefined) continue
     try {
@@ -229,9 +238,8 @@ async function reviewPastRun(runDir: string): Promise<number> {
     }
   }
 
-  await writeAggregate(runDir, report.meta, report.cells, sentinels)
-  const markdownPath = await writeMarkdown(runDir, report.meta, report.cells)
-  console.log(`bench — reviewed ${reviewed} cell(s); rewrote ${aggregatePath} and ${markdownPath}`)
+  const written = await rewritePastReport(runDir, report, sentinels)
+  console.log(`bench — reviewed ${reviewed} cell(s); rewrote ${written.join(', ')}`)
   return 0
 }
 
@@ -349,7 +357,7 @@ async function backfillReview(runDir: string, existing: readonly CellResult[]): 
     if (!needsReviewBackfill(r) || r.mechanical === undefined) continue
     const key = cellKey(r.cell)
     const diff = await readCellDiff(runDir, key)
-    if (diff === undefined) continue
+    if (!hasReviewableDiff(diff)) continue
     const scenario = scenarioById(r.cell.scenarioId)
     if (scenario === undefined) continue
     try {

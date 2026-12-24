@@ -546,7 +546,7 @@ agent re-run, mirroring `--review-report`'s standalone-mode structure:
    a repeat failure records a fresh one — and rewrites the WHOLE `cells.jsonl`
    (`writeCellsJsonl`), with the judge's release name, then regenerates that
    run's `aggregate.json` and `summary.md` from the updated rows, exactly like
-   `--review-report` does for its own file pair.
+   `--review-report` does.
 
 Requires `DEEPSEEK_API_KEY` — there is nothing to backfill scores WITH
 otherwise, so a missing key exits 2 rather than silently doing nothing (unlike a
@@ -641,15 +641,15 @@ written **redacted and size-capped** to
 Review is **off by default** (it spawns extra agents and costs money). Enable it
 inline with `--review`, or run it **post-hoc** over a finished run with
 `--review-report <dir>` — that mode reviews the persisted diffs with no
-benchmark agent re-run and rewrites the run's `aggregate.json` + `summary.md` in
-place. It reviews every cell that has a persisted diff, already reviewed or not,
-and does not touch `cells.jsonl`. A later `--resume` or `--judge-report`
-rebuilds the report from `cells.jsonl` and drops those counts, so run
-`--review-report` last, or use `--resume <dir> --review`, which keeps them.
+benchmark agent re-run. It reviews every cell that has a persisted diff, already
+reviewed or not, and rewrites the run's `cells.jsonl`, `aggregate.json` and
+`summary.md` in place, so a later `--resume` or `--judge-report` keeps the
+counts. A report directory that has only `aggregate.json` (a hand-merged one) is
+read from that file and gets no `cells.jsonl`.
 
-A cell whose agent changed no code has an empty diff. An inline review counts it
-as zero findings without starting a reviewer, but no diff is persisted for it,
-so neither post-hoc mode can review it and it keeps its dash.
+A cell whose agent changed no code has nothing to review. No mode starts a
+reviewer for it: it carries no `reviewDefects`, shows a dash in the table and is
+left out of the mean.
 
 `summary.md`'s `review§` column reports the mean confirmed review defects per
 `(type, arm, model)` group (a dash when none was reviewed), and the paired
