@@ -45,18 +45,49 @@ function isSupportedShell(name: string): name is SupportedShell {
   return (SUPPORTED_SHELLS as readonly string[]).includes(name)
 }
 
+// An absolute `...\PowerShell\Modules` or `...\WindowsPowerShell\Modules`
+// folder, lowercased and backslashed.
+const POWERSHELL_MODULES = /^(?:[a-z]:|\\)\\(?:.*\\)?(?:windows)?powershell\\modules$/
+// By name too: the variables can be missing, and an installer can use another
+// drive's Program Files.
+const PROGRAM_FILES = /^[a-z]:\\program files(?: \(x86\))?\\/
+
+function windowsPath(path: string): string {
+  return path.trim().toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '')
+}
+
+/** Whether `PSModulePath` holds a per-user module folder, on Windows. */
+function hasUserModuleFolder(psModulePath: string, env: Env): boolean {
+  const programFiles = [env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramW6432]
+    .filter((dir): dir is string => dir !== undefined && dir.length > 0)
+    .map((dir) => `${windowsPath(dir)}\\`)
+  return psModulePath
+    .split(';')
+    .map(windowsPath)
+    .some(
+      (dir) =>
+        POWERSHELL_MODULES.test(dir) &&
+        !PROGRAM_FILES.test(dir) &&
+        !programFiles.some((prefix) => dir.startsWith(prefix)),
+    )
+}
+
 /**
  * Detect the shell from `$SHELL`'s basename, stripping the leading `-` a login
- * shell carries; with `$SHELL` unset, a set `PSModulePath` means PowerShell.
+ * shell carries. With `$SHELL` unset or empty, `PSModulePath` can mean
+ * PowerShell. Off Windows any value does, since only PowerShell sets it there.
+ * Windows sets it for every process, cmd.exe included, so there it counts only
+ * with a per-user module folder, which PowerShell adds to its own session. A
+ * child of that session inherits the value and reads as PowerShell too.
  * No `ps` fork: upstream probes the parent process, which is not worth a spawn
  * for a value the user can always pass explicitly.
  */
-export function detectShell(
-  shellEnv: string | undefined,
-  psModulePath?: string,
-): SupportedShell | undefined {
+export function detectShell(env: Env, platform: NodeJS.Platform): SupportedShell | undefined {
+  const shellEnv = env.SHELL
   if (shellEnv === undefined || shellEnv.length === 0) {
-    return psModulePath !== undefined && psModulePath.length > 0 ? 'powershell' : undefined
+    const modules = env.PSModulePath
+    if (modules === undefined || modules.length === 0) return undefined
+    return platform !== 'win32' || hasUserModuleFolder(modules, env) ? 'powershell' : undefined
   }
   const name = basename(shellEnv).replace(/^-/, '')
   return isSupportedShell(name) ? name : undefined
@@ -71,6 +102,7 @@ export function resolveShell(
   operation: CompletionOperation,
   requested: string | undefined,
   env: Env,
+  platform: NodeJS.Platform,
 ): { shell: SupportedShell } | { error: string } {
   const form = operation === 'generate' ? 'cospec completion' : `cospec completion ${operation}`
   const supported = SUPPORTED_SHELLS.join(', ')
@@ -79,11 +111,16 @@ export function resolveShell(
     if (isSupportedShell(normalized)) return { shell: normalized }
     return { error: `${form}: unsupported shell '${normalized}' (supported: ${supported})` }
   }
-  const detected = detectShell(env.SHELL, env.PSModulePath)
+  const detected = detectShell(env, platform)
   if (detected !== undefined) return { shell: detected }
+  const reason =
+    platform === 'win32' && !env.SHELL
+      ? ': $SHELL is unset and PSModulePath shows no running PowerShell ' +
+        '(cmd.exe has no completion support)'
+      : ' from $SHELL'
   return {
     error:
-      `${form}: could not detect the shell from $SHELL — ` +
+      `${form}: could not detect the shell${reason} — ` +
       `run '${form} <${SUPPORTED_SHELLS.join('|')}>' (supported: ${supported})`,
   }
 }
@@ -356,7 +393,12 @@ export async function run(ctx: CommandContext, deps: CompletionDeps = {}): Promi
 
   // `completion [shell]` and upstream's `completion generate [shell]` alike:
   // the parser hands either spelling's `[shell]` over as the first positional.
-  const resolved = resolveShell(operation, parsed.positionals[0], deps.env ?? process.env)
+  const resolved = resolveShell(
+    operation,
+    parsed.positionals[0],
+    deps.env ?? process.env,
+    deps.platform ?? process.platform,
+  )
   if ('error' in resolved) {
     process.stderr.write(`${resolved.error}\n`)
     return EXIT.failure
