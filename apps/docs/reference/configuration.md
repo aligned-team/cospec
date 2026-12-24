@@ -420,6 +420,15 @@ on [Shell completion](/guide/installation#shell-completion).
   either way. Pass `-y` to reset from a script. `edit` has no non-interactive
   branch and always hands over.
 
+The `profile` picker changes the machine-global profile only. cospec starts it
+in an empty temporary directory, so OpenSpec finds no project there: it never
+asks to apply the change and never runs its own `update`. Run `cospec update` in
+a project to apply the profile to it. If the system's temporary directory is
+missing or cannot be written, cospec makes the directory in its cache instead.
+cospec removes the directory when the picker ends, cancelled or failed included,
+and returns the picker's exit code. A relative `XDG_CONFIG_HOME` still names the
+file it names from the directory you ran cospec in.
+
 A prompt you cancel — Ctrl-C or Ctrl-D at a handed-over prompt — or one given no
 input at all (an ended pipe) is cancelled as OpenSpec cancels it under Node: its
 cancellation line (`Reset cancelled.`, `Config profile cancelled.`) and exit
@@ -492,6 +501,11 @@ bypasses the key just written:
   harness files (`.claude/`, `.codex/`, `.opencode/`) from cospec canon. Run
   `cospec update`, not `openspec update`. The stderr note says so:
   `note: cospec's harness files are generated from cospec canon — run 'cospec update', not 'openspec update'.`
+- **`profile` with no preset (the picker)** — one note on exit `0`, whether or
+  not you changed anything. In a project (a directory `cospec update` would act
+  on) it reads:
+  `note: cospec's harness files are generated from cospec canon and the profile is machine-global. Run 'cospec update' to apply it to this project, not 'openspec update'.`
+  Anywhere else it is the note above.
 
 `defaultStore` is the other global key cospec itself reads, beside `profile`,
 `workflows` and `delivery` (as a fallback root during store resolution). Until

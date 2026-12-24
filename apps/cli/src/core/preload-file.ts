@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { cacheRoot } from './openspec-embedded.ts'
 
@@ -71,7 +71,7 @@ export function materializePreload(file: PreloadFile): string {
     if (!isUnwritable(error)) throw error
   }
   if (fallbackDir === undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'cospec-preload-'))
+    const dir = resolve(mkdtempSync(join(tmpdir(), 'cospec-preload-')))
     process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
     fallbackDir = dir
   }

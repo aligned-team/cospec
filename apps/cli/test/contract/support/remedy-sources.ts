@@ -12,7 +12,9 @@
 export const notRelayed = {
   INIT: "only `openspec init` runs it; `cospec init` is native and never spawns the binary's `init`",
   UPDATE:
-    "only `openspec update` runs it, or `config profile`'s apply step, which runs `update` inside the interactive `config profile` with no preset — a terminal handover (inherited stdio) no relay reads; cospec never spawns `update` (`cospec update` is native)",
+    'only `openspec update` runs it; cospec never spawns `update` (`cospec update` is native)',
+  PROFILE_IN_PROJECT:
+    "`config profile`'s picker prints it, or reaches it, only when its working directory holds `openspec/`; cospec starts the picker in an empty private directory (`commands/config.ts` runHandover)",
   // The terminal-handover residual (design D11): what the binary can still
   // print inside a live interactive session, on the terminal cospec handed
   // it, where no relay reads. Recorded here, as cospec-roadmap ruled, and on
@@ -507,7 +509,7 @@ export const REMEDY_SOURCES: readonly (readonly [file: string, line: string, whe
   [
     'commands/config.js',
     "console.log(colorize('Warning: Global config is not applied to this project. Run `openspec update` to sync.'));",
-    notRelayed.HANDOVER_SESSION_PROFILE,
+    notRelayed.PROFILE_IN_PROJECT,
   ],
   [
     'commands/config.js',
@@ -537,12 +539,12 @@ export const REMEDY_SOURCES: readonly (readonly [file: string, line: string, whe
   [
     'commands/config.js',
     "console.log('Run `openspec update` in your other projects to apply.');",
-    notRelayed.HANDOVER_SESSION_PROFILE,
+    notRelayed.PROFILE_IN_PROJECT,
   ],
   [
     'commands/config.js',
     'console.error(`\\`openspec update\\` failed: ${asErrorMessage(error)}`);',
-    notRelayed.HANDOVER_SESSION_PROFILE,
+    notRelayed.PROFILE_IN_PROJECT,
   ],
   [
     'cli/index.js',

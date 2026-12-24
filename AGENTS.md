@@ -201,7 +201,9 @@ terminal-handover class instead (inherited stdio, verbatim child exit code, no
 `--json`), each pre-validated before the handover — its argv refused by the
 table parser as the binary would refuse it, and piped instead when it could not
 be interactive or the binary would refuse it anyway; see docs/architecture.md
-and docs/stores.md.
+and docs/stores.md. `config profile`'s picker starts in an empty private
+directory, so the wrapped binary never runs its own `update` in a project; a new
+handover must never reach the binary's `init` or `update`.
 
 **The reachability test is the parity gate** — every command, flag, tool id and
 workflow the pinned OpenSpec binary exposes must resolve to exactly one of: the

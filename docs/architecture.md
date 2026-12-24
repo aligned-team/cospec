@@ -582,6 +582,24 @@ interactive-mode one is relayed; only that one clears the handover).
 `config edit` has no non-interactive branch and always hands over. Every
 handover env sets `OPENSPEC_TELEMETRY=0` and `OPENSPEC_NO_COMPLETIONS=1`.
 
+The `config profile` picker is the one handover that does not start in the
+invocation directory. After saving, the binary looks for `openspec/` in its
+working directory (no parents) and, finding one, asks to apply and runs its own
+`update` there. So cospec starts it in a new empty directory under the temp dir,
+with `PWD` naming that directory (`inEmptyDirectory`, `commands/config.ts`). A
+temp dir that cannot take one (missing, unwritable, full) does not stop the
+picker: the directory is made in cospec's cache instead. It is removed however
+the child ends. Until then cospec forwards SIGINT, SIGQUIT, SIGTERM and SIGHUP
+to the child and waits for it, so none of them can end cospec first. Any other
+signal that ends cospec, SIGKILL included, leaves the empty directory behind.
+Two kinds of path would read differently from there. The binary joins a relative
+config home to its working directory, so `XDG_CONFIG_HOME`, `APPDATA`, `HOME`
+and `USERPROFILE` are resolved against the invocation directory when relative.
+cospec hands the child its cache files by path, so `cacheRoot` and the preload's
+temp-dir fallback are absolute. `config edit`, `config reset` and `workset open`
+keep the invocation directory. A new handover must not reach the binary's `init`
+or `update`.
+
 Every handover, and the piped `config reset --all`, runs the binary behind a
 preload (`core/handover-preload.ts`, `--preload <file>` ahead of the bin path,
 the file written content-addressed to cospec's cache, or — when that directory
@@ -642,16 +660,16 @@ fd-level stdio, so the listener is inert there.
 
 What the binary can still print naming a bare `openspec` command after all that
 is the residual of a live interactive session, on the terminal it was handed:
-`config profile`'s menu path (its drift warning, its apply guidance and its
-other-projects line, a failed in-process `update`'s line, and that `update`'s
-own output), and `workset open` on a TTY for a saved workset with a surviving
-member whose tool cannot be resolved or launched (the install-or-rerun and
-alternative-tool remedies). `config edit` and `config reset --all` print none.
-Each such dist line carries a `HANDOVER_SESSION_PROFILE` or
-`HANDOVER_SESSION_WORKSET_OPEN` reason (`notRelayed` in
-`test/contract/support/remedy-sources.ts`), naming its leaf, so the enumeration
-test keeps the list exact as the pin moves; `exceptions.yaml` — capabilities
-cospec never implements — is not where it lives.
+`config profile`'s menu path (its apply guidance line only: the drift warning,
+the other-projects line and its in-process `update` all need an `openspec/` in
+the picker's empty directory), and `workset open` on a TTY for a saved workset
+with a surviving member whose tool cannot be resolved or launched (the
+install-or-rerun and alternative-tool remedies). `config edit` and
+`config reset --all` print none. Each such dist line carries a
+`HANDOVER_SESSION_PROFILE` or `HANDOVER_SESSION_WORKSET_OPEN` reason
+(`notRelayed` in `test/contract/support/remedy-sources.ts`), naming its leaf, so
+the enumeration test keeps the list exact as the pin moves; `exceptions.yaml` —
+capabilities cospec never implements — is not where it lives.
 
 ## The failure modes cospec defends against
 

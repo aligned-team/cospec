@@ -12,15 +12,18 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import openspecBundlePath from '../vendor/openspec.bundle.js.tpl' with { type: 'file' }
 
-/** Root of the extraction cache (`${XDG_CACHE_HOME:-~/.cache}/cospec`). */
+/**
+ * Root of the extraction cache (`${XDG_CACHE_HOME:-~/.cache}/cospec`). Absolute,
+ * since the wrapped binary is handed files in it from another working directory.
+ */
 export function cacheRoot(): string {
   const xdg = process.env.XDG_CACHE_HOME
   const base = xdg !== undefined && xdg.length > 0 ? xdg : join(homedir(), '.cache')
-  return join(base, 'cospec')
+  return resolve(base, 'cospec')
 }
 
 function sha256(data: Uint8Array): string {
