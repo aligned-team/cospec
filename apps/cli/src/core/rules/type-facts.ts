@@ -258,3 +258,12 @@ export const TYPE_FACTS: Record<CospecType, TypeFacts> = {
 export function isCospecType(name: string): name is CospecType {
   return (COSPEC_TYPES as readonly string[]).includes(name)
 }
+
+/**
+ * Whether a change of this schema can carry delta specs. Only a cospec type is
+ * known to have no specs artifact: a schema that resolves nowhere is not one,
+ * and the binary's archive merges its deltas.
+ */
+export function mayDeclareSpecs(schema: string): boolean {
+  return !isCospecType(schema) || TYPE_ARTIFACTS[schema].declared.includes('specs')
+}

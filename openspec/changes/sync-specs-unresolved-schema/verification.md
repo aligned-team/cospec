@@ -2,13 +2,13 @@
 
 ## 1. An unresolved schema is refused by sync-specs [critical]
 
-- [ ] 1.1 @regression (agent) run the unresolved-schema rows of `test/contract/sync-specs.test.ts` (a schema that exists nowhere, with and without `skip_specs: true`, a missing and an unparseable `.openspec.yaml`) before and after the fix -> they fail before (exit 0) and pass after: exit 1, archive's report, one JSON failure document, `openspec/` unchanged
-- [ ] 1.2 @manual (agent) in a sandboxed scratch project, run a source `sync-specs` on a change whose schema exists nowhere, in text and with `--json`, and on a `chore` change -> the first exits 1 with `meta/schema-unknown` and no `--no-validate` in `fix`; the `chore` change still prints `Nothing to sync` and exits 0
+- [x] 1.1 @regression (agent) run the unresolved-schema rows of `test/contract/sync-specs.test.ts` (a schema that exists nowhere, with and without `skip_specs: true`, a missing and an unparseable `.openspec.yaml`) before and after the fix -> they fail before (exit 0) and pass after: exit 1, archive's report, one JSON failure document, `openspec/` unchanged; observed: before: the four 10.3 rows failed (red run of unit 1); after: `sync-specs.test.ts` 52 pass, 0 fail
+- [x] 1.2 @manual (agent) in a sandboxed scratch project, run a source `sync-specs` on a change whose schema exists nowhere, in text and with `--json`, and on a `chore` change -> the first exits 1 with `meta/schema-unknown` and no `--no-validate` in `fix`; the `chore` change still prints `Nothing to sync` and exits 0; observed: source run: `gone` (schema `nowhere`) exits 1 in text and `--json` with `meta/schema-unknown`, `fix` is `Run cospec validate gone for details, then fix the errors.`; the `chore` change printed `Nothing to sync: the chore schema has no specs artifact.`, exit 0
 
 ## 2. archive --no-validate keeps the specs [critical]
 
-- [ ] 2.1 @regression (agent) run the unresolved-schema row of `test/contract/archive-no-validate.test.ts` before and after the fix -> it fails before (specs skipped) and passes after
-- [ ] 2.2 @equivalence (agent) the same row compares the main specs with the pinned binary's `archive -y --no-validate` on a copy -> identical specs, counts in `specs`, no `specsSkipReason`
+- [x] 2.1 @regression (agent) run the unresolved-schema row of `test/contract/archive-no-validate.test.ts` before and after the fix -> it fails before (specs skipped) and passes after; observed: before: row 1.8 failed (red run of unit 1); after: `archive-no-validate.test.ts` 129 pass, 0 fail
+- [x] 2.2 @equivalence (agent) the same row compares the main specs with the pinned binary's `archive -y --no-validate` on a copy -> identical specs, counts in `specs`, no `specsSkipReason`; observed: row 1.8 passed: main specs equal the binary's, `specs` is `{added: 0, modified: 1, removed: 0, renamed: 0}`, no `specsSkipReason`
 
 ## 3. A broken schema.yaml is still merged
 

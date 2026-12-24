@@ -21,11 +21,9 @@ import {
   changesDir,
   describeNestedChange,
   findNestedChangesIn,
-  isCospecType,
   listChangeDirs,
   listChanges,
   resolveChange,
-  resolveSchema,
 } from '../core/change.ts'
 import { EXIT } from '../core/exit.ts'
 import {
@@ -37,7 +35,7 @@ import {
 import { respellRemedies } from '../core/remedies.ts'
 import { renderHuman, renderJson } from '../core/report.ts'
 import { resolveRoot } from '../core/root.ts'
-import { TYPE_ARTIFACTS } from '../core/rules/type-facts.ts'
+import { mayDeclareSpecs } from '../core/rules/type-facts.ts'
 import { changeDeltaOps, scenarioGate, scenarioRefusal } from '../core/scenario-gate.ts'
 import { ScratchRefusal, type ScratchRun, syncThroughScratch } from '../core/scratch-root.ts'
 import { rootOutput } from '../core/upstream-keys.ts'
@@ -133,14 +131,9 @@ export async function run(ctx: CommandContext): Promise<number> {
   // Nothing to sync: the reasons archive skips its spec sync for, with
   // `skip_specs: true` named on its own — only for a change with no delta
   // files, as archive reads it: beside delta files the marker is a conflict
-  // the revalidation below refuses, as archive's does.
-  const resolution = resolveSchema(base, change.schema)
-  const declaresSpecs =
-    resolution.kind === 'legacy'
-      ? true
-      : isCospecType(change.schema)
-        ? TYPE_ARTIFACTS[change.schema as keyof typeof TYPE_ARTIFACTS].declared.includes('specs')
-        : false
+  // the revalidation below refuses, as archive's does. An unresolved schema is
+  // not one without specs: it goes to that revalidation too, which refuses it.
+  const declaresSpecs = mayDeclareSpecs(change.schema)
   const caps = changeDeltaOps(change.dir)
   const nothing: NothingToSync | undefined = !declaresSpecs
     ? 'schema'
@@ -192,7 +185,7 @@ export async function run(ctx: CommandContext): Promise<number> {
     const reportDoc = flags.json
       ? (JSON.parse(renderJson([report])) as Record<string, unknown>)
       : undefined
-    return refuse('validation', diagnostics.validationFailed(change.id, root), reportDoc)
+    return refuse('validation', diagnostics.syncValidationFailed(change.id, root), reportDoc)
   }
   if (nothing !== undefined) return nothingToSync(nothing)
   const gate = scenarioGate(base, caps)

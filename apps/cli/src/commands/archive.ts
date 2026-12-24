@@ -60,7 +60,11 @@ import { readConfigOperationInputs } from '../core/project-config-read.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { renderHuman, renderJson } from '../core/report.ts'
 import { resolveRoot } from '../core/root.ts'
-import { type CospecType, enforcedApplyRequires, TYPE_ARTIFACTS } from '../core/rules/type-facts.ts'
+import {
+  type CospecType,
+  enforcedApplyRequires,
+  mayDeclareSpecs,
+} from '../core/rules/type-facts.ts'
 import {
   type CapabilityDeltas,
   changeDeltaOps,
@@ -467,12 +471,7 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   // Step 6 (decided early — needed for validation scope + snapshot): skip specs
   // when the user asked, the schema declares no specs, or no delta files exist.
-  const declaresSpecs =
-    resolution.kind === 'legacy'
-      ? true
-      : isCospecType(change.schema)
-        ? TYPE_ARTIFACTS[change.schema as keyof typeof TYPE_ARTIFACTS].declared.includes('specs')
-        : false
+  const declaresSpecs = mayDeclareSpecs(change.schema)
   const preOps = changeDeltaOps(change.dir)
   const skipReason: SpecsSkipReason | undefined = userSkipSpecs
     ? 'flag'

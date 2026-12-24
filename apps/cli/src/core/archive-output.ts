@@ -90,6 +90,13 @@ export const diagnostics = {
       `Validation failed for change '${name}'.`,
       `Run openspec validate ${name}${storeFlag(root)} for details, fix the errors, or rerun with --no-validate.`,
     ),
+  /** `sync-specs` has no `--no-validate`, so the binary's fix would name a flag it refuses. */
+  syncValidationFailed: (name: string, root: ResolvedRoot | undefined): ArchiveDiagnostic =>
+    diagnostic(
+      'archive_validation_failed',
+      `Validation failed for change '${name}'.`,
+      `Run cospec validate ${name}${storeFlag(root)} for details, then fix the errors.`,
+    ),
   /** cospec's own fix: `--yes` does not lift cospec's stricter gate. */
   tasksIncomplete: (name: string, count: number): ArchiveDiagnostic =>
     diagnostic(

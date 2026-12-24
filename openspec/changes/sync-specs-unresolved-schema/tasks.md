@@ -10,7 +10,7 @@
 
 ## 2. Fix
 
-- [ ] 2.1 Add `mayDeclareSpecs` to `core/rules/type-facts.ts` with its unit
+- [x] 2.1 Add `mayDeclareSpecs` to `core/rules/type-facts.ts` with its unit
       test, use it in `commands/sync-specs.ts` and `commands/archive.ts`, and
       give `sync-specs` its own `syncValidationFailed` diagnostic in
       `core/archive-output.ts`; verify the unit test and both contract files
