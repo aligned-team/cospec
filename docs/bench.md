@@ -367,6 +367,10 @@ columns on purpose so neither is mistaken for the other:
   alongside it for structural comparison, not as a substitute.
 - **planted bugs** (`plant¶` column) — see "Planted bugs" below. A separate
   verification-discipline signal, not folded into escaped defects.
+- **duration** (`dur(ms)` column): wall-clock time on the machine that ran the
+  benchmark, including the time the agent's own commands take, so other work
+  running on that machine lengthens it. Durations are therefore comparable
+  within a run and indicative across runs.
 
 ## Escaped defects (primary defect metric)
 
