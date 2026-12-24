@@ -51,7 +51,7 @@ call.
 
 ## 2. Other sessions and harness commit
 
-- [ ] 2.1 Establish what a headless cell can reach through the tools that list
+- [x] 2.1 Establish what a headless cell can reach through the tools that list
       and message other agent sessions, by running one beside a throwaway
       session on the same account, then close any reach to a session outside the
       cell by the narrowest means the CLI offers, with the reason and the
@@ -60,10 +60,11 @@ call.
       `agent.test.ts` rows on the argv and environment that achieve it, and with
       a live probe in which the cell neither lists nor reaches the throwaway
       session but does run a sub-agent and message it
-- [ ] 2.2 Record in each cell row the harness commit the cell ran at, and list
+- [x] 2.2 Record in each cell row the harness commit the cell ran at, and list
       the commits in the report header when its rows hold more than one, with
-      rows from before this field counted as unrecorded; verify with
-      `report.test.ts` rows for one commit, two commits and a row without one,
+      rows from before this field counted as unrecorded; verify with a
+      `pool.test.ts` row for the recording, `report.test.ts` and
+      `publish.test.ts` rows for one commit, two commits and a row without one,
       and with `resume.test.ts` rows that a kept row keeps its own commit when a
       later run adds cells at another
 
@@ -90,15 +91,14 @@ call.
 
 ## 4. Checks across units
 
-- [ ] 4.1 Run one live smoke cell for each of the three Claude models
+- [x] 4.1 Run one live smoke cell per arm for each of the three Claude models
       (`claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5`) with
-      `mise run bench -- --scenario ci --arm cospec --repeats 1 --review` and
-      one `--model` flag per model, and verify by hand that each runs end to
-      end, is offered the CLI's shipped tool set and bundled skills apart from
-      anything 2.1 had to close, shows none of the operator's configuration, and
-      records its harness commit. This checks the plumbing only; the measured
-      numbers have no target
-- [ ] 4.2 Run `mise run test:bench`, `mise run typecheck`, `mise run lint` and
+      `mise run bench -- --scenario ci --repeats 1 --review` and the three ids
+      in `--model`, and verify by hand that each runs end to end, is offered the
+      CLI's shipped tool set and bundled skills apart from anything 2.1 had to
+      close, shows none of the operator's configuration, and records its harness
+      commit. This checks the plumbing only; the measured numbers have no target
+- [x] 4.2 Run `mise run test:bench`, `mise run typecheck`, `mise run lint` and
       the outside scan (`compile-autoload-flags.test.ts` in `apps/cli`), and
       verify that all pass and that nothing under `apps/cli/src` changed. The
       archive commit follows this one
