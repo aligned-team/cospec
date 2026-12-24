@@ -8,6 +8,7 @@
 // the process env (session via CLAUDE_CONFIG_DIR; ANTHROPIC_API_KEY wins if set);
 // a cell whose agent cannot authenticate is skipped gracefully.
 
+import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -21,6 +22,7 @@ import {
 } from './judge.ts'
 import { type Cell, cellKey, expandMatrix, type MatrixFilters, parseArgs } from './matrix.ts'
 import { resolveChange, scoreMechanical, snapshotChangeArtifacts } from './mechanical.ts'
+import { formatCellStatus, runHarnessPools } from './pool.ts'
 import { publishFromReportDir, publishResults } from './publish.ts'
 import { redactText, type Sentinels } from './redact.ts'
 import {
@@ -37,7 +39,14 @@ import {
   writeCellsJsonl,
   writeMarkdown,
 } from './report.ts'
-import { needsJudgeBackfill, needsReviewBackfill, partitionResumeCells } from './resume.ts'
+import {
+  countCells,
+  dedupeResults,
+  infraSkipReason,
+  needsJudgeBackfill,
+  needsReviewBackfill,
+  partitionResumeCells,
+} from './resume.ts'
 import { defaultReviewRunner, reviewDiff } from './review.ts'
 import { captureSandboxDiff, createArmSandbox, teardown } from './sandbox.ts'
 import { buildSentinels } from './sentinels.ts'
@@ -84,6 +93,10 @@ async function runCell(
     if (telemetry.crashed !== undefined && telemetry.resultSubtype === undefined) {
       return { ...base, skipped: `agent did not start (${telemetry.crashed})` }
     }
+
+    // Not the model's doing, so nothing here may be scored; `--resume` runs it again.
+    const infraSkip = infraSkipReason(telemetry)
+    if (infraSkip !== undefined) return { ...base, skipped: infraSkip }
 
     // Capture + persist the code diff BEFORE mechanical scoring seeds
     // `hidden-tests/` into the sandbox, so the snapshot is purely the agent's
@@ -139,24 +152,15 @@ async function runCell(
   }
 }
 
-/** Run cells through a bounded worker pool, preserving completion order. */
-async function runPool(
-  cells: readonly Cell[],
-  concurrency: number,
-  runOne: (cell: Cell, index: number) => Promise<void>,
-): Promise<void> {
-  let next = 0
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next
-      next += 1
-      const cell = cells[index]
-      if (cell === undefined) return
-      await runOne(cell, index)
-    }
+/**
+ * Remove what an earlier attempt at a cell persisted. The snapshot writers write
+ * nothing for an empty diff or a missing change, so a second attempt would
+ * otherwise leave the first one's files for a later review or judge backfill.
+ */
+async function removeCellSnapshots(runDir: string, cell: Cell): Promise<void> {
+  for (const ext of ['diff', 'json']) {
+    await rm(join(runDir, 'snapshots', `${cellKey(cell)}.${ext}`), { force: true })
   }
-  const workers = Array.from({ length: Math.min(concurrency, cells.length) }, () => worker())
-  await Promise.all(workers)
 }
 
 /**
@@ -247,11 +251,13 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
 
   let results: CellResult[]
   try {
-    results = await readCellsJsonl(runDir)
+    results = dedupeResults(await readCellsJsonl(runDir))
   } catch (err) {
     console.error(`bench — ${errMessage(err)}`)
     return 2
   }
+  // A resume that was interrupted leaves rows newer than the counts in aggregate.json.
+  Object.assign(meta, countCells(results))
   const sentinels = buildSentinels()
 
   let scored = 0
@@ -383,8 +389,8 @@ async function main(): Promise<number> {
     }
   }
 
-  const cells = expandMatrix(availableIds, filters)
-  if (cells.length === 0) {
+  const requestedCells = expandMatrix(availableIds, filters)
+  if (requestedCells.length === 0) {
     console.log('bench — no cells to run (check --scenario/--arm/--model filters).')
     return 0
   }
@@ -392,7 +398,7 @@ async function main(): Promise<number> {
   // `--resume`: reuse an existing report dir instead of minting a new one.
   // Its `cells.jsonl` is the live source of already-complete cells — an
   // interrupted run has no `aggregate.json` yet, since that is only written
-  // once at the very end of a full run.
+  // once at the very end of a full run. A skipped row is not a complete cell.
   let runDir: string
   let existingResults: CellResult[] = []
   if (filters.resume !== undefined) {
@@ -410,17 +416,21 @@ async function main(): Promise<number> {
       )
       return 2
     }
+    existingResults = dedupeResults(existingResults)
   } else {
     const startedAt = new Date().toISOString()
     runDir = join(REPO_ROOT, 'packages', 'bench', 'reports', startedAt.replace(/[:.]/g, '-'))
     await ensureRunDir(runDir)
   }
 
-  const { toRun: cellsToRun, skipped: skippedCells } = partitionResumeCells(cells, existingResults)
+  const { toRun: cellsToRun, alreadyComplete } = partitionResumeCells(
+    requestedCells,
+    existingResults,
+  )
   if (filters.resume !== undefined) {
     console.log(
-      `bench — resuming ${runDir}: skipped ${skippedCells.length} already-complete cell(s); ` +
-        `${cellsToRun.length} to run`,
+      `bench — resuming ${runDir}: ${alreadyComplete.length} cell(s) already complete; ` +
+        `${cellsToRun.length} missing or skipped, to run`,
     )
     if (filters.review) {
       const backfilled = await backfillReview(runDir, existingResults)
@@ -448,25 +458,36 @@ async function main(): Promise<number> {
   const startedAt = new Date().toISOString()
 
   console.log(
-    `bench — ${cellsToRun.length} cell(s) to run, concurrency ${filters.concurrency}; report ${runDir}`,
+    `bench — ${cellsToRun.length} cell(s) to run, concurrency ${filters.concurrency} per harness; report ${runDir}`,
   )
 
-  const freshResults: CellResult[] = Array.from({ length: cellsToRun.length })
-  await runPool(cellsToRun, filters.concurrency, async (cell, index) => {
-    const result = await runCell(cell, judge, sentinels, runDir, filters.review)
-    freshResults[index] = result
-    await appendCellResult(runDir, result, sentinels)
-    const status =
-      result.skipped !== undefined
-        ? `SKIP (${result.skipped})`
-        : `done (${result.telemetry?.resultSubtype ?? 'no-result'})`
-    console.log(`  [${index + 1}/${cellsToRun.length}] ${cellKey(cell)} — ${status}`)
+  const freshResults = await runHarnessPools({
+    cells: cellsToRun,
+    concurrency: filters.concurrency,
+    runOne: async (cell) => {
+      if (filters.resume !== undefined) await removeCellSnapshots(runDir, cell)
+      return runCell(cell, judge, sentinels, runDir, filters.review)
+    },
+    onResult: async (result, index) => {
+      await appendCellResult(runDir, result, sentinels)
+      console.log(`  [${index + 1}/${cellsToRun.length}] ${formatCellStatus(result)}`)
+    },
+    onBreakerOpen: (harness, remaining) => {
+      console.warn(
+        `bench — ${harness} usage limit reached: ${remaining} queued ${harness} cell(s) will not be ` +
+          `attempted; once it resets, continue with --resume ${runDir} and the same flags`,
+      )
+    },
   })
 
   // The FULL set — pre-existing (resumed) rows plus this invocation's fresh
   // ones — is what aggregate.json/summary.md (and --publish) are rendered
   // from, so a resumed run's report always reads as one complete matrix.
-  const results = [...existingResults, ...freshResults]
+  const results = dedupeResults([...existingResults, ...freshResults])
+  if (filters.resume !== undefined) await writeCellsJsonl(runDir, results, sentinels)
+  // Counted from the rows, not the request: a resume with narrower flags than
+  // the original run still reports the original's other cells.
+  const cells = results.map((r) => r.cell)
   const ran = results.filter((r) => r.skipped === undefined)
   const claudeCodeVersion = ran
     .map((r) => r.telemetry?.claudeCodeVersion)

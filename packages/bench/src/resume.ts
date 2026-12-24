@@ -10,27 +10,64 @@
 // `judgeArtifacts`), which `run.ts` composes with this module's pure
 // partitioning/predicate logic.
 
+import type { AgentTelemetry } from './agent.ts'
 import { type Cell, cellKey } from './matrix.ts'
-import type { CellResult } from './report.ts'
+import type { CellResult, RunMeta } from './report.ts'
 
-/** The set of `cellKey`s already present in a loaded report's rows — the cells `--resume` must skip. */
+/**
+ * The skip reason for a cell that failed because of the account, the service or
+ * the setup, or undefined when the outcome is the model's own (an ordinary
+ * failure such as `error_max_turns` is a result and gets scored).
+ */
+export function infraSkipReason(
+  telemetry: Pick<AgentTelemetry, 'infraFailure'>,
+): string | undefined {
+  return telemetry.infraFailure === undefined ? undefined : `infra: ${telemetry.infraFailure}`
+}
+
+/**
+ * One row per `cellKey`. `cells.jsonl` is append-only while a run is live, so a
+ * resumed run leaves the old skipped row next to the newer one. A real result
+ * beats a skipped row wherever either stands; otherwise the later row wins. Each
+ * cell keeps the position of its first row.
+ */
+export function dedupeResults(rows: readonly CellResult[]): CellResult[] {
+  const byKey = new Map<string, CellResult>()
+  for (const row of rows) {
+    const key = cellKey(row.cell)
+    const kept = byKey.get(key)
+    if (kept !== undefined && kept.skipped === undefined && row.skipped !== undefined) continue
+    byKey.set(key, row)
+  }
+  return [...byKey.values()]
+}
+
+/** The cell counts of a report's `meta`, taken from the rows it holds. */
+export function countCells(
+  results: readonly CellResult[],
+): Pick<RunMeta, 'totalCells' | 'ranCells' | 'skippedCells'> {
+  const ranCells = results.filter((r) => r.skipped === undefined).length
+  return { totalCells: results.length, ranCells, skippedCells: results.length - ranCells }
+}
+
+/** The `cellKey`s that already have a real result. A skipped row has none, so its cell runs again. */
 export function completedCellKeys(existing: readonly CellResult[]): Set<string> {
-  return new Set(existing.map((r) => cellKey(r.cell)))
+  return new Set(existing.filter((r) => r.skipped === undefined).map((r) => cellKey(r.cell)))
 }
 
 export interface ResumePlan {
-  /** Cells not yet present in the loaded report — these actually get run. */
+  /** Cells with no real result yet: missing from the loaded report, or skipped in it. */
   toRun: Cell[]
-  /** Cells already present — skipped entirely (never re-run, never re-scored mechanically). */
-  skipped: Cell[]
+  /** Cells with a real result: left alone (never re-run, never re-scored mechanically). */
+  alreadyComplete: Cell[]
 }
 
 /**
  * Split the FULL requested matrix (the same `expandMatrix` output a fresh run
- * would produce) into cells to run vs. cells to skip, by `cellKey` — which
+ * would produce) into cells to run vs. cells already complete, by `cellKey` — which
  * includes the repeat index (`r1`/`r2`/…, see `matrix.ts`'s `cellKey`), so a
  * `--repeats 3` run resumes per-repeat, not per-scenario: repeat 1 and 2
- * already complete and repeat 3 missing correctly skips only the first two.
+ * already complete and repeat 3 missing correctly runs only the third.
  */
 export function partitionResumeCells(
   cells: readonly Cell[],
@@ -38,15 +75,15 @@ export function partitionResumeCells(
 ): ResumePlan {
   const completed = completedCellKeys(existing)
   const toRun: Cell[] = []
-  const skipped: Cell[] = []
+  const alreadyComplete: Cell[] = []
   for (const cell of cells) {
     if (completed.has(cellKey(cell))) {
-      skipped.push(cell)
+      alreadyComplete.push(cell)
     } else {
       toRun.push(cell)
     }
   }
-  return { toRun, skipped }
+  return { toRun, alreadyComplete }
 }
 
 /**

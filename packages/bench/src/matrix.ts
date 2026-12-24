@@ -67,6 +67,12 @@ export interface MatrixFilters {
   arms?: Arm[]
   models?: BenchModel[]
   repeats: number
+  /**
+   * Cells run at once PER AGENT HARNESS, not in total: Claude Code and Codex
+   * cells run in separate pools of this many workers each, since they bill
+   * separate accounts with separate limits. A matrix with both harnesses
+   * therefore runs up to twice this number of cells at once.
+   */
   concurrency: number
   smoke: boolean
   /**
@@ -116,10 +122,11 @@ export interface MatrixFilters {
   publishFrom?: string
   /**
    * Resume an interrupted run: reuse `<reportDir>` instead of creating a new
-   * one, skip cells already present in its `cells.jsonl` (matched by
-   * `cellKey`, including the repeat index — see `cellKey`), run only the
-   * missing ones, append to the same `cells.jsonl`, and regenerate
-   * `aggregate.json`/`summary.md` over the FULL (old + new) set at the end.
+   * one, leave alone the cells with a real result in its `cells.jsonl` (matched
+   * by `cellKey`, including the repeat index — see `cellKey`), run the missing
+   * and the skipped ones, append to the same `cells.jsonl`, and at the end
+   * rewrite it with one row per cell and regenerate `aggregate.json`/
+   * `summary.md` over the FULL (old + new) set.
    * The caller passes the SAME axis flags (`--scenario`/`--arm`/`--model`/
    * `--repeats`/`--hard`) as the original run, so `expandMatrix` reproduces
    * the identical cell set and skip-matching lines up; `--review`/`--publish`

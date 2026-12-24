@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { AgentTelemetry } from '../../src/agent.ts'
+import type { AgentTelemetry, InfraFailure } from '../../src/agent.ts'
 import { type Cell, expandMatrix, type MatrixFilters } from '../../src/matrix.ts'
 import type { MechanicalMetrics } from '../../src/mechanical.ts'
 import type { CellResult } from '../../src/report.ts'
 import {
   completedCellKeys,
+  countCells,
+  dedupeResults,
+  infraSkipReason,
   needsJudgeBackfill,
   needsReviewBackfill,
   partitionResumeCells,
@@ -64,14 +67,81 @@ function filters(overrides: Partial<MatrixFilters> = {}): MatrixFilters {
 }
 
 describe('completedCellKeys', () => {
-  test('collects the cellKey of every existing row, regardless of skipped status', () => {
+  test('collects the cellKey of every row with a real result, leaving skipped rows out', () => {
     const keys = completedCellKeys([
       result({ cell: cell({ scenarioId: 'ci' }) }),
       result({ cell: cell({ scenarioId: 'feat' }), skipped: 'agent did not start' }),
     ])
-    expect(keys).toEqual(
-      new Set(['ci__cospec__claude-sonnet-5-6__r1', 'feat__cospec__claude-sonnet-5-6__r1']),
-    )
+    expect(keys).toEqual(new Set(['ci__cospec__claude-sonnet-5-6__r1']))
+  })
+})
+
+describe('infraSkipReason', () => {
+  const kinds: InfraFailure[] = [
+    'usage_limit',
+    'rate_limit',
+    'auth',
+    'rerouted',
+    'config',
+    'overloaded',
+  ]
+  test.each(kinds)('%s is a skip that names the kind', (kind) => {
+    expect(infraSkipReason(telemetry({ isError: true, infraFailure: kind }))).toBe(`infra: ${kind}`)
+  })
+
+  test("the agent's own failure is a result, not a skip", () => {
+    expect(
+      infraSkipReason(telemetry({ isError: true, resultSubtype: 'error_max_turns' })),
+    ).toBeUndefined()
+    expect(infraSkipReason(telemetry({ resultSubtype: 'success' }))).toBeUndefined()
+  })
+})
+
+describe('dedupeResults', () => {
+  const feat = cell({ scenarioId: 'feat' })
+
+  test('a real result replaces the skipped row before it, in the same position', () => {
+    const real = result({ telemetry: telemetry() })
+    const other = result({ cell: feat, scenarioId: 'feat' })
+    const rows = dedupeResults([result({ skipped: 'infra: usage_limit' }), other, real])
+    expect(rows).toEqual([real, other])
+  })
+
+  test('a real result is kept over a skipped row after it', () => {
+    const real = result({ telemetry: telemetry() })
+    expect(dedupeResults([real, result({ skipped: 'infra: auth' })])).toEqual([real])
+  })
+
+  test('between two rows of the same standing the later wins', () => {
+    const newer = result({ telemetry: telemetry({ durationMs: 2 }) })
+    expect(dedupeResults([result({ telemetry: telemetry({ durationMs: 1 }) }), newer])).toEqual([
+      newer,
+    ])
+    const newerSkip = result({ skipped: 'not attempted: claude usage limit' })
+    expect(dedupeResults([result({ skipped: 'infra: usage_limit' }), newerSkip])).toEqual([
+      newerSkip,
+    ])
+  })
+
+  test('repeats, arms and models of one scenario are different cells', () => {
+    const rows = [
+      result(),
+      result({ cell: cell({ repeat: 2 }) }),
+      result({ cell: cell({ arm: 'openspec' }) }),
+      result({ cell: cell({ model: 'gpt-6-luna' }) }),
+    ]
+    expect(dedupeResults(rows)).toEqual(rows)
+  })
+})
+
+describe('countCells', () => {
+  test('counts the rows of a deduped set, so ran and skipped always add up to the total', () => {
+    const rows = dedupeResults([
+      result({ skipped: 'infra: usage_limit' }),
+      result({ cell: cell({ repeat: 2 }), skipped: 'infra: usage_limit' }),
+      result({ telemetry: telemetry() }),
+    ])
+    expect(countCells(rows)).toEqual({ totalCells: 2, ranCells: 1, skippedCells: 1 })
   })
 })
 
@@ -93,10 +163,10 @@ describe('partitionResumeCells', () => {
       .filter((c) => c.model === 'claude-sonnet-5-6')
       .map((c) => result({ cell: c }))
 
-    const { toRun, skipped } = partitionResumeCells(cells, existing)
-    expect(skipped).toHaveLength(6) // build × 2 arms × 3 repeats
+    const { toRun, alreadyComplete } = partitionResumeCells(cells, existing)
+    expect(alreadyComplete).toHaveLength(6) // build × 2 arms × 3 repeats
     expect(toRun).toHaveLength(12) // feat + fix × 2 arms × 3 repeats
-    expect(new Set(skipped.map((c) => c.scenarioId))).toEqual(new Set(['build']))
+    expect(new Set(alreadyComplete.map((c) => c.scenarioId))).toEqual(new Set(['build']))
     expect(new Set(toRun.map((c) => c.scenarioId))).toEqual(new Set(['feat', 'fix']))
   })
 
@@ -106,24 +176,44 @@ describe('partitionResumeCells', () => {
       filters({ repeats: 3, arms: ['cospec'], models: ['claude-sonnet-5-6'] }),
     )
     const existing = [result({ cell: cell({ repeat: 1 }) }), result({ cell: cell({ repeat: 2 }) })]
-    const { toRun, skipped } = partitionResumeCells(cells, existing)
-    expect(skipped.map((c) => c.repeat)).toEqual([1, 2])
+    const { toRun, alreadyComplete } = partitionResumeCells(cells, existing)
+    expect(alreadyComplete.map((c) => c.repeat)).toEqual([1, 2])
     expect(toRun.map((c) => c.repeat)).toEqual([3])
+  })
+
+  test('a skipped cell runs again and the merged rows hold one result per cell', () => {
+    const cells = expandMatrix(
+      ['ci'],
+      filters({ repeats: 3, arms: ['cospec'], models: ['claude-sonnet-5-6'] }),
+    )
+    const finished = result({ telemetry: telemetry({ durationMs: 7 }) })
+    const existing = [
+      finished,
+      result({ cell: cell({ repeat: 2 }), skipped: 'infra: usage_limit' }),
+      result({ cell: cell({ repeat: 3 }), skipped: 'not attempted: claude usage limit' }),
+    ]
+    const { toRun, alreadyComplete } = partitionResumeCells(cells, existing)
+    expect(alreadyComplete.map((c) => c.repeat)).toEqual([1])
+    expect(toRun.map((c) => c.repeat)).toEqual([2, 3])
+
+    const fresh = toRun.map((c) => result({ cell: c, telemetry: telemetry() }))
+    const merged = dedupeResults([...existing, ...fresh])
+    expect(merged).toEqual([finished, ...fresh])
   })
 
   test('an empty existing set runs the full matrix (equivalent to a fresh run)', () => {
     const cells = expandMatrix(['ci', 'feat'], filters())
-    const { toRun, skipped } = partitionResumeCells(cells, [])
+    const { toRun, alreadyComplete } = partitionResumeCells(cells, [])
     expect(toRun).toEqual(cells)
-    expect(skipped).toEqual([])
+    expect(alreadyComplete).toEqual([])
   })
 
   test('every cell already complete runs nothing', () => {
     const cells = expandMatrix(['ci'], filters({ arms: ['cospec'] }))
     const existing = cells.map((c) => result({ cell: c }))
-    const { toRun, skipped } = partitionResumeCells(cells, existing)
+    const { toRun, alreadyComplete } = partitionResumeCells(cells, existing)
     expect(toRun).toEqual([])
-    expect(skipped).toEqual(cells)
+    expect(alreadyComplete).toEqual(cells)
   })
 })
 
