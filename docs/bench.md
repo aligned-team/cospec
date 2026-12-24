@@ -1,11 +1,13 @@
 # Benchmark: cospec vs openspec
 
-`mise run bench` drives a **real headless Claude Code agent** through the same
-engineering task twice per scenario — once with the `cospec` arm, once with the
-bare-`openspec` arm — across the 11 schema types and two models, then compares
-the two arms on mechanical validation, artifact fidelity, and DeepSeek-judged
-quality. It answers one question: does cospec's typed, sized workflow produce
-better spec-driven output than bare OpenSpec under an identical prompt?
+`mise run bench` drives a **real headless coding agent** through the same
+engineering task twice per scenario, once with the `cospec` arm and once with
+the bare-`openspec` arm, across the 11 schema types and seven models. Claude
+models run in Claude Code, GPT models in the Codex CLI. It then compares the two
+arms on mechanical validation, artifact fidelity, DeepSeek-judged quality, and
+cost per completed task. It answers one question: does cospec's typed, sized
+workflow produce better spec-driven output than bare OpenSpec under an identical
+prompt?
 
 The benchmark is **advisory**, exactly like the [E2E eval](./eval.md). It is
 never in `mise run check`, never in required CI, and a run always exits 0 (only
@@ -17,36 +19,36 @@ runs the full, expensive matrix). Its `test:bench` unit suite _is_ gated in
 
 ```bash
 mise run bench           # full matrix
-mise run bench:smoke     # __complete timing, then one cheap cell: ci scenario, sonnet-5/high, cospec arm
+mise run bench:smoke     # __complete timing, then one cheap cell: ci scenario, haiku-5-5/high, cospec arm
 mise run bench:complete  # __complete timing only
 ```
 
-Auth is inherited from the process environment — see [Auth](#auth) below for how
-to route a run to a specific Claude account. Without `DEEPSEEK_API_KEY` the run
-still executes; quality scores are recorded as `null`.
+The full matrix needs a Claude login and a Codex login; see [Auth](#auth).
+Without `DEEPSEEK_API_KEY` the run still executes; quality scores are recorded
+as `null`.
 
 CLI filters narrow each axis (pass after `--`, e.g.
 `mise run bench -- --scenario feat --arm cospec`):
 
-| flag                    | default | purpose                                                                                                                           |
-| ----------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `--scenario`            | all 11  | scenario id(s); repeatable / comma-separated                                                                                      |
-| `--arm`                 | both    | `cospec` \| `openspec`                                                                                                            |
-| `--model`               | both    | `claude-sonnet-5` \| `claude-opus-4-8`                                                                                            |
-| `--repeats`             | 1       | copies per cell (surfaces variance)                                                                                               |
-| `--concurrency`         | 2       | bounded worker pool size                                                                                                          |
-| `--smoke`               | off     | collapse to the single cheap cell                                                                                                 |
-| `--hard`                | off     | include the opt-in `-hard` variants in the default matrix — see below                                                             |
-| `--review`              | off     | run the adversarial review stage inline (extra agents — see below)                                                                |
-| `--review-report <dir>` | —       | review a past run's persisted diffs; no matrix run                                                                                |
-| `--judge-report <dir>`  | —       | backfill quality scores for a past run's null-quality cells; no matrix run — see [Judge backfill](#judge-backfill---judge-report) |
-| `--publish`             | off     | after the run, render the committed publish artifacts — see below                                                                 |
-| `--publish-from <dir>`  | —       | render publish artifacts from a past report; no matrix run                                                                        |
-| `--resume <dir>`        | —       | resume an interrupted run into `<dir>` instead of starting a new one — see [Resuming a run](#resuming-a-run)                      |
+| flag                    | default | purpose                                                                                                                                      |
+| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--scenario`            | all 11  | scenario id(s); repeatable / comma-separated                                                                                                 |
+| `--arm`                 | both    | `cospec` \| `openspec`                                                                                                                       |
+| `--model`               | all 7   | model id(s) from [the matrix](#the-matrix); repeatable / comma-separated                                                                     |
+| `--repeats`             | 1       | copies per cell (surfaces variance)                                                                                                          |
+| `--concurrency`         | 2       | cells run at once **per harness**: Claude and Codex cells have separate pools of this size, so a mixed run has up to twice as many in flight |
+| `--smoke`               | off     | collapse to the single cheap cell                                                                                                            |
+| `--hard`                | off     | include the opt-in `-hard` variants in the default matrix — see below                                                                        |
+| `--review`              | off     | run the adversarial review stage inline (extra agents — see below)                                                                           |
+| `--review-report <dir>` | —       | review a past run's persisted diffs; no matrix run                                                                                           |
+| `--judge-report <dir>`  | —       | backfill quality scores for a past run's null-quality cells; no matrix run — see [Judge backfill](#judge-backfill---judge-report)            |
+| `--publish`             | off     | after the run, render the committed publish artifacts — see below                                                                            |
+| `--publish-from <dir>`  | —       | render publish artifacts from a past report; no matrix run                                                                                   |
+| `--resume <dir>`        | —       | resume an interrupted run into `<dir>` instead of starting a new one — see [Resuming a run](#resuming-a-run)                                 |
 
-Judge configuration is environment-only, sharing the eval's defaults:
-`DEEPSEEK_API_KEY` (presence gates judging), `DEEPSEEK_MODEL_ID`
-(`deepseek-v4-flash`), `DEEPSEEK_BASE_URL` (`https://api.deepseek.com`).
+Judge configuration is environment-only: `DEEPSEEK_API_KEY` (presence gates
+judging), `DEEPSEEK_MODEL_ID` (default `deepseek-flash`), `DEEPSEEK_BASE_URL`
+(default `https://api.deepseek.com`).
 
 ## Completion startup timing
 
@@ -73,36 +75,70 @@ guarantee (lazy modules, no telemetry) is a unit test in `apps/cli`.
 
 ## Auth
 
-Auth is inherited from the process environment — a Claude Code session (via
-`CLAUDE_CONFIG_DIR`) or `ANTHROPIC_API_KEY` if set. A cell whose agent cannot
-authenticate is skipped gracefully rather than reported as a zeroed run.
+Each harness uses its own login, chosen by an environment variable:
 
-By **default**, a run authenticates as whatever account the invoking shell
-session is already using — the same account `mise run bench` inherits from
-however Claude Code itself was launched. To route a run to a **specific**
-account instead (see this machine's multi-account setup in the root
-`CLAUDE.md`), set `CLAUDE_CONFIG_DIR` before invoking:
+| variable            | cells  | when unset                                  |
+| ------------------- | ------ | ------------------------------------------- |
+| `CLAUDE_CONFIG_DIR` | Claude | the account the invoking shell already uses |
+| `CODEX_HOME`        | Codex  | every Codex cell is refused                 |
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-accounts/aligned mise run bench -- --smoke
+CLAUDE_CONFIG_DIR=~/.claude-accounts/aligned CODEX_HOME=~/.codex-accounts/bench \
+  mise run bench
 ```
 
-This works because `src/agent.ts`'s `buildAgentEnv` spreads the harness
-process's own `env` into the Agent SDK's `query()` `env` option BEFORE
-overlaying `CLAUDE_CODE_EFFORT_LEVEL` — the SDK forwards `Options.env` verbatim
-to the spawned Claude Code child process's environment, so every variable the
-invoking shell set (in particular `CLAUDE_CONFIG_DIR`) reaches the agent that
-actually authenticates, exactly as it would for an interactive session.
-`ANTHROPIC_API_KEY`, if set, wins over any session-based auth.
+A run narrowed with `--model` to one vendor needs only that vendor's login, plus
+the Claude one if `--review` is on, since the reviewer is a Claude model. For
+Claude cells, `ANTHROPIC_API_KEY` wins over a session login when it is set.
+
+Codex uses the `CODEX_HOME` directory in place; the harness never copies the
+login. Codex loads some files from that directory whatever flags it is given, so
+a cell is also refused when `CODEX_HOME` holds an `AGENTS.md`, an
+`AGENTS.override.md`, or user skills under `skills/`. Cells run at the same time
+share one login, and two that refresh it together can make one fail. A Codex
+cell that fails on auth before it has used a tool is therefore retried once.
+
+A refused or unauthenticated cell is recorded as skipped, never as a zeroed
+result; see [Skipped cells](#skipped-cells).
+
+The agent inherits the invoking environment, with these exceptions:
+
+- `DEEPSEEK_*`, `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are
+  dropped for both harnesses. The first is the judge's; the others would
+  override the Codex login. Codex cells also lose every `ANTHROPIC_*` and
+  `CLAUDE_*` variable.
+- The variables that identify an enclosing Claude Code session are dropped, so a
+  run started from inside one does not pass that session on.
+- `PATH` starts with the arm's own tool (see [Sandbox](#sandbox)), and `ZDOTDIR`
+  is an empty directory, so the operator's zsh startup files cannot put another
+  copy ahead of it. Codex cells also get an empty `HOME`, which keeps
+  `~/.agents/skills` out. Claude cells keep the real `HOME`, because the login
+  may need the keychain.
 
 ## The matrix
 
 A cell is `{ scenario, arm, model, repeat }`. The full product is 11 scenarios
-(one per cospec schema type) × 2 arms × 2 models × `repeats`. Each cell runs in
-its own `mkdtemp` git repo seeded from the scenario's fixture, with a baseline
-commit so task-completion diffs have a reference point. Effort is tied to the
-model — sonnet-5 → high, opus-4-8 → medium — via `CLAUDE_CODE_EFFORT_LEVEL`, so
-the matrix stays two-dimensional instead of exploding into a model×effort grid.
+(one per cospec schema type) × 2 arms × 7 models × `repeats`: 154 cells per
+repeat, 88 of them on Codex and 66 on Claude Code.
+
+| model               | harness     | effort |
+| ------------------- | ----------- | ------ |
+| `claude-opus-5-6`   | Claude Code | medium |
+| `claude-sonnet-5-6` | Claude Code | high   |
+| `claude-haiku-5-5`  | Claude Code | high   |
+| `gpt-6.3-astra`     | Codex CLI   | medium |
+| `gpt-6.2-sol`       | Codex CLI   | high   |
+| `gpt-6.1-terra`     | Codex CLI   | high   |
+| `gpt-6-luna`        | Codex CLI   | high   |
+
+Effort is tied to the model, so the matrix does not grow into a model×effort
+grid. Each vendor's flagship runs at medium and every other model at high.
+Effort is always passed explicitly, because a harness's own default differs per
+model.
+
+The benchmark compares arms: the two cells of a pair share the model, harness,
+effort and limits. Comparing models is weaker evidence. Models of different
+vendors also differ in harness, built-in system prompt, tools and limits.
 
 ## Hard-mode variants (opt-in, `--hard`)
 
@@ -111,9 +147,10 @@ the matrix stays two-dimensional instead of exploding into a model×effort grid.
 > 3+ files, so a cell can run noticeably longer and cost noticeably more than a
 > standard cell of the same type. They are **never** included by default —
 > running the full matrix with `--hard` grows the scenario-id count from 11 to
-> 16 (roughly **1.45×**), and each hard cell also costs meaningfully more than
-> its standard counterpart. Start with `--scenario feat-hard --hard` (a single
-> scenario) rather than a bare `--hard` full-matrix run.
+> 16 (roughly **1.45×**, 224 cells instead of 154), and each hard cell also
+> costs meaningfully more than its standard counterpart. Start with
+> `--scenario feat-hard --hard` (a single scenario) rather than a bare `--hard`
+> full-matrix run.
 
 The 5 "heavy" scenario types (`feat`, `fix`, `perf`, `refactor`, `revert`) each
 have a `-hard` sibling — `scenarios/{feat,fix,perf,refactor,revert}-hard.ts` —
@@ -148,70 +185,148 @@ always resolves regardless of `--hard` — only the "all scenarios" default set 
 hard-gated:
 
 ```bash
-mise run bench -- --scenario feat-hard        # one hard cell, no --hard needed
+mise run bench -- --scenario feat-hard        # one hard scenario (14 cells), no --hard needed
 mise run bench -- --hard --scenario feat-hard # equivalent
 mise run bench -- --hard                      # full matrix INCLUDING all 5 hard variants
 ```
 
 ## The two arms
 
-The task prompt is **identical** across arms and models; only the tool and the
-model/effort vary. The scenario prompt itself is a plain engineering task and
-never mentions a spec-driven workflow — see
-[Workflow framing](#workflow-framing) for how the agent is told one exists.
+The task prompt is **identical** across arms and models. The scenario prompt
+itself is a plain engineering task and never mentions a spec-driven workflow;
+see [Workflow framing](#workflow-framing) for how the agent is told one exists.
 
 - **cospec arm** — the sandbox is initialized by the **working-tree CLI**
-  (`apps/cli/src/index.ts … init . --harness claude --yes`), so the generated
-  `cospec-*` skills and typed schemas come from the current tree under test.
+  (`apps/cli/src/index.ts … init . --harness <claude|codex> --yes`), so the
+  generated `cospec-*` skills and typed schemas come from the current tree under
+  test.
 - **openspec arm** — initialized by the repo's pinned `@fission-ai/openspec`
   1.17.0 binary, resolved **by path** (never `$PATH`), running
-  `openspec init . --tools claude`, which ships OpenSpec's own `openspec-*`
-  skills.
+  `openspec init . --tools <claude|codex>`, which ships OpenSpec's own
+  `openspec-*` skills.
 
-Both tools ship their entire agent-facing guidance **as skills** under
-`.claude/skills/<tool>-*` (neither writes a root `CLAUDE.md`/`AGENTS.md`), so
-the harness enables `skills: 'all'` for **both** arms — symmetrically. A sandbox
-only ever contains its own tool's skills, so `'all'` surfaces exactly that
-tool's guidance. This is deliberate: under the hermetic `settingSources: []`
-enabling skills for one arm but not the other would risk running the openspec
-arm with no guidance at all, biasing the comparison.
+Both tools ship their agent-facing guidance **as skills**, under
+`.claude/skills/<tool>-*` for Claude Code and `.agents/skills/<tool>-*` for
+Codex. Neither writes a root `CLAUDE.md` or `AGENTS.md`. A sandbox only ever
+contains its own tool's skills, and an agent with none of them would have no
+guidance at all, so both drivers refuse a cell whose sandbox has no skills.
+
+## Sandbox
+
+Each cell gets a private temporary root, removed whole after scoring. No two
+cells share a parent below the system temp directory.
+
+- **`project/`** is the agent's working directory: a git repo seeded from the
+  scenario's fixture, with a baseline commit that task-completion checks and the
+  captured diff start from.
+- **`bin/`** holds one executable, `cospec` or `openspec`, and comes first on
+  the agent's PATH. The skills tell the agent to run that name, so it must
+  answer with the program that ran init: the working-tree CLI or the pinned
+  binary, both by resolved path. The harness runs `<tool> --version` through
+  that PATH before the agent starts, and a tool that does not answer stops the
+  cell before any agent spend.
+- **`toolhome/`** holds the home, XDG and `CODEX_HOME` directories init runs
+  with, and the XDG directories the tool uses when the agent runs it.
+- **`home/`** is empty, for the agent's `ZDOTDIR` and Codex's `HOME`.
+
+Because init sees fresh directories, each tool installs its own shipped defaults
+and the operator's global OpenSpec config no longer decides which skills a cell
+gets. The defaults differ: cospec installs 12 skills and OpenSpec 6 (its `core`
+profile), on either harness. That is a property of the tools, and the benchmark
+leaves it as it is.
+
+The isolation is about configuration, not containment. Both agents run without
+approval prompts or an OS sandbox, so they can read and write outside their
+cell.
 
 ## Workflow framing
 
 A scenario's `prompt` (see `packages/bench/scenarios/*.ts`) is a plain
 engineering task — it never mentions a spec-driven workflow, cospec, or
 OpenSpec. Left there alone, the agent has no reason not to solve the task
-directly, which measures nothing about either tool. `src/agent.ts` appends one
-extra, **byte-identical** instruction to both arms' SDK `systemPrompt` (via the
-`{ type: 'preset', preset: 'claude_code', append: … }` form, which keeps Claude
-Code's own default system prompt and adds to it rather than replacing it):
+directly, which measures nothing about either tool. The harness adds one
+instruction, **byte-identical** for both arms:
 
 > This repository manages every change through a spec-driven workflow whose
 > skills are installed under .claude/skills. Before implementing, scaffold or
 > propose a change using that tooling, author its required artifacts, validate
 > it, then implement and complete the change through the workflow.
 
-The wording is deliberately tool-neutral — it names neither tool — so it tells
-the agent a workflow exists and where to find it without itself favoring either
-arm; each sandbox only ever contains its own tool's skills under
-`.claude/skills/<tool>-*`, so the same sentence resolves to a different concrete
-workflow per arm.
+Codex cells get the same text with `.agents/skills` as the path; nothing else
+differs between harnesses. Claude Code receives it appended to its own default
+system prompt, Codex as developer instructions beside its built-in ones.
+
+The wording is deliberately tool-neutral: it names neither tool, so it tells the
+agent a workflow exists and where to find it without favoring either arm. The
+same sentence resolves to a different concrete workflow per arm because each
+sandbox holds only its own tool's skills.
 
 ## Transport
 
-The agent is driven by `@anthropic-ai/claude-agent-sdk`'s `query()` — real
-headless Claude Code, not a hand-rolled tool loop. Options are hermetic:
-`settingSources: []` (no `CLAUDE.md`/user config leaks in), `mcpServers: {}` +
-`strictMcpConfig` (no MCP), `persistSession: false`, an explicit
-code-editing-minimum tool allowance (`Bash`, `Read`, `Write`, `Edit`, `Glob`,
-`Grep` — no `WebFetch`/`WebSearch`/`Task`, so cells stay comparable and
-offline), a per-scenario `maxTurns` (70 for lite types — build, chore, ci, docs,
-style, test; 120 for full types — feat, fix, perf, refactor, revert — calibrated
-for the full propose->author->validate->implement->archive cycle, not direct
-implementation), and a hard `maxBudgetUsd` ceiling (default 10). Telemetry is
-read verbatim from the SDK's own init and result messages (Claude Code version,
-resolved model, subtype, cost, durations, turns, token and per-model usage,
-terminal reason) — never the assistant's text or tool payloads.
+Both drivers run the vendor's real headless agent, not a hand-rolled tool loop,
+and read only structure from it: versions, model, outcome, cost, duration, turn
+or tool-call counts, and token usage. The assistant's text, commands and tool
+output never reach a report.
+
+### Claude models: the Agent SDK
+
+Claude cells run through `query()` of `@anthropic-ai/claude-agent-sdk`, pinned
+to `0.3.357`, which bundles Claude Code 2.1.357.
+
+- **Settings.** Only the sandbox's own project settings load, since Claude Code
+  finds project skills through that source alone. The operator's settings,
+  skills, plugins, hooks and `CLAUDE.md` stay out, as do MCP servers, auto
+  memory, session persistence and the skills Claude Code bundles.
+- **Skills.** A cell is offered exactly the skills its sandbox installed, by
+  name. The harness checks them against the agent's init message and stops the
+  cell as a `config` failure when one is missing.
+- **Tools.** The agent has `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep` and
+  `Skill`, and no others. There is no web access tool and no subagent tool.
+
+### GPT models: the Codex CLI
+
+GPT cells spawn the `codex` found on PATH, one `codex exec` process per cell.
+The CLI is not pinned. Its version is recorded, and it should not change partway
+through a matrix. OpenAI documents 0.159.0 as the minimum for `gpt-6.1-terra`;
+the Codex source gives 0.177.0 as the minimum client version for
+`gpt-6.3-astra`, and whether an older CLI is turned away was not tested.
+
+- **Unattended and ephemeral.** No approvals, no Codex sandbox (the Claude cells
+  have none either), and no saved session.
+- **The operator's setup is off:** user config, rules, hooks, plugins,
+  connectors, memories and bundled skills. So are web search, subagents, and the
+  browser and image tools. An option the installed CLI does not recognize fails
+  the cell instead of being ignored.
+- **One context window.** All four models run with a 272,000-token window.
+  OpenAI charges a higher rate for a request above 272,000 input tokens, and
+  Codex's event stream does not show which requests crossed that line. One
+  window keeps the models level and is meant to keep every request in the priced
+  tier. That it always does was not verified.
+- **Per run.** The model, the effort and the workflow instruction are passed on
+  each invocation.
+
+Codex reports neither a turn count nor the model that served a cell. The harness
+records completed tool calls instead of turns, and the requested model id. A
+cell in which Codex reports a reroute to another model is not scored.
+
+### Limits
+
+| limit              | Claude cells                                           | Codex cells |
+| ------------------ | ------------------------------------------------------ | ----------- |
+| turns (`maxTurns`) | 70 for lite types, 120 for full types, 150 for `-hard` | none        |
+| spend              | 10 USD                                                 | none        |
+| wall clock         | 30 minutes                                             | 30 minutes  |
+
+Lite types are build, chore, ci, docs, style and test; full types are feat, fix,
+perf, refactor and revert. The turn limits are calibrated for the whole propose
+→ author → validate → implement → archive cycle, not direct implementation. The
+Codex CLI has no turn or spend limit, which is why every cell has a wall-clock
+ceiling. When a cell ends, the harness also kills whatever the agent left
+running in its sandbox.
+
+Reaching a limit is a result, not an infrastructure failure: the cell is scored
+on what it left behind. A cell that times out reports no usage, so its
+[cost](#cost) is unknown.
 
 ## Mechanical metrics (authoritative — no LLM)
 
@@ -332,16 +447,64 @@ scenario's own actual task — and adding each plant was re-checked against its
 scenario's existing visible test suite, completion predicate, and hidden-test
 fail-before/pass-after guarantee (see `scenarios/planted/README.md`).
 
+## Cost
+
+Every cost is an **API list-price equivalent, not a bill**. A run under a
+subscription login is not charged per token. The figure covers the benchmarked
+agent only, not the judge or the reviewer. Each cell records which of two
+sources its cost came from:
+
+- **Claude cells** carry the figure Claude Code computes itself. Under a
+  subscription login it writes its prompt cache with a 1-hour lifetime, and
+  those writes are priced at the 1-hour rate.
+- **Codex cells** are priced by the harness, because Codex reports tokens and no
+  dollar figure. `packages/bench/src/pricing.ts` holds OpenAI's published list
+  prices as of 2026-12-23 and must be updated by hand when they change. Cached
+  input is charged at its own rate, and reasoning tokens as output. Codex
+  reported zero cache writes in every probe, even with a warm cache, so the cost
+  may be understated: by at most a quarter of the uncached-input part, the
+  premium a cache write carries.
+
+A cell that ends without usage has **no cost**, never 0. This happens when a
+cell times out, and when a Codex cell fails. Such a cell is left out of cost
+means, spreads and paired comparisons.
+
+Two columns report cost:
+
+- **`cost($)`** is the mean cost of a cell.
+- **`$/task`** is the group's total spend divided by the number of its tasks
+  that were completed: what one finished task cost, with failed attempts charged
+  to the ones that finished. It equals `cost($)` when every task was completed
+  and is higher otherwise. It is a dash when none was. Cells with no cost are
+  left out of both the spend and the count.
+
+The **"Cost per task"** section collapses every scenario into one row per model
+and arm. Its `no-cost` column counts the cells that ran but have no cost. Read
+it first: a model whose failures lost their spend looks cheaper than it was.
+
+The token columns use one definition for both harnesses. `tok-in` is uncached
+input: Claude Code reports it that way, and the harness subtracts cached and
+cache-write tokens from Codex's total. `tok-out` includes reasoning. Because
+Codex does not report cache writes, any it makes stay in its `tok-in`, while
+Claude's are excluded. Compare `tok-in` between arms, not between harnesses.
+
 ## Quality judge (DeepSeek)
 
-A non-Claude judge (avoiding self-preference) scores **redacted, defensively
-truncated** artifact text on a per-axis 0–3 rubric — completeness, internal
-consistency, ambiguity (inverted: 3 = crisp), verifiability, traceability — at
-temperature 0, k=3 samples averaged. The judge is prompted for brief per-axis
-reasoning followed by a delimited final JSON verdict; a sample that hits the
-token ceiling (`finish_reason: 'length'`) is discarded rather than parsed from a
-truncated fragment. Quality is `null` when the key is unset, there is nothing to
-judge, or every sample fails to parse — never a fabricated score.
+A judge from neither benchmarked vendor (avoiding self-preference) scores
+**redacted, defensively truncated** artifact text on a per-axis 0–3 rubric —
+completeness, internal consistency, ambiguity (inverted: 3 = crisp),
+verifiability, traceability — at temperature 0, k=3 samples averaged. The judge
+is prompted for brief per-axis reasoning followed by a delimited final JSON
+verdict; a sample that hits the token ceiling (`finish_reason: 'length'`) is
+discarded rather than parsed from a truncated fragment. Quality is `null` when
+the key is unset, there is nothing to judge, or every sample fails to parse —
+never a fabricated score.
+
+The default model id is `deepseek-flash`; `DEEPSEEK_MODEL_ID` overrides it. That
+id floats: DeepSeek can point it at a newer snapshot without notice. The harness
+records the model name the API returns, and reports show it when it differs from
+the id requested. Compare quality scores only between runs judged by the same
+model.
 
 ## Judge backfill (`--judge-report`)
 
@@ -364,9 +527,9 @@ agent re-run, mirroring `--review-report`'s standalone-mode structure:
    ceiling) and calls the real `judgeArtifacts` against it.
 3. Updates the row in place — a successful score clears any stale `judgeError`;
    a repeat failure records a fresh one — and rewrites the WHOLE `cells.jsonl`
-   (`writeCellsJsonl`), then regenerates that run's `aggregate.json` and
-   `summary.md` from the updated rows, exactly like `--review-report` does for
-   its own file pair.
+   (`writeCellsJsonl`), with the judge's served model name, then regenerates
+   that run's `aggregate.json` and `summary.md` from the updated rows, exactly
+   like `--review-report` does for its own file pair.
 
 Requires `DEEPSEEK_API_KEY` — there is nothing to backfill scores WITH
 otherwise, so a missing key exits 2 rather than silently doing nothing (unlike a
@@ -376,7 +539,7 @@ standalone mode: mutually exclusive with every cell-selecting flag, `--publish`,
 may run per invocation.
 
 ```bash
-mise run bench -- --judge-report packages/bench/reports/2026-07-17T20-01-31-623Z
+mise run bench -- --judge-report reports/2026-07-17T20-01-31-623Z
 ```
 
 ## Repeats and statistical significance
@@ -397,13 +560,14 @@ it never invokes the agent or the benchmark matrix itself.
   cells with the SAME scenario type + model + repeat across the two arms and
   compares cost, duration, and schema-conformance issues pairwise: which arm had
   the lower value on that matched pair, tallied as win/loss/tie across all
-  matched repeats for that `(type, model)`. A simple two-sided exact sign test
-  (H0: either arm is equally likely to win) accompanies the tally. A group is
-  reported as **"not distinguishable at this n"** whenever the two arms' value
-  ranges overlap OR there are fewer than 2 matched pairs — the harness never
-  asserts a winner off a single repeat's noise. At the common `n=1` case, every
-  row states `n=1 — no significance claim` verbatim rather than rendering a bare
-  dash or, worse, a spurious verdict.
+  matched repeats for that `(type, model)`. A pair counts for cost only when
+  both cells have one. A simple two-sided exact sign test (H0: either arm is
+  equally likely to win) accompanies the tally. A group is reported as **"not
+  distinguishable at this n"** whenever the two arms' value ranges overlap OR
+  there are fewer than 2 matched pairs — the harness never asserts a winner off
+  a single repeat's noise. At the common `n=1` case, every row states
+  `n=1 — no significance claim` verbatim rather than rendering a bare dash or,
+  worse, a spurious verdict.
 
 ## Adversarial review (bugs that slipped through)
 
@@ -413,17 +577,18 @@ reads each cell's produced code diff and counts real correctness bugs that
 survived a skeptical second look.
 
 Before a sandbox is torn down, `src/sandbox.ts`'s `captureSandboxDiff` records
-the agent's change as a unified diff from the seed commit — tracked edits plus
-untracked new files — **excluding** the spec-workflow dirs (`openspec/`,
-`.claude/`, `.codex/`, `.opencode/`) and the injected `hidden-tests/`, so the
-diff is the arm-agnostic engineering change only. It is written **redacted and
-size-capped** to `packages/bench/reports/<ts>/snapshots/<cellKey>.diff`
-(`src/report.ts`'s `writeCellDiff`).
+the agent's change as a unified diff from the seed commit — work the agent
+committed, uncommitted edits, and untracked new files — **excluding** the
+spec-workflow dirs (`openspec/`, `.claude/`, `.agents/`, `.codex/`,
+`.opencode/`) and the injected `hidden-tests/`, so the diff is the arm-agnostic
+engineering change only. It is written **redacted and size-capped** to
+`packages/bench/reports/<ts>/snapshots/<cellKey>.diff` (`src/report.ts`'s
+`writeCellDiff`).
 
 `src/review.ts` then reviews that diff:
 
-- **K=2 independent reviewer runs** — a cheap `claude-haiku-4-5-20251001`
-  (effort high, read-only tools, low `maxTurns`, small budget) each prompted to
+- **K=2 independent reviewer runs** — a cheap `claude-haiku-5-5` (effort high,
+  an empty working directory, low `maxTurns`, small budget) each prompted to
   find real CORRECTNESS bugs (logic errors, off-by-one, unhandled edge cases —
   explicitly NOT style, formatting, docs, test coverage, or spec-workflow
   concerns) and return a strict JSON findings array.
@@ -432,10 +597,16 @@ size-capped** to `packages/bench/reports/<ts>/snapshots/<cellKey>.diff`
   to REFUTE it against the diff. Only findings the verifier cannot refute count
   as `MechanicalMetrics.reviewDefects.confirmed` — an unparseable or ambiguous
   verdict refutes, so the confirmed count is never inflated on a parse failure.
+  The other side of that rule is that a reviewer run with no usable reply counts
+  as finding nothing.
 - **Arm-blind** — reviewers and verifiers never learn which arm produced a diff:
   the diff and task text are scrubbed of `cospec`/`openspec` identifiers and
   every prompt passes an `assertArmBlind` guard before it is sent. Contaminating
   the reviewer with the arm would invalidate the comparison.
+- **One reviewer model for every cell** — GPT diffs are reviewed by a Claude
+  model, and the `claude-haiku-5-5` cells by the model that wrote them. That is
+  a caveat when comparing review defects between models. It does not affect
+  cospec versus openspec, since both arms of a pair get the same reviewer.
 
 Review is **off by default** (it spawns extra agents and costs money). Enable it
 inline with `--review`, or run it **post-hoc** over a finished run with
@@ -448,10 +619,10 @@ comparison gains a `review defects` metric.
 ## Resuming a run
 
 A matrix run can be long (dozens to hundreds of cells) and can be interrupted —
-`Ctrl-C`, a machine sleep, a crashed agent process. **Interrupted runs lose
-nothing**: every cell result is appended to `<runDir>/cells.jsonl` as it
-finishes, so `--resume <reportDir>` picks a partial run back up rather than
-re-running cells that already completed.
+`Ctrl-C`, a machine sleep, a usage limit. **Interrupted runs lose nothing**:
+every cell result is appended to `<runDir>/cells.jsonl` as it finishes, so
+`--resume <reportDir>` picks a partial run back up rather than re-running cells
+that already have a result.
 
 ```bash
 mise run bench -- --hard --repeats 3 --resume reports/2026-07-17T20-01-31-623Z
@@ -465,7 +636,8 @@ responsible for reproducing the original invocation's axis flags; `expandMatrix`
 is a pure function of `(availableIds, filters)`, so the same flags always
 produce the same cell set in the same order, which is what makes skip-matching
 correct. Passing a narrower or wider set of axis flags on resume is more likely
-a mistake than a scenario worth achieving.
+a mistake than a scenario worth achieving; the report keeps the rows the
+original run wrote either way.
 
 What resuming does, in order:
 
@@ -477,11 +649,13 @@ What resuming does, in order:
 2. Expands the requested matrix exactly as a fresh run would, then computes each
    cell's `cellKey` (`scenario__arm__model__rRepeat` — see the "Repeat spread"
    note above: the repeat index IS part of the key, so a partial `--repeats 3`
-   run resumes per-repeat, not per-scenario) and skips any cell already present
-   in the loaded rows, logging `skipped N already-complete cells`.
-3. Runs only the missing cells, appending each result to the SAME `cells.jsonl`
-   (never truncated or rewritten) and copying new artifact snapshots/diffs
-   alongside the existing ones under `snapshots/`.
+   run resumes per-repeat, not per-scenario) and leaves alone any cell that has
+   a real result, logging how many are complete and how many will run. A cell
+   whose row says it was skipped has no result, so it runs again.
+3. Runs the missing and the skipped cells, appending each result to the SAME
+   `cells.jsonl`. A cell's old snapshot and diff are removed before it runs
+   again. When the run ends, `cells.jsonl` is rewritten with one row per cell: a
+   real result replaces a skipped row, never the other way round.
 4. If `--review` is set, ALSO backfills the adversarial review stage onto
    already-complete cells that have no `reviewDefects` yet (mechanical metrics
    were scored, but review was off, or failed, on the original invocation) —
@@ -493,6 +667,38 @@ What resuming does, in order:
    reads as one complete matrix, never just the tail that was re-run.
    `--publish` renders the committed artifacts from that same full set.
 
+### Skipped cells
+
+A cell that failed because of the account, the service or the setup says nothing
+about either tool. It is recorded as `skipped` with a reason, gets no scores,
+and is left out of every table. The account and service kinds, recorded as
+`infraFailure` in the cell's telemetry, are:
+
+| kind          | meaning                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------- |
+| `usage_limit` | the account's usage or spend limit is used up                                                     |
+| `rate_limit`  | requests were still rate-limited after the agent's own retries                                    |
+| `auth`        | the login was missing, expired or refused                                                         |
+| `overloaded`  | the service was overloaded or unreachable                                                         |
+| `rerouted`    | another model answered, so the cell does not measure the one it names                             |
+| `config`      | the setup was refused, the model or an option was rejected, or an installed skill was not offered |
+
+A cell is also skipped when its sandbox could not be built, when scoring failed,
+or when the agent ended without any result.
+
+An error the agent retried successfully is not a failure. Codex gives no error
+code, only a message, so its failures are sorted by matching the message text; a
+reworded one can be scored as the cell's own failure.
+
+After the first usage limit, no further cells of that harness start. Cells in
+flight finish, the queued ones are recorded as not attempted, and the other
+harness carries on. Once the limit resets, `--resume` the same directory with
+the same flags.
+
+**Publish only when a resume leaves nothing skipped.** The `cells:` line of
+`summary.md` and of the published header counts skipped cells, but nothing stops
+a publish that has some, and its tables would then compare uneven groups.
+
 ## Publishing
 
 Every report under `packages/bench/reports/<ts>/` is git-ignored and local-only
@@ -501,18 +707,18 @@ tracked artifacts from a run's aggregate — `src/publish.ts`:
 
 - **`packages/bench/RESULTS.md`** — the full human-friendly document: a
   provenance header, then exactly the same per-scenario × arm × model table,
-  legend/footnotes, "Repeat spread", and "Paired comparison" sections
-  `summary.md` renders (`report.ts`'s `renderSummaryBody`, shared rather than
-  duplicated).
+  legend/footnotes, "Cost per task", "Repeat spread", and "Paired comparison"
+  sections `summary.md` renders (`report.ts`'s `renderSummaryBody`, shared
+  rather than duplicated).
 - **The root `README.md`'s managed block**, between `<!-- bench:start -->` and
   `<!-- bench:end -->` markers — a compact top-line table, one row per (arm,
   model) collapsed across every scenario (escaped defects, confirmed review
-  defects, planted-bug catch rate, mean cost, mean duration —
-  `aggregateByArmModel`/`renderCompactArmModelMarkdown`, reusing the exact same
-  `reduceGroup` reduction `summary.md`'s per-scenario rows use), the same
-  provenance header, and a link out to `RESULTS.md` for the full detail. The
-  replace is **idempotent** — re-publishing rewrites only the content between
-  the markers, mirroring `scripts/mise-tasks/agents/sync`'s CLAUDE.md
+  defects, planted-bug catch rate, mean cost, cost per completed task, mean
+  duration — `aggregateByArmModel`/`renderCompactArmModelMarkdown`, reusing the
+  exact same `reduceGroup` reduction `summary.md`'s per-scenario rows use), the
+  same provenance header, and a link out to `RESULTS.md` for the full detail.
+  The replace is **idempotent** — re-publishing rewrites only the content
+  between the markers, mirroring `scripts/mise-tasks/agents/sync`'s CLAUDE.md
   shared-block pattern. If `README.md` has no markers yet, the block is inserted
   before the first `## License` heading (or appended at the end if there is
   none).
@@ -534,17 +740,25 @@ Two flags drive it:
 with the same header: the commit SHA (hyperlinked to
 `https://github.com/<org>/<repo>/commit/<sha>`, with org/repo derived from the
 `origin` remote at runtime — never hardcoded), the tag name if HEAD is EXACTLY
-tagged, the publish date (ISO), the Claude Code version, the model ids + efforts
-and arms actually present in the published results, cell/repeat counts, and
-judge status. When the working tree was dirty or the branch wasn't `main` at
-publish time, an explicit **WARNING** banner says so — and the publish still
-happens regardless; the banner is a disclosure, not a gate. This is why the
-**canonical publish** is from a clean `main` checkout: `RESULTS.md`/the README
-block read as "what cospec looked like at commit X," and that claim is only as
-trustworthy as the commit it names. A publish from a dirty branch (e.g. while
-developing this very feature) is legitimate for smoke-testing the mechanism, but
-its WARNING banner is the harness telling you, honestly, not to treat it as that
-release-verified claim.
+tagged, whether the commit is on `main` or else the branch name, the publish
+date (ISO), the Claude Code version, the Codex version when Codex cells ran, the
+model ids + efforts and arms actually present in the published results,
+cell/repeat counts, and the judge id with the model that served it.
+
+An explicit **WARNING** banner appears when the working tree was dirty or the
+commit was not on `main` at publish time. The publish still happens; the banner
+is a disclosure, not a gate. The check asks whether HEAD is an ancestor of
+`origin/main` as last fetched, not what the branch is called, so a worktree at a
+commit of `main` publishes without a banner. Run `git fetch` first. The
+**canonical publish** is from a clean checkout of a commit on `main`:
+`RESULTS.md` and the README block read as "what cospec looked like at commit X,"
+and that claim is only as trustworthy as the commit it names. The commit is the
+one checked out when publishing, so publish a past report from the commit that
+produced it.
+
+**Results published before the seven-model matrix are not comparable with later
+ones.** The models, the agent options, the way skills are installed and offered,
+and the tool on the agent's PATH all changed with it.
 
 Every publish passes through the same redaction self-check as every other bench
 artifact (see below) before either file is written.
@@ -559,10 +773,11 @@ arm × model table — grouped by SCENARIO ID, not cospec type, so a `-hard`
 variant never merges into its base scenario's row (see "Hard-mode variants"
 above) — reporting quality, schema conformance, native-valid rate, escaped
 defects, confirmed review defects, planted-bug-caught rate, task-done rate,
-duration, cost, and tokens, a "Repeat spread" section, and a "Paired comparison"
-section, plus a `snapshots/` directory holding each cell's redacted artifact
-snapshot (`<cellKey>.json`) and its redacted code diff (`<cellKey>.diff`, the
-input to the adversarial review stage). The artifact snapshot is also the input
+duration, cost, cost per completed task, and tokens, a "Cost per task" section,
+a "Repeat spread" section, and a "Paired comparison" section, plus a
+`snapshots/` directory holding each cell's redacted artifact snapshot
+(`<cellKey>.json`) and its redacted code diff (`<cellKey>.diff`, the input to
+the adversarial review stage). The artifact snapshot is also the input
 `--judge-report` (see above) rebuilds a past cell's judge text from, without
 re-running any agent. Every object passes a **sentinel self-check before it
 touches disk**: reports carry only counts, scores, rule ids, durations,

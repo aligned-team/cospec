@@ -139,7 +139,7 @@ description = "Run the full cospec-vs-openspec benchmark matrix (advisory, never
 run = "mise run //packages/bench:bench"
 
 [tasks."bench:smoke"]
-description = "Single cheap bench cell: ci scenario, sonnet-5/high, cospec arm (advisory, never gates CI)"
+description = "Single cheap bench cell: ci scenario, haiku-5-5/high, cospec arm (advisory, never gates CI)"
 run = "mise run //packages/bench:smoke"
 
 [tasks."bench:complete"]

@@ -37,7 +37,7 @@ self-hosts: this repo's own `openspec/` tree is managed by cospec.
 | Git hooks     | hk (jdx/hk) via mise                                             |
 | Tests         | bun test — unit, contract (real binary), integration, pack smoke |
 | Eval          | DeepSeek v4 Flash (native API) — advisory, never gates CI        |
-| Bench         | Claude Agent SDK drives both arms; DeepSeek-judged — advisory    |
+| Bench         | Claude Agent SDK + Codex CLI; DeepSeek-judged — advisory         |
 
 ## Repository layout
 
