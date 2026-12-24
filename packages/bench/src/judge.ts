@@ -246,7 +246,13 @@ function parseSample(raw: string): Record<Axis, number> | undefined {
  * scored `quality: null` on all 44 cells with no diagnostic anywhere — see
  * `judgeArtifacts`'s doc comment).
  */
-type SampleOutcome = { ok: true; scores: Record<Axis, number> } | { ok: false; reason: string }
+type SampleOutcome = (
+  | { ok: true; scores: Record<Axis, number> }
+  | { ok: false; reason: string }
+) & {
+  /** The response's top-level `model`, when it named one. */
+  resolvedModel?: string
+}
 
 async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
   const fetchImpl = config.fetchImpl ?? fetch
@@ -268,16 +274,23 @@ async function oneSample(config: JudgeConfig, artifactText: string): Promise<Sam
   })
   if (!res.ok) return { ok: false, reason: `http ${res.status}` }
   const body = (await res.json()) as {
+    model?: unknown
     choices?: { message?: { content?: string }; finish_reason?: string }[]
   }
+  const resolvedModel =
+    typeof body.model === 'string' && body.model.trim().length > 0 ? body.model.trim() : undefined
   const choice = body.choices?.[0]
   // Hit the max_tokens ceiling before finishing reasoning + verdict — the tail
   // is a truncated fragment, not a parseable (or trustworthy) JSON object.
-  if (choice?.finish_reason === 'length') return { ok: false, reason: 'finish_reason:length' }
+  if (choice?.finish_reason === 'length') {
+    return { ok: false, reason: 'finish_reason:length', resolvedModel }
+  }
   const content = choice?.message?.content
-  if (typeof content !== 'string') return { ok: false, reason: 'no-content' }
+  if (typeof content !== 'string') return { ok: false, reason: 'no-content', resolvedModel }
   const parsed = parseSample(content)
-  return parsed === undefined ? { ok: false, reason: 'parse_failed' } : { ok: true, scores: parsed }
+  return parsed === undefined
+    ? { ok: false, reason: 'parse_failed', resolvedModel }
+    : { ok: true, scores: parsed, resolvedModel }
 }
 
 export interface JudgeResult {
@@ -290,6 +303,12 @@ export interface JudgeResult {
    * Never contains the API key, a raw completion, or artifact text.
    */
   error?: string
+  /**
+   * The model the API said served the request, from the first sample that named
+   * one. `JudgeConfig.model` can be a floating id, so this is what identifies
+   * the judge. Nothing else is taken from the response envelope.
+   */
+  resolvedModel?: string
 }
 
 function summarizeFailures(reasons: readonly string[]): string {
@@ -318,13 +337,15 @@ export async function judgeArtifacts(
 
   const samples: Record<Axis, number>[] = []
   const failures: string[] = []
+  let resolvedModel: string | undefined
   for (let i = 0; i < config.samples; i += 1) {
     const outcome = await oneSample(config, artifactText)
+    resolvedModel ??= outcome.resolvedModel
     if (outcome.ok) samples.push(outcome.scores)
     else failures.push(outcome.reason)
   }
   if (samples.length === 0) {
-    return { quality: null, error: summarizeFailures(failures) }
+    return { quality: null, error: summarizeFailures(failures), resolvedModel }
   }
 
   const mean = (axis: Axis): number => samples.reduce((sum, s) => sum + s[axis], 0) / samples.length
@@ -346,5 +367,6 @@ export async function judgeArtifacts(
       overall,
       samples: samples.length,
     },
+    resolvedModel,
   }
 }

@@ -138,6 +138,7 @@ async function runCell(
       const judged = await judgeArtifacts(judge, text)
       base.quality = judged.quality
       if (judged.error !== undefined) base.judgeError = judged.error
+      if (judged.resolvedModel !== undefined) base.judgeResolvedModel = judged.resolvedModel
     } else {
       base.quality = null
     }
@@ -287,6 +288,8 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
     r.quality = judged.quality
     if (judged.error !== undefined) r.judgeError = judged.error
     else delete r.judgeError
+    if (judged.resolvedModel !== undefined) r.judgeResolvedModel = judged.resolvedModel
+    else delete r.judgeResolvedModel
     if (judged.quality !== null) {
       scored += 1
       console.log(`  judged ${key} — overall ${judged.quality.overall.toFixed(2)}`)
@@ -295,6 +298,13 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
       console.log(`  judged ${key} — still null (${judged.error ?? 'nothing to judge'})`)
     }
   }
+
+  // A run whose judge was off now has scores, so its report must name what gave them.
+  if (scored > 0 && !meta.judgeEnabled) {
+    meta.judgeEnabled = true
+    meta.judgeModel = judge.model
+  }
+  meta.judgeResolvedModel = results.map((r) => r.judgeResolvedModel).find((v) => v !== undefined)
 
   await writeCellsJsonl(runDir, results, sentinels)
   await writeAggregate(runDir, meta, results, sentinels)
@@ -492,11 +502,15 @@ async function main(): Promise<number> {
   const claudeCodeVersion = ran
     .map((r) => r.telemetry?.claudeCodeVersion)
     .find((v) => v !== undefined)
+  const codexVersion = ran.map((r) => r.telemetry?.codexVersion).find((v) => v !== undefined)
+  const judgeResolvedModel = results.map((r) => r.judgeResolvedModel).find((v) => v !== undefined)
   const meta: RunMeta = {
     version: 1,
     startedAt,
     claudeCodeVersion,
+    codexVersion,
     judgeModel: judge?.model,
+    judgeResolvedModel,
     judgeEnabled,
     totalCells: cells.length,
     ranCells: ran.length,

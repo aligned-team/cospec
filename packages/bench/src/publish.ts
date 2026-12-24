@@ -6,7 +6,7 @@
 // the repo is continuously benchmarked.
 //
 // Rendering is intentionally NOT duplicated here: the per-scenario table,
-// legend, "Repeat spread", and "Paired comparison" sections all come straight
+// legend, "Cost per task", "Repeat spread", and "Paired comparison" sections come straight
 // from `report.ts`'s `renderSummaryBody` (the same function `summary.md`
 // uses) and `renderCompactArmModelMarkdown`/`aggregateByArmModel` (the
 // coarser arm×model reduction, sharing `report.ts`'s `reduceGroup` so a
@@ -23,7 +23,9 @@ import {
   aggregateByArmModel,
   type CellResult,
   isStaleSchema,
+  renderCodexLines,
   renderCompactArmModelMarkdown,
+  renderJudgeLine,
   renderSummaryBody,
   type RunMeta,
 } from './report.ts'
@@ -40,6 +42,8 @@ export interface GitInfo {
   /** True when `git status --porcelain` reports any change (staged, unstaged, or untracked). */
   dirty: boolean
   branch: string
+  /** True when HEAD is an ancestor of (or is) `origin/main` as last fetched; false when that ref is absent. */
+  onMain: boolean
 }
 
 /**
@@ -68,7 +72,11 @@ export async function collectGitInfo(repoRoot: string): Promise<GitInfo> {
   const statusResult = await spawnIn(['git', 'status', '--porcelain'], repoRoot)
   const dirty = statusResult.stdout.trim().length > 0
   const branch = (await spawnIn(['git', 'branch', '--show-current'], repoRoot)).stdout.trim()
-  return { sha, org, repo, tag, dirty, branch }
+  const ancestry = await spawnIn(
+    ['git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'],
+    repoRoot,
+  )
+  return { sha, org, repo, tag, dirty, branch, onMain: ancestry.exitCode === 0 }
 }
 
 export function commitUrl(git: Pick<GitInfo, 'org' | 'repo' | 'sha'>): string {
@@ -102,8 +110,10 @@ export interface Provenance {
   /** ISO timestamp of when the publish happened (NOT when the benchmark ran — see `renderProvenanceLines`). */
   generatedAt: string
   claudeCodeVersion?: string
+  codexVersion?: string
   judgeEnabled: boolean
   judgeModel?: string
+  judgeResolvedModel?: string
   totalCells: number
   ranCells: number
   skippedCells: number
@@ -122,8 +132,10 @@ export function buildProvenance(
     git,
     generatedAt,
     claudeCodeVersion: meta.claudeCodeVersion,
+    codexVersion: meta.codexVersion,
     judgeEnabled: meta.judgeEnabled,
     judgeModel: meta.judgeModel,
+    judgeResolvedModel: meta.judgeResolvedModel,
     totalCells: meta.totalCells,
     ranCells: meta.ranCells,
     skippedCells: meta.skippedCells,
@@ -136,21 +148,21 @@ export function buildProvenance(
 /**
  * Render the shared provenance block used by both RESULTS.md and the README
  * block: commit (hyperlinked, tag noted if HEAD is exactly tagged), ISO date,
- * Claude Code version, model ids + efforts, cell/repeat counts, judge status —
- * and an explicit WARNING banner when the working tree was dirty or the
- * current branch isn't `main` at publish time. The banner does not block
+ * Claude Code and Codex versions, model ids + efforts, cell/repeat counts, judge
+ * status — and an explicit WARNING banner when the working tree was dirty or the
+ * commit is not on `main` at publish time. It asks about the commit, not the
+ * branch name: a worktree can sit at a commit of `main` without ever having
+ * `main` checked out. The banner does not block
  * publishing (the task requires "still publishes") — it is a disclosure, not a
  * gate: point-in-time honesty rather than a promise that every publish comes
  * from a clean release build.
  */
 export function renderProvenanceLines(p: Provenance): string[] {
   const lines: string[] = []
-  if (p.git.dirty || p.git.branch !== 'main') {
+  if (p.git.dirty || !p.git.onMain) {
     const reasons = [
       p.git.dirty ? 'the working tree had uncommitted changes' : undefined,
-      p.git.branch !== 'main'
-        ? `the current branch was \`${p.git.branch}\` (not \`main\`)`
-        : undefined,
+      p.git.onMain ? undefined : 'the commit was not on `main`',
     ].filter((r): r is string => r !== undefined)
     lines.push(
       `> **WARNING:** published while ${reasons.join(' and ')} — treat this as a` +
@@ -159,14 +171,16 @@ export function renderProvenanceLines(p: Provenance): string[] {
     )
   }
   const commit = `[\`${p.git.sha.slice(0, 12)}\`](${commitUrl(p.git)})`
+  const place = p.git.onMain ? 'on `main`' : `on branch \`${p.git.branch}\``
   lines.push(
-    `- commit: ${commit}${p.git.tag !== undefined ? ` (tag \`${p.git.tag}\`)` : ''} on branch \`${p.git.branch}\``,
+    `- commit: ${commit}${p.git.tag !== undefined ? ` (tag \`${p.git.tag}\`)` : ''} ${place}`,
     `- published: ${p.generatedAt}`,
     `- claude code: ${p.claudeCodeVersion ?? 'unknown'}`,
+    ...renderCodexLines(p.codexVersion),
     `- arms: ${p.arms.length === 0 ? 'none' : p.arms.join(', ')}`,
     `- models: ${p.modelEfforts.length === 0 ? 'none' : p.modelEfforts.map((m) => `${m.model}/${m.effort}`).join(', ')}`,
     `- cells: ${p.ranCells} ran, ${p.skippedCells} skipped, ${p.totalCells} total (repeats=${p.repeats})`,
-    `- judge: ${p.judgeEnabled ? (p.judgeModel ?? 'enabled') : 'disabled (no DEEPSEEK_API_KEY)'}`,
+    renderJudgeLine(p),
   )
   return lines
 }
@@ -195,7 +209,8 @@ export function renderReadmeBlock(provenance: Provenance, results: readonly Cell
     '',
     ...renderCompactArmModelMarkdown(aggregateByArmModel(results)),
     '',
-    'Full per-scenario metrics, statistics, and the metric legend:',
+    'Costs are API list-price equivalents, not a bill; `$/task` is total spend divided by tasks',
+    'completed. Full per-scenario metrics, statistics, and the metric legend:',
     '[`packages/bench/RESULTS.md`](packages/bench/RESULTS.md).',
   ]
   return lines.join('\n')

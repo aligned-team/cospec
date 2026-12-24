@@ -181,6 +181,44 @@ describe('judgeArtifacts', () => {
     expect(error).toBeUndefined()
   })
 
+  test('returns the model the API said served the request, from the first sample that names one', async () => {
+    const models = [undefined, '  ', 'DeepSeek-V4.1-Flash-1214', 'a-later-snapshot']
+    let call = 0
+    const fetchImpl = (async () => {
+      const model = models[call]
+      call += 1
+      return jsonResponse({ ...(verdictReply(FULL_SCORES) as object), model })
+    }) as unknown as typeof fetch
+    const judged = await judgeArtifacts(config(fetchImpl, { samples: 4 }), 'artifact text')
+    expect(judged.quality?.samples).toBe(4)
+    expect(judged.resolvedModel).toBe('DeepSeek-V4.1-Flash-1214')
+  })
+
+  test('a sample that fails to score still names the model that served it', async () => {
+    const fetchImpl = (async () =>
+      jsonResponse({
+        ...(verdictReply(FULL_SCORES, 'length') as object),
+        model: 'DeepSeek-V4.1-Flash-1214',
+      })) as unknown as typeof fetch
+    const judged = await judgeArtifacts(config(fetchImpl), 'artifact text')
+    expect(judged.quality).toBeNull()
+    expect(judged.resolvedModel).toBe('DeepSeek-V4.1-Flash-1214')
+  })
+
+  test.each([undefined, null, 7, ''])(
+    'a response whose model is %p leaves resolvedModel unset and still scores',
+    async (model) => {
+      const fetchImpl = (async () =>
+        jsonResponse({
+          ...(verdictReply(FULL_SCORES) as object),
+          model,
+        })) as unknown as typeof fetch
+      const judged = await judgeArtifacts(config(fetchImpl), 'artifact text')
+      expect(judged.quality?.samples).toBe(3)
+      expect(judged.resolvedModel).toBeUndefined()
+    },
+  )
+
   test('POSTs to <baseUrl>/chat/completions with bearer auth and temperature 0', async () => {
     let seenUrl = ''
     let seenAuth = ''

@@ -281,6 +281,25 @@ describe('pairedComparisons', () => {
     expect(conformance.pairs).toBe(0)
   })
 
+  test.each([undefined, Number.NaN, null])(
+    'a cell of unknown cost (%p) is no cost pair, and still pairs on duration',
+    (unknown) => {
+      const totalCostUsd = unknown as number | undefined
+      const metrics = pairedComparisons([
+        result({ telemetry: telemetry({ totalCostUsd }), mechanical: mechanical() }),
+        result({
+          cell: cell({ arm: 'openspec' }),
+          telemetry: telemetry({ totalCostUsd: 0.9 }),
+          mechanical: mechanical(),
+        }),
+      ])[0]!.metrics
+      const cost = metrics.find((m) => m.metric === 'cost')!
+      expect(cost.pairs).toBe(0)
+      expect(cost.cospecWins + cost.openspecWins + cost.ties).toBe(0)
+      expect(metrics.find((m) => m.metric === 'duration')!.pairs).toBe(1)
+    },
+  )
+
   test('multiple repeats where cospec always wins on cost: distinguishable, verdict names cospec', () => {
     const results: CellResult[] = []
     for (let repeat = 1; repeat <= 3; repeat += 1) {
