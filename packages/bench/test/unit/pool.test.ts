@@ -31,6 +31,7 @@ function start(cells: readonly Cell[], concurrency: number) {
   const done = runHarnessPools({
     cells,
     concurrency,
+    harnessCommit: 'c0ffee',
     runOne: (cell) => {
       started.push(cell)
       const { promise, resolve } = Promise.withResolvers<CellResult>()
@@ -130,6 +131,14 @@ describe('runHarnessPools', () => {
     expect(run.recorded.map((r) => r.index).toSorted((a, b) => a - b)).toEqual([
       0, 1, 2, 3, 4, 5, 6,
     ])
+  })
+
+  test('records the harness commit on every row, attempted or not', async () => {
+    const run = start([claude(1), claude(2)], 1)
+    await run.finish(claude(1), 'usage_limit')
+    const results = await run.done
+    expect(results.map((r) => r.harnessCommit)).toEqual(['c0ffee', 'c0ffee'])
+    expect(run.recorded.map((r) => r.result.harnessCommit)).toEqual(['c0ffee', 'c0ffee'])
   })
 
   test('a second usage limit from a cell in flight does not open the breaker again', async () => {

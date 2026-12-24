@@ -6,7 +6,7 @@
 // one cheap cell (ci scenario, haiku-5-5, cospec arm, one repeat).
 
 export type Arm = 'cospec' | 'openspec'
-/** The coding agent that drives a cell: Claude Code (Agent SDK) or the Codex CLI. */
+/** The coding agent that drives a cell: the installed `claude` or `codex` CLI. */
 export type AgentHarness = 'claude' | 'codex'
 export type BenchModel =
   | 'claude-opus-5-6'

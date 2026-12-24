@@ -40,6 +40,12 @@ export interface CellResult {
    * across every registered scenario, so it is always safe to group by.
    */
   scenarioId: string
+  /**
+   * The harness's own commit when the run that produced this row started. A
+   * resume keeps it on the rows it leaves alone; a row from before the field has
+   * none and counts as unrecorded.
+   */
+  harnessCommit?: string
   /** Set when the cell was skipped (missing auth, sandbox failure) rather than run. */
   skipped?: string
   telemetry?: AgentTelemetry
@@ -511,10 +517,43 @@ export function renderJudgeLine(
   return `- judge: ${p.judgeModel ?? 'enabled'}${served}`
 }
 
+export interface CommitCount {
+  /** Undefined for the rows that recorded none. */
+  commit: string | undefined
+  cells: number
+}
+
+/** The harness commits the ran cells were produced at, in row order, unrecorded rows last. */
+export function countCommits(results: readonly CellResult[]): CommitCount[] {
+  const counts = new Map<string | undefined, number>()
+  for (const { harnessCommit, skipped } of results) {
+    if (skipped === undefined) counts.set(harnessCommit, (counts.get(harnessCommit) ?? 0) + 1)
+  }
+  return [...counts]
+    .map(([commit, cells]) => ({ commit, cells }))
+    .toSorted((a, b) => Number(a.commit === undefined) - Number(b.commit === undefined))
+}
+
+/**
+ * The "cells run at:" line, shared with `publish.ts`, or nothing when it would
+ * add nothing: every cell ran at one commit and, for a published document, at the
+ * one its commit line names.
+ */
+export function renderCommitLines(counts: readonly CommitCount[], published?: string): string[] {
+  const [first, ...others] = counts
+  if (first === undefined) return []
+  if (others.length === 0 && (published === undefined || first.commit === published)) return []
+  const parts = counts.map(({ commit, cells }) =>
+    commit === undefined ? `unrecorded (${cells})` : `\`${commit.slice(0, 12)}\` (${cells})`,
+  )
+  return [`- cells run at: ${parts.join(', ')}`]
+}
+
 /** The "run:"/"claude code:"/"codex:"/"judge:"/"cells:" metadata block at the top of `summary.md`. */
-export function renderRunMetaLines(meta: RunMeta): string[] {
+export function renderRunMetaLines(meta: RunMeta, results: readonly CellResult[]): string[] {
   return [
     `- run: ${meta.startedAt}`,
+    ...renderCommitLines(countCommits(results)),
     `- claude code: ${meta.claudeCodeVersion ?? 'unknown'}`,
     ...renderCodexLines(meta.codexVersion),
     renderJudgeLine(meta),
@@ -664,7 +703,7 @@ export async function writeMarkdown(
   const lines: string[] = [
     '# cospec vs openspec — benchmark summary',
     '',
-    ...renderRunMetaLines(meta),
+    ...renderRunMetaLines(meta, results),
     '',
     ...renderSummaryBody(results),
   ]
