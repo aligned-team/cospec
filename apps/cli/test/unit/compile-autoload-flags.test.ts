@@ -996,11 +996,6 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     reason: 'the measuring script of a performance scenario’s sandbox: not cospec’s entry',
   },
   {
-    files: { 'packages/bench/src/agent.ts': 1, 'packages/bench/src/review.ts': 1 },
-    head: 'bun',
-    reason: 'the Claude Agent SDK’s `executable` option, the runtime that starts the agent',
-  },
-  {
     files: { 'scripts/mise-tasks/agents/sync': 1 },
     head: 'bun fmt --cwd=$REPO_ROOT',
     reason: 'the formatter, run on a generated file: not cospec’s entry',

@@ -7,45 +7,45 @@ call.
 
 ## 1. Claude
 
-- [ ] 1.1 Build the `claude` command for a cell: print mode, streamed JSON,
+- [x] 1.1 Build the `claude` command for a cell: print mode, streamed JSON,
       model and effort explicit, the workflow sentence appended to the default
       system prompt, permission bypass, and the turn and budget ceilings the CLI
       offers; verify with `agent.test.ts` rows on the argv, including that no
       argument limits tools, bundled skills, memory or context window and that
       both arms get identical bytes
-- [ ] 1.2 Keep the operator's settings, instructions, skills, plugins, hooks,
+- [x] 1.2 Keep the operator's settings, instructions, skills, plugins, hooks,
       MCP servers and connectors out while the sandbox's own project files still
       load, and turn off session persistence and update checks; compare a stock
       run in a fresh project with a cell's init event to settle any unclear
       item, and verify with `agent.test.ts` rows on the argv and environment
-- [ ] 1.3 Build the child's environment from the invoking one, with
+- [x] 1.3 Build the child's environment from the invoking one, with
       `CLAUDE_CONFIG_DIR` passed through, `binDir` first on PATH, the operator's
       shell startup files out of reach, and the judge keys, API keys and
       enclosing session variables removed; verify with `agent.test.ts` and
       `driver.test.ts` rows for each
-- [ ] 1.4 Start the `claude` found on PATH and feed its stream to the existing
+- [x] 1.4 Start the `claude` found on PATH and feed its stream to the existing
       reducer, keeping telemetry structural and `claudeCodeVersion` from the
       init event; verify with `agent.test.ts` rows that run a stub `claude`
       through `runAgent`, including one whose message text must not appear in
       the result, a line that is not JSON, and a missing `claude` refused as
       `config`
-- [ ] 1.5 Keep the outcome classification (success, timeout, crash and each
+- [x] 1.5 Keep the outcome classification (success, timeout, crash and each
       `InfraFailure` kind) on the CLI's events and exit code; verify that the
       existing outcome rows in `agent.test.ts` pass on them, and that a
       timed-out stub leaves no process behind
-- [ ] 1.6 Check the init event before the agent does any work, and refuse the
+- [x] 1.6 Check the init event before the agent does any work, and refuse the
       cell as `config` when it shows anything of the operator's or lacks a skill
       the arm installed; verify with `agent.test.ts` rows for a clean start with
       bundled skills and the full tool set, one foreign item of each kind the
       event reports, and a missing arm skill
-- [ ] 1.7 Move the reviewer to the same CLI, limited to Read, Grep and Glob in
+- [x] 1.7 Move the reviewer to the same CLI, limited to Read, Grep and Glob in
       an empty directory; verify with `review.test.ts` rows on its argv and
       environment, on a stub `claude` whose reply is returned, and on failed or
       empty replies still throwing
-- [ ] 1.8 Remove `@anthropic-ai/claude-agent-sdk` from
+- [x] 1.8 Remove `@anthropic-ai/claude-agent-sdk` from
       `packages/bench/package.json`, regenerate `bun.lock`, and verify that a
       frozen install succeeds and that no import of the SDK remains
-- [ ] 1.9 Remove the inventory entry for the SDK's `executable` option from
+- [x] 1.9 Remove the inventory entry for the SDK's `executable` option from
       `apps/cli/test/unit/compile-autoload-flags.test.ts`, and verify that the
       test passes and that `git diff` shows no other change under `apps/`
 

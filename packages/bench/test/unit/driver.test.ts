@@ -10,6 +10,9 @@ import {
   killProcessesIn,
   parseLsofCwds,
   parseProcessTable,
+  processTable,
+  readLines,
+  stopTree,
   workflowSystemPrompt,
 } from '../../src/driver.ts'
 
@@ -142,5 +145,35 @@ describe('killProcessesIn', () => {
       beside.kill('SIGKILL')
       await beside.exited
     }
+  })
+})
+
+describe('readLines', () => {
+  test('joins a line split across chunks, mid-character too, and gives an unterminated last one', async () => {
+    const bytes = new TextEncoder().encode('one\ntwo é\nlast')
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(new Uint8Array([byte]))
+        controller.close()
+      },
+    })
+    const lines: string[] = []
+    await readLines(stream, (line) => lines.push(line))
+    expect(lines).toEqual(['one', 'two é', 'last'])
+  })
+})
+
+describe('stopTree', () => {
+  test('kills a child that ignores the interrupt, and what it started', async () => {
+    const child = Bun.spawn(['sh', '-c', 'trap "" INT; sleep 60 & echo $!; wait; wait'], {
+      stdout: 'pipe',
+    })
+    const reader = child.stdout.getReader()
+    const pid = Number(new TextDecoder().decode((await reader.read()).value))
+    expect(pid).toBeGreaterThan(0)
+    await stopTree(child, 100)
+    await child.exited
+    expect(child.signalCode).toBe('SIGKILL')
+    expect((await processTable()).some((row) => row.pid === pid)).toBe(false)
   })
 })

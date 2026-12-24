@@ -1,19 +1,22 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 
-import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
-
+import type { ClaudeResult } from '../../src/claude-cli.ts'
 import {
   assertArmBlind,
   buildReviewPrompt,
   buildVerifierPrompt,
   containsArmIdentifier,
   dedupeFindings,
+  defaultReviewRunner,
   hasReviewableDiff,
   parseFindings,
   parseVerdict,
+  reviewArgs,
   reviewDiff,
   type ReviewFinding,
-  reviewOptions,
   reviewReply,
   type ReviewRunner,
   scrubArmIdentifiers,
@@ -245,7 +248,7 @@ describe('reviewDiff (mocked runner)', () => {
 
 describe('reviewReply', () => {
   const reply = (fields: Record<string, unknown>) =>
-    reviewReply({ type: 'result', is_error: false, ...fields } as unknown as SDKResultMessage)
+    reviewReply({ type: 'result', is_error: false, ...fields } as unknown as ClaudeResult)
 
   test('returns the text of a successful run', () => {
     expect(reply({ subtype: 'success', result: '[]' })).toBe('[]')
@@ -267,21 +270,76 @@ describe('reviewReply', () => {
   })
 })
 
-describe('reviewOptions', () => {
-  test('limits the reviewer to read-only tools rather than only pre-approving them', () => {
-    expect(reviewOptions('/tmp').tools).toEqual(['Read', 'Grep', 'Glob'])
+describe('reviewArgs', () => {
+  test('limits the reviewer to read-only tools and keeps the operator out', () => {
+    expect(reviewArgs()).toEqual([
+      '--print',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--model',
+      'claude-haiku-5-5',
+      '--effort',
+      'high',
+      '--permission-mode',
+      'bypassPermissions',
+      '--max-turns',
+      '15',
+      '--max-budget-usd',
+      '1',
+      '--setting-sources',
+      'project,local',
+      '--strict-mcp-config',
+      '--no-session-persistence',
+      '--tools',
+      'Read,Grep,Glob',
+    ])
+  })
+})
+
+describe('defaultReviewRunner', () => {
+  const FIXTURE = join(import.meta.dir, '../fixtures/claude-stream.jsonl')
+  const NAMES = ['PATH', 'CLAUDE_CONFIG_DIR', 'DEEPSEEK_MODEL_ID'] as const
+  const saved = NAMES.map((name) => [name, process.env[name]] as const)
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'bench-review-'))
+    mkdirSync(join(root, 'stub'))
+    process.env['PATH'] = [join(root, 'stub'), process.env['PATH']].join(delimiter)
+    process.env['CLAUDE_CONFIG_DIR'] = join(root, 'account')
+    process.env['DEEPSEEK_MODEL_ID'] = 'judge'
+  })
+  afterEach(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    rmSync(root, { recursive: true, force: true })
   })
 
-  test("does not hand the judge's variables to the reviewer", () => {
-    const before = process.env['DEEPSEEK_MODEL_ID']
-    process.env['DEEPSEEK_MODEL_ID'] = 'judge'
-    try {
-      const env = reviewOptions('/tmp').env ?? {}
-      expect(Object.keys(env).filter((key) => key.startsWith('DEEPSEEK_'))).toEqual([])
-      expect(env['CLAUDE_CODE_EFFORT_LEVEL']).toBe('high')
-    } finally {
-      if (before === undefined) delete process.env['DEEPSEEK_MODEL_ID']
-      else process.env['DEEPSEEK_MODEL_ID'] = before
-    }
+  function stub(script: string): void {
+    writeFileSync(join(root, 'stub/claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  }
+
+  test("sends the prompt on stdin, returns the reply, and withholds the judge's variables", async () => {
+    stub(`cat > '${root}/prompt'; env > '${root}/env'; ls -A > '${root}/ls'; cat '${FIXTURE}'`)
+    // Longer than any one argument may be.
+    const prompt = 'x'.repeat(2_000_000)
+    expect(await defaultReviewRunner(prompt)).toBe('MESSAGE TEXT')
+    expect(readFileSync(join(root, 'prompt'), 'utf8') === prompt).toBe(true)
+    expect(readFileSync(join(root, 'env'), 'utf8')).not.toContain('DEEPSEEK_')
+    expect(readFileSync(join(root, 'ls'), 'utf8')).toBe('')
+  })
+
+  test('throws when the run ends without a result', async () => {
+    stub(`head -1 '${FIXTURE}'; exit 1`)
+    await expect(defaultReviewRunner('review')).rejects.toThrow('the reviewer gave no result')
+  })
+
+  test("throws when the operator's configuration reached the reviewer", async () => {
+    mkdirSync(join(root, 'account/skills/doctor'), { recursive: true })
+    stub(`cat '${FIXTURE}'`)
+    await expect(defaultReviewRunner('review')).rejects.toThrow("the operator's own configuration")
   })
 })
