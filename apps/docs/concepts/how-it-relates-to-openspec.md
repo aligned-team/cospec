@@ -243,6 +243,21 @@ the details. See
 [OpenSpec's tracking issue](https://github.com/Fission-AI/OpenSpec/issues/2022).
 It is recorded as a named exception below.
 
+## Shell detection
+
+`cospec completion` picks a shell when you name none. Two differences from
+OpenSpec 1.17.0 matter here:
+
+- On Windows with `$SHELL` unset, OpenSpec takes any set `PSModulePath` for
+  PowerShell. Windows sets it for cmd.exe too, so OpenSpec's completion install
+  edits a PowerShell profile from there. cospec requires a per-user module
+  folder.
+- Off Windows, OpenSpec asks the parent process for its name before it reads
+  `$SHELL`. cospec reads the environment only and starts no process.
+
+[Installation](/guide/installation#shell-completion) owns cospec's rule and its
+limits.
+
 ## The update check
 
 `cospec version --check` is cospec's own check, not a port of OpenSpec's. It

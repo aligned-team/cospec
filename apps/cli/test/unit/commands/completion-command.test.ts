@@ -11,6 +11,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { CommandContext } from '../../../src/cli.ts'
 import {
@@ -32,6 +33,14 @@ import {
   SUPPORTED_SHELLS,
 } from '../../../src/commands/completion.ts'
 import { commandRow, parseCommandArgs } from '../../../src/core/command-table.ts'
+import {
+  CMD_EXE,
+  CMD_EXE_FROM_POWERSHELL,
+  MACHINE_MODULES,
+  NO_POWERSHELL_ON_WINDOWS,
+  POWERSHELL_ON_WINDOWS,
+  withFolder,
+} from '../../fixtures/windows-environments.ts'
 
 const homes: string[] = []
 
@@ -59,38 +68,99 @@ function deps(home: string, over: Partial<CompletionDeps> = {}): CompletionDeps 
 
 const SHELLS = ['bash', 'zsh', 'fish', 'powershell'] as const
 
+/** Every path under `home`, each file with its bytes. */
+function snapshot(home: string): [string, string | null][] {
+  return (readdirSync(home, { recursive: true }) as string[]).toSorted().map((path) => {
+    const full = join(home, path)
+    return [path, lstatSync(full).isFile() ? readFileSync(full, 'base64') : null]
+  })
+}
+
 describe('SUPPORTED_SHELLS and detectShell', () => {
   test('powershell joins the supported shells', () => {
     expect(SUPPORTED_SHELLS).toEqual(['bash', 'zsh', 'fish', 'powershell'])
   })
 
   test('$SHELL names the shell, a login dash is stripped', () => {
-    expect(detectShell('/bin/zsh')).toBe('zsh')
-    expect(detectShell('-bash')).toBe('bash')
-    expect(detectShell('/usr/local/bin/fish')).toBe('fish')
-    expect(detectShell('/usr/bin/pwsh')).toBeUndefined()
-    expect(detectShell(undefined)).toBeUndefined()
+    expect(detectShell({ SHELL: '/bin/zsh' }, 'linux')).toBe('zsh')
+    expect(detectShell({ SHELL: '-bash' }, 'linux')).toBe('bash')
+    expect(detectShell({ SHELL: '/usr/local/bin/fish' }, 'linux')).toBe('fish')
+    expect(detectShell({ SHELL: '/usr/bin/pwsh' }, 'linux')).toBeUndefined()
+    expect(detectShell({}, 'linux')).toBeUndefined()
   })
 
   test('PSModulePath resolves powershell only when $SHELL is unset', () => {
-    expect(detectShell(undefined, 'C:\\Modules')).toBe('powershell')
-    expect(detectShell('', 'C:\\Modules')).toBe('powershell')
-    expect(detectShell('/bin/tcsh', 'C:\\Modules')).toBeUndefined()
-    expect(detectShell('/bin/zsh', 'C:\\Modules')).toBe('zsh')
-    expect(detectShell(undefined, '')).toBeUndefined()
+    expect(detectShell({ PSModulePath: '/m' }, 'linux')).toBe('powershell')
+    expect(detectShell({ SHELL: '', PSModulePath: '/m' }, 'linux')).toBe('powershell')
+    expect(detectShell({ SHELL: '/bin/tcsh', PSModulePath: '/m' }, 'linux')).toBeUndefined()
+    expect(detectShell({ SHELL: '/bin/zsh', PSModulePath: '/m' }, 'linux')).toBe('zsh')
+    expect(detectShell({ PSModulePath: '' }, 'linux')).toBeUndefined()
+  })
+
+  test.each(NO_POWERSHELL_ON_WINDOWS)('win32, no PowerShell: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBeUndefined()
+  })
+
+  test.each(POWERSHELL_ON_WINDOWS)('win32, PowerShell: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBe('powershell')
+  })
+
+  test.each([
+    ['a folder only ending in PowerShell', withFolder('C:\\Tools\\NotPowerShell\\Modules')],
+    ['a folder inside a Modules folder', withFolder('D:\\PowerShell\\Modules\\Pester')],
+    ['Program Files (x86) on D:', withFolder('D:\\Program Files (x86)\\A\\PowerShell\\Modules')],
+    [
+      'a moved ProgramFiles(x86)',
+      { 'ProgramFiles(x86)': 'E:\\x86', PSModulePath: 'E:\\x86\\PowerShell\\Modules' },
+    ],
+    [
+      'a moved ProgramW6432',
+      { ProgramW6432: 'E:\\x64', PSModulePath: 'E:\\x64\\PowerShell\\Modules' },
+    ],
+  ] as const)('win32, not a per-user folder: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBeUndefined()
+  })
+
+  test.each([
+    // An empty prefix would exclude every network share.
+    [
+      'an empty ProgramFiles',
+      { ProgramFiles: '', PSModulePath: '\\\\srv\\u\\PowerShell\\Modules' },
+    ],
+    ['a space around an entry', { PSModulePath: `${MACHINE_MODULES}; D:\\PowerShell\\Modules ` }],
+  ] as const)('win32, still a per-user folder: %s', (_name, env) => {
+    expect(detectShell(env, 'win32')).toBe('powershell')
+  })
+
+  // The known limit: the child inherits the session's value, so nothing the rule
+  // reads tells it from the session itself.
+  test('win32, cmd.exe started from PowerShell reads as powershell', () => {
+    expect(detectShell(CMD_EXE_FROM_POWERSHELL, 'win32')).toBe('powershell')
+  })
+
+  test.each(['darwin', 'linux'] as const)('pwsh on %s is detected', (platform) => {
+    const base = platform === 'darwin' ? '/Users/dev' : '/home/dev'
+    const env = {
+      PSModulePath: `${base}/.local/share/powershell/Modules:/usr/local/share/powershell/Modules`,
+    }
+    expect(detectShell(env, platform)).toBe('powershell')
   })
 })
 
 describe('resolveShell', () => {
   test('an explicit argument is case-insensitive and wins over $SHELL', () => {
-    expect(resolveShell('install', 'ZSH', { SHELL: '/bin/bash' })).toEqual({ shell: 'zsh' })
-    expect(resolveShell('generate', 'PowerShell', {})).toEqual({ shell: 'powershell' })
-    expect(resolveShell('uninstall', 'fish', { SHELL: '/bin/zsh' })).toEqual({ shell: 'fish' })
+    expect(resolveShell('install', 'ZSH', { SHELL: '/bin/bash' }, 'linux')).toEqual({
+      shell: 'zsh',
+    })
+    expect(resolveShell('generate', 'PowerShell', {}, 'win32')).toEqual({ shell: 'powershell' })
+    expect(resolveShell('uninstall', 'fish', { SHELL: '/bin/zsh' }, 'linux')).toEqual({
+      shell: 'fish',
+    })
   })
 
   test('without an argument the environment decides', () => {
-    expect(resolveShell('install', undefined, { SHELL: '-zsh' })).toEqual({ shell: 'zsh' })
-    expect(resolveShell('install', undefined, { PSModulePath: '/m' })).toEqual({
+    expect(resolveShell('install', undefined, { SHELL: '-zsh' }, 'linux')).toEqual({ shell: 'zsh' })
+    expect(resolveShell('install', undefined, { PSModulePath: '/m' }, 'linux')).toEqual({
       shell: 'powershell',
     })
   })
@@ -99,7 +169,7 @@ describe('resolveShell', () => {
     '%s: an unsupported shell is refused naming all four shells',
     (operation) => {
       const form = operation === 'generate' ? 'cospec completion' : `cospec completion ${operation}`
-      const result = resolveShell(operation, 'tcsh', {})
+      const result = resolveShell(operation, 'tcsh', {}, 'linux')
       expect(result).toEqual({
         error: `${form}: unsupported shell 'tcsh' (supported: bash, zsh, fish, powershell)`,
       })
@@ -110,7 +180,7 @@ describe('resolveShell', () => {
     '%s: an unsupported $SHELL is refused naming all four shells and the explicit form',
     (operation) => {
       const form = operation === 'generate' ? 'cospec completion' : `cospec completion ${operation}`
-      const result = resolveShell(operation, undefined, { SHELL: '/bin/tcsh' })
+      const result = resolveShell(operation, undefined, { SHELL: '/bin/tcsh' }, 'linux')
       if (!('error' in result)) throw new Error('expected a refusal')
       for (const shell of SHELLS) expect(result.error).toContain(shell)
       expect(result.error).toContain(`${form} <bash|zsh|fish|powershell>`)
@@ -118,9 +188,31 @@ describe('resolveShell', () => {
   )
 
   test('an undetectable shell is refused with the operation named', () => {
-    const result = resolveShell('install', undefined, {})
+    const result = resolveShell('install', undefined, {}, 'linux')
     if (!('error' in result)) throw new Error('expected a refusal')
-    expect(result.error).toContain('cospec completion install: could not detect the shell')
+    expect(result.error).toContain(
+      'cospec completion install: could not detect the shell from $SHELL — ',
+    )
+  })
+
+  test('on win32 an unsupported $SHELL is what the refusal names, not PSModulePath', () => {
+    const env = { SHELL: '/bin/tcsh', PSModulePath: MACHINE_MODULES }
+    const result = resolveShell('install', undefined, env, 'win32')
+    if (!('error' in result)) throw new Error('expected a refusal')
+    expect(result.error).toContain(
+      'cospec completion install: could not detect the shell from $SHELL — ',
+    )
+  })
+
+  test('on win32 with no $SHELL the refusal says why, and names the explicit form', () => {
+    const env = { SHELL: '', PSModulePath: MACHINE_MODULES }
+    expect(resolveShell('install', undefined, env, 'win32')).toEqual({
+      error:
+        'cospec completion install: could not detect the shell: $SHELL is unset and ' +
+        'PSModulePath shows no running PowerShell (cmd.exe has no completion support) — ' +
+        "run 'cospec completion install <bash|zsh|fish|powershell>' " +
+        '(supported: bash, zsh, fish, powershell)',
+    })
   })
 })
 
@@ -539,6 +631,52 @@ describe('run: dispatch from the parsed command line', () => {
       expect(code).toBe(0)
       expect(existsSync(join(home, '.config', 'fish', 'completions', 'cospec.fish'))).toBe(false)
     }
+  })
+
+  test.each([
+    ['cospec completion', []],
+    ['cospec completion install', ['install']],
+    ['cospec completion uninstall', ['uninstall', '-y']],
+  ] as const)('`%s` from cmd.exe leaves the PowerShell profile alone', async (form, args) => {
+    const home = mkHome()
+    const profile = join(home, 'Documents', 'PowerShell', 'Microsoft.PowerShell_profile.ps1')
+    mkdirSync(dirname(profile), { recursive: true })
+    writeFileSync(profile, '# mine\r\n')
+    // Installed on purpose, so an uninstall would have something to remove.
+    if (args[0] === 'uninstall')
+      await runInstall('powershell', false, deps(home, { env: {}, platform: 'win32' }))
+    const before = snapshot(home)
+
+    const stderr: string[] = []
+    const original = process.stderr.write
+    process.stderr.write = ((chunk: unknown): boolean => {
+      stderr.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    let result: { code: number; stdout: string[] }
+    try {
+      result = await captured(() =>
+        run(ctxFor([...args]), deps(home, { env: CMD_EXE, platform: 'win32' })),
+      )
+    } finally {
+      process.stderr.write = original
+    }
+
+    expect(result.stdout.join('')).toBe('')
+    expect(result.code).toBe(1)
+    expect(stderr.join('')).toContain(`run '${form} <bash|zsh|fish|powershell>'`)
+    expect(stderr.join('')).toContain('cmd.exe has no completion support')
+    expect(snapshot(home)).toEqual(before)
+  })
+
+  test('`install` from Windows PowerShell 5.1 configures the profile', async () => {
+    const home = mkHome()
+    const env = withFolder('C:\\Users\\dev\\Documents\\WindowsPowerShell\\Modules')
+    const { code, stdout } = await captured(() =>
+      run(ctxFor(['install']), deps(home, { env, platform: 'win32' })),
+    )
+    expect(code).toBe(0)
+    expect(stdout.join('')).toContain('PowerShell profile configured successfully')
   })
 
   test('install and uninstall refuse --json with one document and write nothing', async () => {

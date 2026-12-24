@@ -549,10 +549,7 @@ async function runCommand(row: CommandRow, call: CommandCall, state: GlobalState
       process.stderr.write(text)
     },
     detectShell: async () =>
-      (await import('./commands/completion.ts')).detectShell(
-        process.env.SHELL,
-        process.env.PSModulePath,
-      ),
+      (await import('./commands/completion.ts')).detectShell(process.env, process.platform),
   })
   return typeof code === 'number' ? code : EXIT.success
 }
