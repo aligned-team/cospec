@@ -52,7 +52,7 @@ export interface CellResult {
    * never the API key or a raw completion. See `judge.ts`'s `JudgeResult`.
    */
   judgeError?: string
-  /** The model the judge API said served this cell's samples (see `JudgeResult.resolvedModel`). */
+  /** The model that served this cell's judge samples (see `JudgeResult.resolvedModel`). */
   judgeResolvedModel?: string
 }
 
@@ -63,7 +63,7 @@ export interface RunMeta {
   /** `codex --version`, when the run had Codex cells. */
   codexVersion?: string
   judgeModel?: string
-  /** The model name the judge API returned; `judgeModel` is the id requested, which can float. */
+  /** What served the judge samples; `judgeModel` is the id requested, which can float. */
   judgeResolvedModel?: string
   judgeEnabled: boolean
   totalCells: number
@@ -557,6 +557,9 @@ export function renderSummaryBody(results: readonly CellResult[]): string[] {
     '‡‡ $/task = total spend divided by tasks completed: the cost of one finished task, with failed',
     '  attempts charged to the ones that finished. Equal to cost($) when task-done is 100%; a dash',
     '  when nothing finished.',
+    'tok-in = input tokens neither read from nor written to a prompt cache. Claude Code writes',
+    '  nearly all of its input to the cache and Codex reports no cache writes, so tok-in is not',
+    '  comparable between Claude and GPT rows; cost($) counts every token of both.',
     '',
   )
 

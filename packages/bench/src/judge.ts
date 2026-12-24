@@ -39,7 +39,41 @@ export interface JudgeConfig {
   model: string
   /** k — number of samples to average (DESIGN: 3). */
   samples: number
+  /** What `/models` lists behind `model` (see `withListedModel`). */
+  listedModel?: string
   fetchImpl?: typeof fetch
+}
+
+/**
+ * The name and snapshot DeepSeek's `/models` gives for a model id, such as
+ * "DeepSeek-V4.1-Flash 1214", or undefined when the list does not say. The
+ * snapshot is display metadata, so any part of it may be missing.
+ */
+export function listedModelName(body: unknown, model: string): string | undefined {
+  const { data } = (body ?? {}) as { data?: unknown }
+  if (!Array.isArray(data)) return undefined
+  const entry = data.find((row: { id?: unknown } | null) => row?.id === model) as
+    | {
+        name?: unknown
+        client_metadata?: Record<string, { badge?: { text?: unknown } } | undefined>
+      }
+    | undefined
+  if (typeof entry?.name !== 'string' || entry.name === '') return undefined
+  const snapshot = entry.client_metadata?.['deepseek-harness']?.badge?.text
+  return typeof snapshot === 'string' && snapshot !== '' ? `${entry.name} ${snapshot}` : entry.name
+}
+
+/**
+ * Add what the judge's id stands for right now. A completion names the floating
+ * id itself as its model, so only the model list tells which release answered.
+ * A list that cannot be read leaves the config as it was: it is provenance, and
+ * no reason to stop a run.
+ */
+export async function withListedModel(config: JudgeConfig): Promise<JudgeConfig> {
+  const answer = await request(config, '/models', { method: 'GET' })
+  if (answer === undefined || !answer.res.ok) return config
+  const listedModel = listedModelName(parseJson(answer.text), config.model)
+  return listedModel === undefined ? config : { ...config, listedModel }
 }
 
 const AXES = [
@@ -250,58 +284,74 @@ type SampleOutcome = (
   | { ok: true; scores: Record<Axis, number> }
   | { ok: false; reason: string }
 ) & {
-  /** The response's top-level `model`, when it named one. */
+  /** What served the sample (see `JudgeResult.resolvedModel`). */
   resolvedModel?: string
 }
 
-/** Send one request. A connection that fails is a failed sample, like an HTTP error status. */
-async function requestSample(
+/** One authorized API call, or undefined when the connection failed. */
+async function request(
   config: JudgeConfig,
-  artifactText: string,
+  path: string,
+  init: { method: string; body?: string },
 ): Promise<{ res: Response; text: string } | undefined> {
   const fetchImpl = config.fetchImpl ?? fetch
-  const init = {
+  try {
+    const res = await fetchImpl(`${config.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        'content-type': 'application/json',
+      },
+    })
+    return { res, text: await res.text() }
+  } catch {
+    // Everything this block does is network I/O, and the error's text can carry
+    // the URL, so only the fact of it is passed on.
+    return undefined
+  }
+}
+
+/** The parsed body, or undefined when it is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return undefined
+  }
+}
+
+async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
+  const answer = await request(config, '/chat/completions', {
     method: 'POST',
-    headers: {
-      authorization: `Bearer ${config.apiKey}`,
-      'content-type': 'application/json',
-    },
     body: JSON.stringify({
       model: config.model,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: `Artifacts under review:\n\n${artifactText}` },
       ],
+      // On by default, where it ignores `temperature` and spends the token ceiling
+      // below before any verdict, on long artifacts most often. The prompt asks
+      // for the reasoning itself.
+      thinking: { type: 'disabled' },
       temperature: 0,
       max_tokens: MAX_TOKENS_PER_SAMPLE,
     }),
-  }
-  try {
-    const res = await fetchImpl(`${config.baseUrl}/chat/completions`, init)
-    return { res, text: await res.text() }
-  } catch {
-    // Everything this block does is network I/O, and the error's text can carry
-    // the URL, so it is dropped here and reported as `connection failed`.
-    return undefined
-  }
-}
-
-async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
-  const answer = await requestSample(config, artifactText)
+  })
   if (answer === undefined) return { ok: false, reason: 'connection failed' }
   if (!answer.res.ok) return { ok: false, reason: `http ${answer.res.status}` }
-  let body: {
-    model?: unknown
-    choices?: { message?: { content?: string }; finish_reason?: string }[]
-  }
-  try {
-    body = JSON.parse(answer.text) as typeof body
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err
-    return { ok: false, reason: 'not json' }
-  }
-  const resolvedModel =
+  const body = parseJson(answer.text) as
+    | {
+        model?: unknown
+        choices?: { message?: { content?: string }; finish_reason?: string }[]
+      }
+    | null
+    | undefined
+  if (body === undefined || body === null) return { ok: false, reason: 'not json' }
+  const named =
     typeof body.model === 'string' && body.model.trim().length > 0 ? body.model.trim() : undefined
+  // A reply that names the requested id says nothing the request did not.
+  const resolvedModel = named === config.model ? (config.listedModel ?? named) : named
   const choice = body.choices?.[0]
   // Hit the max_tokens ceiling before finishing reasoning + verdict — the tail
   // is a truncated fragment, not a parseable (or trustworthy) JSON object.
@@ -327,9 +377,9 @@ export interface JudgeResult {
    */
   error?: string
   /**
-   * The model the API said served the request, from the first sample that named
-   * one. `JudgeConfig.model` can be a floating id, so this is what identifies
-   * the judge. Nothing else is taken from the response envelope.
+   * The model that served the request, from the first sample whose reply named
+   * one: that name, or `JudgeConfig.listedModel` when the reply only repeats the
+   * id it was sent. Nothing else is taken from the response envelope.
    */
   resolvedModel?: string
 }

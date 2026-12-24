@@ -169,20 +169,23 @@ describe('renderProvenanceLines (mocked git info)', () => {
 
   const DIRTY = 'the working tree had uncommitted changes'
   const OFF_MAIN = 'the commit was not on `main`'
+  const SKIPPED = '3 of 154 cells were skipped and have no result'
   test.each([
-    { dirty: false, onMain: true, reasons: undefined },
-    { dirty: true, onMain: true, reasons: DIRTY },
-    { dirty: false, onMain: false, reasons: OFF_MAIN },
-    { dirty: true, onMain: false, reasons: `${DIRTY} and ${OFF_MAIN}` },
+    { dirty: false, onMain: true, skipped: 0, reasons: undefined },
+    { dirty: true, onMain: true, skipped: 0, reasons: DIRTY },
+    { dirty: false, onMain: false, skipped: 0, reasons: OFF_MAIN },
+    { dirty: false, onMain: true, skipped: 3, reasons: SKIPPED },
+    { dirty: true, onMain: false, skipped: 0, reasons: `${DIRTY} and ${OFF_MAIN}` },
+    { dirty: true, onMain: false, skipped: 3, reasons: `${DIRTY}, ${OFF_MAIN} and ${SKIPPED}` },
   ])(
-    'the banner states exactly what is true: dirty=$dirty onMain=$onMain',
-    ({ dirty, onMain, reasons }) => {
+    'the banner states exactly what is true: dirty=$dirty onMain=$onMain skipped=$skipped',
+    ({ dirty, onMain, skipped, reasons }) => {
       // The branch is a worktree's in every row: its name alone never causes a warning.
       const lines = renderProvenanceLines(
         buildProvenance(
           gitInfo({ dirty, onMain, branch: 'bench-worktree' }),
           '2026-07-17T12:00:00.000Z',
-          META,
+          { ...META, totalCells: 154, ranCells: 154 - skipped, skippedCells: skipped },
           [result()],
         ),
       )

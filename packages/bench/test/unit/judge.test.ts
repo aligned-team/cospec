@@ -8,6 +8,8 @@ import {
   judgeArtifacts,
   type JudgeConfig,
   judgeInputFromArtifactFiles,
+  listedModelName,
+  withListedModel,
 } from '../../src/judge.ts'
 
 const roots: string[] = []
@@ -232,7 +234,7 @@ describe('judgeArtifacts', () => {
     },
   )
 
-  test('POSTs to <baseUrl>/chat/completions with bearer auth and temperature 0', async () => {
+  test('POSTs to <baseUrl>/chat/completions with bearer auth, temperature 0 and thinking off', async () => {
     let seenUrl = ''
     let seenAuth = ''
     let seenBody: Record<string, unknown> = {}
@@ -246,7 +248,55 @@ describe('judgeArtifacts', () => {
     expect(seenUrl).toBe('https://judge.invalid/chat/completions')
     expect(seenAuth).toBe('Bearer test-key')
     expect(seenBody['temperature']).toBe(0)
+    // With thinking on, the API ignores the temperature.
+    expect(seenBody['thinking']).toEqual({ type: 'disabled' })
     expect(seenBody['model']).toBe('deepseek-flash')
+  })
+})
+
+describe('withListedModel', () => {
+  // The shape of DeepSeek's own answer: the completion repeats the floating id,
+  // and only this list says which release it stands for.
+  const LIST = {
+    data: [
+      { id: 'other', name: 'Other' },
+      {
+        id: 'deepseek-flash',
+        name: 'DeepSeek-V4.1-Flash',
+        client_metadata: { 'deepseek-harness': { badge: { text: '1214', tone: 'info' } } },
+      },
+    ],
+  }
+  const api = (served: string): typeof fetch =>
+    ((url: string) =>
+      Promise.resolve(
+        jsonResponse(
+          url.endsWith('/models')
+            ? LIST
+            : { ...(verdictReply(FULL_SCORES) as object), model: served },
+        ),
+      )) as unknown as typeof fetch
+
+  test('a reply that repeats the requested id is recorded as what the list names', async () => {
+    const judge = await withListedModel(config(api('deepseek-flash')))
+    expect((await judgeArtifacts(judge, 'text')).resolvedModel).toBe('DeepSeek-V4.1-Flash 1214')
+  })
+
+  test('a reply that names another model is recorded as it stands', async () => {
+    const judge = await withListedModel(config(api('deepseek-flash-0101')))
+    expect((await judgeArtifacts(judge, 'text')).resolvedModel).toBe('deepseek-flash-0101')
+  })
+
+  test('without a snapshot the name stands alone; without an entry there is none', () => {
+    expect(listedModelName({ data: [{ id: 'a', name: 'A' }] }, 'a')).toBe('A')
+    expect(listedModelName(LIST, 'missing')).toBeUndefined()
+    expect(listedModelName(undefined, 'a')).toBeUndefined()
+  })
+
+  test('an unreadable list leaves the judge as configured', async () => {
+    const failed = (() => Promise.reject(new Error('refused'))) as unknown as typeof fetch
+    const judge = config(failed)
+    expect(await withListedModel(judge)).toEqual(judge)
   })
 })
 

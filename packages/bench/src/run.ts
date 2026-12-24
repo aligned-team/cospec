@@ -21,6 +21,7 @@ import {
   judgeArtifacts,
   type JudgeConfig,
   judgeInputFromArtifactFiles,
+  withListedModel,
 } from './judge.ts'
 import {
   type Cell,
@@ -66,6 +67,18 @@ const SCENARIOS_DIR = join(HERE, '..', 'scenarios')
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/** The judge the environment configures, or undefined without a key. */
+async function judgeFromEnv(): Promise<JudgeConfig | undefined> {
+  const apiKey = process.env['DEEPSEEK_API_KEY']
+  if (apiKey === undefined || apiKey.trim().length === 0) return undefined
+  return withListedModel({
+    apiKey,
+    baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
+    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
+    samples: 3,
+  })
 }
 
 /** Run one cell end-to-end: sandbox → agent → diff capture → mechanical → judge → teardown. */
@@ -249,16 +262,10 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
   }
   const meta = ((await Bun.file(aggregatePath).json()) as { meta: RunMeta }).meta
 
-  const deepseekKey = process.env['DEEPSEEK_API_KEY']
-  if (deepseekKey === undefined || deepseekKey.trim().length === 0) {
+  const judge = await judgeFromEnv()
+  if (judge === undefined) {
     console.error('bench — DEEPSEEK_API_KEY not set; --judge-report has nothing to score with.')
     return 2
-  }
-  const judge: JudgeConfig = {
-    apiKey: deepseekKey,
-    baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-    model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
-    samples: 3,
   }
 
   let results: CellResult[]
@@ -461,16 +468,8 @@ async function main(): Promise<number> {
     }
   }
 
-  const deepseekKey = process.env['DEEPSEEK_API_KEY']
-  const judgeEnabled = deepseekKey !== undefined && deepseekKey.trim().length > 0
-  const judge: JudgeConfig | undefined = judgeEnabled
-    ? {
-        apiKey: deepseekKey,
-        baseUrl: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
-        model: process.env['DEEPSEEK_MODEL_ID'] ?? 'deepseek-flash',
-        samples: 3,
-      }
-    : undefined
+  const judge = await judgeFromEnv()
+  const judgeEnabled = judge !== undefined
   if (!judgeEnabled) {
     console.log('bench — DEEPSEEK_API_KEY not set; quality judging disabled (quality: null).')
   }

@@ -181,20 +181,20 @@ function extractJson(raw: string, open: '[' | '{', close: ']' | '}'): string | u
 
 /**
  * Parse a reviewer reply into findings. Tolerant of surrounding prose or code
- * fences (extracts the JSON array); a malformed/absent array yields `[]` (a
- * reviewer that returned nothing usable found nothing, not an error). Entries
+ * fences (extracts the JSON array). `[]` is a reviewer's "no bugs"; a
+ * malformed or absent array is no answer at all, and yields undefined. Entries
  * missing a `title` are dropped; `location`/`explanation` default to ''.
  */
-export function parseFindings(raw: string): ReviewFinding[] {
+export function parseFindings(raw: string): ReviewFinding[] | undefined {
   const json = extractJson(raw, '[', ']')
-  if (json === undefined) return []
+  if (json === undefined) return undefined
   let parsed: unknown
   try {
     parsed = JSON.parse(json)
   } catch {
-    return []
+    return undefined
   }
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(parsed)) return undefined
   const out: ReviewFinding[] = []
   for (const item of parsed) {
     if (typeof item !== 'object' || item === null) continue
@@ -254,6 +254,8 @@ export function dedupeFindings(findings: readonly ReviewFinding[]): ReviewFindin
  * pass per unique finding → `confirmed` = those the verifier could not refute.
  * An empty diff short-circuits to `{found: 0, confirmed: 0}` (nothing was
  * changed, so nothing to review). Every prompt is arm-blind by construction.
+ * Throws when a runner does, or when a reviewer's reply holds no findings array:
+ * a partial review is not reported as a whole one.
  */
 export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefects> {
   const { diff, taskPrompt, runner } = options
@@ -263,7 +265,9 @@ export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefe
   const raised: ReviewFinding[] = []
   for (let i = 0; i < reviewers; i += 1) {
     const reply = await runner(buildReviewPrompt(diff, taskPrompt))
-    raised.push(...parseFindings(reply))
+    const findings = parseFindings(reply)
+    if (findings === undefined) throw new Error('a reviewer reply held no findings array')
+    raised.push(...findings)
   }
   const unique = dedupeFindings(raised)
 
@@ -304,17 +308,18 @@ export function reviewOptions(cwd: string): Options {
 }
 
 /**
- * The reply a finished reviewer run gave. One that used up its own turn or budget
- * ceiling gave none, which the parsers read as "no findings" / "refuted". Any
- * other failure (a login, a usage limit, an API error, which can arrive under
- * subtype 'success' with the error as its text) says nothing about the diff, so it
- * throws and the cell stays unreviewed instead of counting as reviewed and clean.
+ * The reply a finished reviewer or verifier run gave. A run that failed (a login,
+ * a usage limit, its own turn or budget ceiling, an API error, which can arrive
+ * under subtype 'success' with the error as its text) says nothing about the diff,
+ * so it throws and the cell stays unreviewed instead of counting as reviewed and
+ * clean; `--resume --review` or `--review-report` reviews it later.
  */
 export function reviewReply(result: SDKResultMessage | undefined): string {
   if (result === undefined) throw new Error('the reviewer gave no result')
-  if (result.subtype === 'success' && !result.is_error) return result.result
-  if (result.subtype === 'error_max_turns' || result.subtype === 'error_max_budget_usd') return ''
-  throw new Error(`the reviewer failed (${result.subtype})`)
+  if (result.subtype === 'success' && !result.is_error && result.result.trim() !== '') {
+    return result.result
+  }
+  throw new Error(`the reviewer gave no usable reply (${result.subtype})`)
 }
 
 /**

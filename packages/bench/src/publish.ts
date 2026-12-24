@@ -149,23 +149,28 @@ export function buildProvenance(
  * Render the shared provenance block used by both RESULTS.md and the README
  * block: commit (hyperlinked, tag noted if HEAD is exactly tagged), ISO date,
  * Claude Code and Codex versions, model ids + efforts, cell/repeat counts, judge
- * status — and an explicit WARNING banner when the working tree was dirty or the
- * commit is not on `main` at publish time. It asks about the commit, not the
- * branch name: a worktree can sit at a commit of `main` without ever having
- * `main` checked out. The banner does not block
+ * status — and an explicit WARNING banner when the working tree was dirty, the
+ * commit is not on `main` at publish time, or the report still has skipped cells.
+ * It asks about the commit, not the branch name: a worktree can sit at a commit
+ * of `main` without ever having `main` checked out. The banner does not block
  * publishing (the task requires "still publishes") — it is a disclosure, not a
  * gate: point-in-time honesty rather than a promise that every publish comes
  * from a clean release build.
  */
 export function renderProvenanceLines(p: Provenance): string[] {
   const lines: string[] = []
-  if (p.git.dirty || !p.git.onMain) {
-    const reasons = [
-      p.git.dirty ? 'the working tree had uncommitted changes' : undefined,
-      p.git.onMain ? undefined : 'the commit was not on `main`',
-    ].filter((r): r is string => r !== undefined)
+  const reasons = [
+    p.git.dirty ? 'the working tree had uncommitted changes' : undefined,
+    p.git.onMain ? undefined : 'the commit was not on `main`',
+    p.skippedCells === 0
+      ? undefined
+      : `${p.skippedCells} of ${p.totalCells} cells were skipped and have no result`,
+  ].filter((r): r is string => r !== undefined)
+  if (reasons.length > 0) {
+    const last = reasons.at(-1)
+    const stated = [reasons.slice(0, -1).join(', '), last].filter(Boolean).join(' and ')
     lines.push(
-      `> **WARNING:** published while ${reasons.join(' and ')} — treat this as a` +
+      `> **WARNING:** published while ${stated} — treat this as a` +
         ' point-in-time snapshot, not a release-verified result.',
       '',
     )
