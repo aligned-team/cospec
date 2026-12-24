@@ -182,6 +182,34 @@ SHALL pre-validate before handing over.
   and input already waiting when it is drawn is taken, as the binary answers
   under Node with telemetry off
 
+#### Scenario: The profile picker changes the global config only
+
+- **WHEN** `cospec config profile` runs on a terminal in a project and the
+  selection is changed or kept
+- **THEN** the picker runs in an empty private temporary directory, so it asks
+  no apply question, runs no `update` and prints no drift warning, the project
+  is unchanged, and the global config holds the selection
+
+#### Scenario: The picker's directory is removed however it ends
+
+- **WHEN** the picker exits, is cancelled or fails, or cospec receives SIGINT,
+  SIGQUIT, SIGTERM or SIGHUP while it runs
+- **THEN** the temporary directory is removed and cospec exits with the child's
+  exit code
+
+#### Scenario: An unusable temp dir does not stop the picker
+
+- **WHEN** `cospec config profile` runs on a terminal and the system temp dir is
+  missing or cannot be written
+- **THEN** the picker runs in an empty private directory in cospec's cache,
+  which is removed afterwards
+
+#### Scenario: A relative config home names the same file
+
+- **WHEN** the picker runs with a relative `XDG_CONFIG_HOME`
+- **THEN** the selection is written to the file that path names from the
+  invocation directory
+
 ### Requirement: Every config subcommand honours the one-JSON-document invariant
 
 `cospec config --json` SHALL emit exactly one JSON document on stdout for every
@@ -250,3 +278,12 @@ that harness files come from cospec canon and direct the user to
 
 - **WHEN** `cospec config set defaultStore <id>` succeeds
 - **THEN** no advisory note is printed on stderr
+
+#### Scenario: The picker's note names the project it was run in
+
+- **WHEN** the `cospec config profile` picker exits 0 inside a project
+- **THEN** one stderr note says harness files come from cospec canon, that the
+  profile is machine-global, and names `cospec update` to apply it to this
+  project
+- **AND WHEN** it exits 0 outside a project
+- **THEN** the one note is the profile note that names `cospec update`

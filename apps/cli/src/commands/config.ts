@@ -36,9 +36,13 @@
 //      mis-report. Class B propagates 130 (prompt cancellation) unchanged and
 //      enforces no `RunExpectation` — the documented handover exception —
 //      but first refuses what the binary would refuse (`runHandover`).
-//      `profile` with no TTY on stdout runs piped instead.
+//      `profile` with no TTY on stdout runs piped instead. The interactive
+//      `profile` picker starts in an empty private directory, never the
+//      project (`inEmptyDirectory`).
 
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import { commandRow } from '../core/command-table.ts'
@@ -55,7 +59,7 @@ import {
 } from '../core/forward-relay.ts'
 import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
-import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
+import { cacheRoot, extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
   type OpenspecResult,
   passthroughOpenspec,
@@ -66,7 +70,7 @@ import {
   type WrappedCall,
 } from '../core/openspec.ts'
 import { REMEDIES, respellLines, respellRemedies } from '../core/remedies.ts'
-import { assertInvocationDirectory } from '../core/root.ts'
+import { assertInvocationDirectory, findInstallations } from '../core/root.ts'
 
 /** The eight subcommands upstream's `config` command defines. */
 export const CONFIG_SUBCOMMANDS = [
@@ -226,6 +230,20 @@ export function precedenceNotes(sub: ConfigSub, subArgs: string[]): string[] {
         "'openspec update'.",
     )
   return notes
+}
+
+/** The picker's note inside a project, in place of the `profile` note above. */
+const PROFILE_IN_PROJECT_NOTE =
+  "note: cospec's harness files are generated from cospec canon and the profile is " +
+  "machine-global. Run 'cospec update' to apply it to this project, not 'openspec update'."
+
+/**
+ * Whether `cospec update` run in `cwd` has a project to act on: a root at or
+ * above it, or an `openspec/` in it. Neither test throws on a path it may not
+ * read, so a picker that saved never ends in an error here.
+ */
+export function insideProject(cwd: string): boolean {
+  return findInstallations(cwd).length > 0 || existsSync(join(cwd, 'openspec'))
 }
 
 /**
@@ -458,6 +476,81 @@ async function resetPiped(
 }
 
 /**
+ * The variables the binary finds its global config through, where relative. It
+ * joins them to its own working directory, so a child started elsewhere gets
+ * them resolved against the invocation directory and writes the same file.
+ */
+function absoluteConfigHome(cwd: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of ['XDG_CONFIG_HOME', 'APPDATA', 'HOME', 'USERPROFILE']) {
+    const value = process.env[name]
+    if (value !== undefined && value !== '' && !isAbsolute(value)) out[name] = resolve(cwd, value)
+  }
+  return out
+}
+
+/**
+ * The signals a terminal or `kill` ends a process with. Each would end cospec
+ * before it removed the picker's directory.
+ */
+const ENDING_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGQUIT', 'SIGTERM', 'SIGHUP']
+
+/** `mkdtemp` failures that mean the temp dir cannot take a new directory. */
+const NO_TEMP_DIR: ReadonlySet<string> = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'ELOOP',
+  'ENAMETOOLONG',
+  'EACCES',
+  'EPERM',
+  'EROFS',
+  'ENOSPC',
+  'EDQUOT',
+])
+
+/**
+ * A new, empty directory under the temp dir, or in cospec's cache when the temp
+ * dir cannot take one: the binary's picker needs no temp dir, so a bad `TMPDIR`
+ * must not stop it.
+ */
+function newEmptyDirectory(): string {
+  const prefix = 'cospec-profile-'
+  try {
+    return resolve(mkdtempSync(join(tmpdir(), prefix)))
+  } catch (error) {
+    if (!NO_TEMP_DIR.has((error as NodeJS.ErrnoException).code ?? '')) throw error
+  }
+  const root = cacheRoot()
+  mkdirSync(root, { recursive: true })
+  return mkdtempSync(join(root, prefix))
+}
+
+/**
+ * Runs the child `start` spawns in a new, empty directory (`newEmptyDirectory`),
+ * and removes the directory however the child ends. Until then an ending
+ * signal to cospec is forwarded to the child, which cospec waits for.
+ */
+async function inEmptyDirectory(
+  start: (dir: string) => Pick<Bun.Subprocess, 'exited' | 'kill'>,
+): Promise<number> {
+  let child: Pick<Bun.Subprocess, 'kill'> | undefined
+  const forward = (signal: NodeJS.Signals) => child?.kill(signal)
+  for (const signal of ENDING_SIGNALS) process.on(signal, forward)
+  try {
+    const dir = newEmptyDirectory()
+    try {
+      const proc = start(dir)
+      child = proc
+      return await proc.exited
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } finally {
+    for (const signal of ENDING_SIGNALS) process.off(signal, forward)
+  }
+}
+
+/**
  * Class B: hand the terminal over (array argv, no shell, inherited stdio) and
  * propagate the child's exit code verbatim — including 130 on prompt
  * cancellation. The argv is exactly what the builder produced: no `--no-color`
@@ -478,6 +571,12 @@ async function resetPiped(
  * `config reset --all` hands over only with a terminal on stdin, and runs
  * piped otherwise (`resetPiped`). `config edit` always hands over. Every
  * handover runs under the handover preload (`core/handover-preload.ts`).
+ *
+ * After saving, the binary's `config profile` picker looks for `openspec/` in
+ * its own working directory (no parents), and there asks to apply and runs its
+ * own `update`. So it starts in an empty private directory, with `PWD` naming
+ * it: the profile is the only thing it changes, and `cospec update` applies
+ * it. `edit` and `reset` stay in the invocation directory.
  */
 export async function runHandover(
   ctx: CommandContext,
@@ -509,21 +608,30 @@ export async function runHandover(
   if (call.sub === 'reset' && !(terminal.stdinIsTTY ?? process.stdin.isTTY === true))
     return resetPiped(ctx, call, terminal.input?.() ?? Bun.stdin.stream())
   const bin = await resolveHandoverBin(ctx.cwd)
-  const proc = Bun.spawn(preloadedArgv(bin, call.argv), {
-    cwd: ctx.cwd,
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-    env: {
-      ...process.env,
-      BUN_BE_BUN: '1',
-      OPENSPEC_TELEMETRY: '0',
-      OPENSPEC_NO_COMPLETIONS: '1',
-    },
-  })
-  const code = await proc.exited
-  if (code === 0)
-    for (const note of precedenceNotes(call.sub, call.subArgs)) process.stderr.write(`${note}\n`)
+  const start = (cwd: string, env: Record<string, string>) =>
+    Bun.spawn(preloadedArgv(bin, call.argv), {
+      cwd,
+      stdin: 'inherit',
+      stdout: 'inherit',
+      stderr: 'inherit',
+      env: {
+        ...process.env,
+        ...env,
+        BUN_BE_BUN: '1',
+        OPENSPEC_TELEMETRY: '0',
+        OPENSPEC_NO_COMPLETIONS: '1',
+      },
+    })
+  const code =
+    call.sub === 'profile'
+      ? await inEmptyDirectory((dir) => start(dir, { ...absoluteConfigHome(ctx.cwd), PWD: dir }))
+      : await start(ctx.cwd, {}).exited
+  if (code !== 0) return code
+  const notes =
+    call.sub === 'profile' && insideProject(ctx.cwd)
+      ? [PROFILE_IN_PROJECT_NOTE]
+      : precedenceNotes(call.sub, call.subArgs)
+  for (const note of notes) process.stderr.write(`${note}\n`)
   return code
 }
 

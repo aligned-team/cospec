@@ -23,13 +23,14 @@ export const CTRL_C = String.fromCharCode(0x03)
 /** The byte a user's Ctrl-D sends. */
 export const CTRL_D = String.fromCharCode(0x04)
 
-/** A key pressed at a prompt: `send`, once the terminal shows `after`. */
-export interface PtyKey {
-  /** Text the prompt draws; the key is pressed once it is on the terminal. */
-  after: string
-  /** The bytes the key sends (`CTRL_C`, `CTRL_D`). */
-  send: string
-}
+/**
+ * A key pressed at a prompt, once the terminal shows `after`: `send`, the bytes
+ * it types (`CTRL_C`, `CTRL_D`), or `signal`, sent to the child instead.
+ */
+export type PtyKey = { after: string } & (
+  | { send: string; signal?: never }
+  | { signal: NodeJS.Signals; send?: never }
+)
 
 /** How long a run may take before the driver kills it and fails with what it saw. */
 const DEADLINE_MS = 20_000
@@ -39,19 +40,28 @@ const SETTLE_MS = 250
 
 /**
  * Runs `cmd` on a pseudo-terminal in `cwd` under exactly `env`, pressing
- * `key` (if any) at its prompt; resolves once the child has exited and the
+ * `key` (if any) at its prompt, or each key of a list at its own, searched for
+ * after the previous key's prompt; resolves once the child has exited and the
  * terminal has delivered everything it wrote. Throws, with the terminal's
  * text so far, when the run outlives the deadline or the prompt never shows.
  */
 export async function ptyRun(
   cmd: readonly string[],
-  opts: { cwd: string; env: Record<string, string>; key?: PtyKey },
+  opts: { cwd: string; env: Record<string, string>; key?: PtyKey | readonly PtyKey[] },
 ): Promise<PtyRun> {
   const chunks: Uint8Array[] = []
   const decoder = new TextDecoder()
   let seen = ''
-  let prompted = (): void => {}
-  const promptShown = new Promise<void>((resolve) => (prompted = resolve))
+  let onData = (): void => {}
+  /** Resolves with the end of the first `after` at or past `from`, once drawn. */
+  const shownAfter = (after: string, from: number): Promise<number> =>
+    new Promise((resolve) => {
+      onData = () => {
+        const at = seen.indexOf(after, from)
+        if (at !== -1) resolve(at + after.length)
+      }
+      onData()
+    })
   let drained = (): void => {}
   const eof = new Promise<void>((resolve) => (drained = resolve))
   const proc = Bun.spawn([...cmd], {
@@ -63,7 +73,7 @@ export async function ptyRun(
       data(_terminal, data) {
         chunks.push(data.slice())
         seen += decoder.decode(data, { stream: true })
-        if (opts.key !== undefined && seen.includes(opts.key.after)) prompted()
+        onData()
       },
       // The terminal's end of output (on Linux an EIO once the child's side
       // closes, status 1): everything the child wrote has been delivered.
@@ -80,16 +90,17 @@ export async function ptyRun(
   }, DEADLINE_MS)
   const text = (): string => new TextDecoder().decode(Buffer.concat(chunks))
   try {
-    if (opts.key !== undefined) {
-      const key = opts.key
-      const shown = await Promise.race([
-        promptShown.then(() => true),
-        proc.exited.then(() => false),
+    let from = 0
+    for (const key of opts.key === undefined ? [] : [opts.key].flat()) {
+      const end = await Promise.race([
+        shownAfter(key.after, from),
+        proc.exited.then(() => undefined),
       ])
-      if (shown) {
-        await Bun.sleep(SETTLE_MS)
-        terminal.write(key.send)
-      }
+      if (end === undefined) break
+      from = end
+      await Bun.sleep(SETTLE_MS)
+      if (key.signal === undefined) terminal.write(key.send)
+      else proc.kill(key.signal)
     }
     const exitCode = await proc.exited
     await Promise.race([eof, Bun.sleep(2_000)])

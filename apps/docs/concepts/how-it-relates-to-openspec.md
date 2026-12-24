@@ -381,8 +381,8 @@ live terminal-handover session — `cospec config profile` with no preset, and
 `cospec workset open`, on a terminal (see
 [Configuration](/reference/configuration#machine-global-openspec-config)) —
 where OpenSpec itself drives the terminal cospec handed over and nothing is
-relayed: `config profile`'s menu path (its drift warning, its apply guidance,
-its other-projects line, and the output of the `update` it runs), and
+relayed: `config profile`'s menu path (one line, its apply guidance after a
+change, which cospec's own note follows with `cospec update`), and
 `workset open` when the workset's tool can't be found or launched (its
 install-or-rerun and alternative-tool lines). `config edit` and
 `config reset --all` print none. That is wording cospec can't respell, not a

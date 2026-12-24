@@ -11,14 +11,18 @@
 // isHandoverCall and precedenceNotes are exercised directly since they drive
 // the Class A/B split and the two stderr notes.
 
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   CONFIG_SUBCOMMANDS,
+  insideProject,
   isHandoverCall,
   planConfigCall,
   precedenceNotes,
 } from '../../../src/commands/config.ts'
+import { cleanupAll, mkTempRepo } from '../../fixtures/support.ts'
 
 describe('planConfigCall — --scope hoisting', () => {
   test('bare form: --scope <value> anywhere is lifted to position 2', () => {
@@ -237,4 +241,62 @@ describe('precedenceNotes — the two forced-override notes', () => {
     expect(precedenceNotes('path', [])).toEqual([])
     expect(precedenceNotes('get', ['telemetry.enabled'])).toEqual([])
   })
+})
+
+describe('insideProject — whether the picker’s note speaks of this project', () => {
+  afterAll(cleanupAll)
+
+  /** A temporary directory holding a project: `openspec/config.yaml`. */
+  function project(): string {
+    const root = mkTempRepo()
+    mkdirSync(join(root, 'openspec'))
+    writeFileSync(join(root, 'openspec', 'config.yaml'), 'schema: spec-driven\n')
+    return root
+  }
+
+  test('a project root', () => {
+    expect(insideProject(project())).toBe(true)
+  })
+
+  test('a subdirectory of a project', () => {
+    const sub = join(project(), 'src', 'deep')
+    mkdirSync(sub, { recursive: true })
+    expect(insideProject(sub)).toBe(true)
+  })
+
+  // `cospec update` takes the directory it runs in when it finds no root.
+  test('a bare openspec/ in the directory itself', () => {
+    const root = mkTempRepo()
+    mkdirSync(join(root, 'openspec'))
+    expect(insideProject(root)).toBe(true)
+  })
+
+  test('a directory outside any project', () => {
+    expect(insideProject(mkTempRepo())).toBe(false)
+  })
+
+  test('a bare openspec/ in a parent is no project', () => {
+    const root = mkTempRepo()
+    mkdirSync(join(root, 'openspec'))
+    mkdirSync(join(root, 'sub'))
+    expect(insideProject(join(root, 'sub'))).toBe(false)
+  })
+
+  // The walk cannot read such a root; the directory's own `openspec/` still
+  // counts, as for `cospec update`. Root searches anything, and Windows has no
+  // mode bits to take away.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'an openspec/ that may not be searched counts only in the directory itself',
+    () => {
+      const root = project()
+      mkdirSync(join(root, 'sub'))
+      chmodSync(join(root, 'openspec'), 0o000)
+      try {
+        expect(insideProject(root)).toBe(true)
+        expect(insideProject(join(root, 'sub'))).toBe(false)
+      } finally {
+        chmodSync(join(root, 'openspec'), 0o755)
+      }
+    },
+  )
 })
