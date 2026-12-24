@@ -2,7 +2,7 @@
 
 ## 1. Regression tests first
 
-- [ ] 1.1 Add the unresolved, unparseable and unreadable schema fixtures to
+- [x] 1.1 Add the unresolved, unparseable and unreadable schema fixtures to
       `test/contract/fixtures.ts`, and their rows to
       `test/contract/sync-specs.test.ts` and
       `test/contract/archive-no-validate.test.ts`; verify the unresolved rows

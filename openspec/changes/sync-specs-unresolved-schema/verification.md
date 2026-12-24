@@ -12,7 +12,7 @@
 
 ## 3. A broken schema.yaml is still merged
 
-- [ ] 3.1 @equivalence (agent) run the unparseable and unreadable `schema.yaml` rows of `test/contract/sync-specs.test.ts` -> `sync-specs` exits 0 and the main specs equal the pinned binary's archive's
+- [x] 3.1 @equivalence (agent) run the unparseable and unreadable `schema.yaml` rows of `test/contract/sync-specs.test.ts` -> both 10.4 rows pass: `sync-specs` exits 0 and the main specs equal the pinned binary's archive's
 
 ## 4. Docs
 

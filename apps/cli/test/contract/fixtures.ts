@@ -1548,6 +1548,38 @@ export function restoreUnrelatedMode(root: string): void {
   chmodSync(join(root, 'openspec/specs/other/spec.md'), 0o644)
 }
 
+/** Point `c1` at `schema`, which no cospec type is. */
+function retypeChange(root: string, schema: string): void {
+  writeFileSync(
+    join(root, 'openspec/changes/c1/.openspec.yaml'),
+    `schema: ${schema}\ncreated: 2026-10-05\n`,
+  )
+}
+
+/** The MODIFIED fixture on a schema that exists nowhere. */
+export const R7_SCHEMA_UNRESOLVED = r7('schema-unresolved', true, false, (root) => {
+  R7_MODIFIED.build(root)
+  retypeChange(root, 'nowhere')
+  return 'c1'
+})
+
+/** The MODIFIED fixture on a project schema whose `schema.yaml` does not parse. */
+export const R7_SCHEMA_UNPARSEABLE = r7('schema-unparseable', true, true, (root) => {
+  R7_MODIFIED.build(root)
+  retypeChange(root, 'broken')
+  writeFiles(root, { 'openspec/schemas/broken/schema.yaml': 'name: [\n' })
+  return 'c1'
+})
+
+/** The MODIFIED fixture on a project schema whose `schema.yaml` cannot be read. */
+export const R7_SCHEMA_UNREADABLE = r7('schema-unreadable', true, true, (root) => {
+  R7_MODIFIED.build(root)
+  retypeChange(root, 'locked')
+  writeFiles(root, { 'openspec/schemas/locked/schema.yaml': 'name: locked\n' })
+  chmodSync(join(root, 'openspec/schemas/locked/schema.yaml'), 0o000)
+  return 'c1'
+})
+
 /** Every archive-and-sync-parity builder, for the smoke rows. */
 export const R7_FIXTURES: readonly R7Fixture[] = [
   ...R7_SYNC_SHAPES,
@@ -1567,6 +1599,9 @@ export const R7_FIXTURES: readonly R7Fixture[] = [
   R7_NO_DELTA,
   R7_SKIP_SPECS,
   R7_CHORE,
+  R7_SCHEMA_UNRESOLVED,
+  R7_SCHEMA_UNPARSEABLE,
+  R7_SCHEMA_UNREADABLE,
   R7_ARCHIVE_UNREADABLE,
   R7_NEW_MODIFIED,
   R7_NEW_RENAMED,
