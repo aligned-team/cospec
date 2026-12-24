@@ -6,10 +6,10 @@
 
 When `cospec archive` passes `--skip-specs` to the wrapped archive, its `Specs:`
 line SHALL name which reason applied: the user passed `--skip-specs`, the
-change's schema has no specs artifact, or the change has no delta spec files.
-Under `--json` the document SHALL carry `specsSkipReason` with the value `flag`,
-`schema` or `no-deltas`, and the existing `specs: "skipped"` value SHALL stay as
-it is.
+change's schema is a cospec type with no specs artifact, or the change has no
+delta spec files. Under `--json` the document SHALL carry `specsSkipReason` with
+the value `flag`, `schema` or `no-deltas`, and the existing `specs: "skipped"`
+value SHALL stay as it is.
 
 #### Scenario: A specs-bearing change with no delta files says so
 

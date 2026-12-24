@@ -183,8 +183,8 @@ of them are hard gates with no `--force` flag:
    still needs to be archivable).
 5. Collision pre-check against an existing `archive/YYYY-MM-DD-<slug>` dir dated
    today.
-6. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by
-   the type having no `specs` artifact, or by the change having no
+6. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by a
+   cospec type having no `specs` artifact, or by the change having no
    `specs/**/spec.md` files. The summary's `Specs:` line names which one:
    `skipped (--skip-specs)`, `none (the <type> schema has no specs artifact)` or
    `none (no delta specs, so no spec sync)`.

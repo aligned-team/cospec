@@ -22,9 +22,9 @@ reach the main specs. `openspec archive -y --no-validate` merges them.
   `--no-validate`, a flag `sync-specs` does not have.
 - `archive --no-validate` merges the deltas of such a change as the binary does,
   and the scenario-preservation gate and the spot-check run for it.
-- A schema with no specs artifact (`chore`, `docs`, ...) still reports nothing
-  to sync. A schema whose `schema.yaml` is broken is still merged, as archive
-  and the binary merge it.
+- A cospec type with no specs artifact (`chore`, `docs`, ...) still reports
+  nothing to sync. A schema whose `schema.yaml` is broken is still merged, as
+  archive and the binary merge it.
 
 ## Capabilities
 

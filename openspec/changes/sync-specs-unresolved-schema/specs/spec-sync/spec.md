@@ -33,7 +33,7 @@ success.
 
 #### Scenario: A schema with no specs artifact has nothing to sync
 
-- **WHEN** the change's schema has no specs artifact
+- **WHEN** the change's schema is a cospec type with no specs artifact
 - **THEN** it prints that there is nothing to sync and why, runs nothing, and
   exits 0
 
