@@ -49,50 +49,54 @@ call.
       `apps/cli/test/unit/compile-autoload-flags.test.ts`, and verify that the
       test passes and that `git diff` shows no other change under `apps/`
 
-## 2. Codex
+## 2. Other sessions and harness commit
 
-- [ ] 2.1 Sort every entry of `DISABLED_FEATURES` and `CONFIG_OVERRIDES` into
-      shipped capability, operator isolation or hygiene, using what a stock run
-      in a fresh project offers as the evidence, and drop every entry that
-      removes a shipped capability, `model_context_window=272000` among them;
-      verify with `codex.test.ts` rows that the argv no longer carries the
-      dropped ones and that each kept one has its reason in a comment
-- [ ] 2.2 Keep the operator's config, rules, hooks, plugins, connectors,
-      personal skills and shell startup files out, with session history and
-      update checks off; verify with `codex.test.ts` rows on the argv and
-      environment, including `binDir` still first on PATH
-- [ ] 2.3 Check the context Codex renders for a cell before the cell runs, and
-      refuse it as `config` when it holds anything of the operator's; verify
-      with `codex.test.ts` rows for a clean context with bundled skills, a
-      foreign item of each kind the context shows, and no text from the context
-      in the result
-- [ ] 2.4 Correct the comments in `pricing.ts` that rely on the cap or name the
-      SDK, stating that a request above 272,000 input tokens is priced too low
-      and cannot be detected; verify that `git diff` shows comment lines only
-      and that `pricing.test.ts` passes unchanged
+- [ ] 2.1 Establish what a headless cell can reach through the tools that list
+      and message other agent sessions, by running one beside a throwaway
+      session on the same account, then close any reach to a session outside the
+      cell by the narrowest means the CLI offers, with the reason and the
+      finding in a comment. Sub-agents inside the cell, and messages between
+      them, must still work. Verify with `claude-cli.test.ts` and
+      `agent.test.ts` rows on the argv and environment that achieve it, and with
+      a live probe in which the cell neither lists nor reaches the throwaway
+      session but does run a sub-agent and message it
+- [ ] 2.2 Record in each cell row the harness commit the cell ran at, and list
+      the commits in the report header when its rows hold more than one, with
+      rows from before this field counted as unrecorded; verify with
+      `report.test.ts` rows for one commit, two commits and a row without one,
+      and with `resume.test.ts` rows that a kept row keeps its own commit when a
+      later run adds cells at another
 
 ## 3. Docs
 
 - [ ] 3.1 Update `docs/bench.md`: the installed `claude` CLI and its account,
-      what a cell keeps and what stays out in each harness, the isolation check
-      and its `config` refusal, the reviewer's restricted tools and why, the
-      Codex pricing limit, and that earlier results are not comparable; verify
-      each statement against the source
-- [ ] 3.2 Correct comments elsewhere in `packages/bench` that this change made
-      false, such as those in `matrix.ts` and `run.ts`, and verify that a search
-      for the Agent SDK in `packages/bench` and `docs/bench.md` finds no claim
-      that the harness uses it
-- [ ] 3.3 Update the bench row in `.agents/shared.md` and any other line there
+      what a Claude cell keeps and what stays out, other sessions included, the
+      isolation check and its `config` refusal, the reviewer's restricted tools
+      and why, the recorded harness commit and when the header shows it, and
+      that earlier Claude results are not comparable; verify each statement
+      against the source
+- [ ] 3.2 Document the Codex driver in `docs/bench.md` as it stands: the shipped
+      features it still disables, the 272,000-token window, and that Claude and
+      GPT cells are therefore not configured alike while the two arms within a
+      model are; verify each statement against `codex.ts`, and that `git diff`
+      shows no change to that file beyond comments
+- [ ] 3.3 Correct comments elsewhere in `packages/bench` that this change made
+      false, such as those in `matrix.ts`, `run.ts`, `pricing.ts` and
+      `codex.ts`, and verify that a search for the Agent SDK in `packages/bench`
+      and `docs/bench.md` finds no claim that the harness uses it
+- [ ] 3.4 Update the bench row in `.agents/shared.md` and any other line there
       this change makes stale, run `mise run agents:sync`, and verify with
       `mise run agents:check`
 
 ## 4. Checks across units
 
-- [ ] 4.1 Run one live smoke cell per model with
-      `mise run bench -- --scenario ci --arm cospec --repeats 1 --review`, and
-      verify by hand that each of the seven runs end to end, is offered its
-      CLI's shipped tool set and bundled skills, and shows none of the
-      operator's configuration. This checks the plumbing only; the measured
+- [ ] 4.1 Run one live smoke cell for each of the three Claude models
+      (`claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5`) with
+      `mise run bench -- --scenario ci --arm cospec --repeats 1 --review` and
+      one `--model` flag per model, and verify by hand that each runs end to
+      end, is offered the CLI's shipped tool set and bundled skills apart from
+      anything 2.1 had to close, shows none of the operator's configuration, and
+      records its harness commit. This checks the plumbing only; the measured
       numbers have no target
 - [ ] 4.2 Run `mise run test:bench`, `mise run typecheck`, `mise run lint` and
       the outside scan (`compile-autoload-flags.test.ts` in `apps/cli`), and
