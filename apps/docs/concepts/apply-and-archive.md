@@ -183,8 +183,8 @@ of them are hard gates with no `--force` flag:
    still needs to be archivable).
 5. Collision pre-check against an existing `archive/YYYY-MM-DD-<slug>` dir dated
    today.
-6. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by
-   the type having no `specs` artifact, or by the change having no
+6. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by a
+   cospec type having no `specs` artifact, or by the change having no
    `specs/**/spec.md` files. The summary's `Specs:` line names which one:
    `skipped (--skip-specs)`, `none (the <type> schema has no specs artifact)` or
    `none (no delta specs, so no spec sync)`.
@@ -242,7 +242,10 @@ check, the on-disk verification and the spot-check. A banner on stderr says so
 before the first of them, in text and `--json` mode alike. Under the flag
 OpenSpec also skips its rebuilt-spec validation and retires no capability, so a
 `REMOVED` that empties a spec writes it empty instead of deleting it. cospec
-never prompts, so there is no confirmation to answer.
+never prompts, so there is no confirmation to answer. A change whose schema
+resolves nowhere, which revalidation would refuse, has its delta specs merged
+under the flag, as OpenSpec merges them: an unresolved schema is not a schema
+without a `specs` artifact.
 
 **Early-synced operations are not blockers**
 

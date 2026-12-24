@@ -186,7 +186,7 @@ success.
 
 #### Scenario: A schema with no specs artifact has nothing to sync
 
-- **WHEN** the change's schema has no specs artifact
+- **WHEN** the change's schema is a cospec type with no specs artifact
 - **THEN** it prints that there is nothing to sync and why, runs nothing, and
   exits 0
 
@@ -206,3 +206,20 @@ success.
   `{change, synced: false, status: [{severity, code, message, fix?}]}` with the
   binary's diagnostic code for a scratch-run refusal or the code archive's
   document uses for a pre-merge refusal, and the exit code is 1
+
+#### Scenario: A schema that resolves nowhere is refused
+
+- **WHEN** `cospec sync-specs` runs on a change whose schema resolves nowhere,
+  or whose `.openspec.yaml` is missing or does not parse, with or without
+  `skip_specs: true`
+- **THEN** it prints the revalidation report `cospec archive` prints for the
+  same change, exits 1, spawns nothing and writes nothing, and under `--json`
+  the failure document carries no `skipReason` and a `fix` that does not name
+  `--no-validate`
+
+#### Scenario: A broken schema.yaml is synced as archive merges it
+
+- **WHEN** `cospec sync-specs` runs on a change whose schema resolves to a
+  `schema.yaml` that does not parse or cannot be read
+- **THEN** it exits 0, and the main specs equal what
+  `openspec archive <change> -y` writes on a copy

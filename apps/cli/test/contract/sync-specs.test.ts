@@ -12,6 +12,7 @@ import {
   mkdirSync,
   readdirSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -32,6 +33,9 @@ import {
   R7_NO_DELTA,
   R7_RETIRED_LINKED,
   R7_SCENARIO_DROP,
+  R7_SCHEMA_UNPARSEABLE,
+  R7_SCHEMA_UNREADABLE,
+  R7_SCHEMA_UNRESOLVED,
   R7_SHORT_PURPOSE,
   R7_SKIP_SPECS,
   R7_SKIP_SPECS_WITH_DELTA,
@@ -328,6 +332,63 @@ describe('10. sync-specs refuses what archive refuses', () => {
       const j = await ownWithoutScratch('10.2', root, ['sync-specs', name, '--json'])
       expect(j.exitCode).toBe(1)
       expect(document(j.stdout)).toMatchObject({ change: name, synced: false })
+    })
+
+  // `nowhere` resolves in no tier; the other two leave no `schema:` to resolve.
+  const unresolved: { label: string; yaml: string | undefined; rule: string }[] = [
+    {
+      label: 'a schema that exists nowhere',
+      yaml: 'schema: nowhere\n',
+      rule: 'meta/schema-unknown',
+    },
+    {
+      label: 'a schema that exists nowhere, skip_specs: true',
+      yaml: 'schema: nowhere\nskip_specs: true\n',
+      rule: 'meta/schema-unknown',
+    },
+    { label: 'no .openspec.yaml', yaml: undefined, rule: 'meta/openspec-yaml' },
+    { label: 'an unparseable .openspec.yaml', yaml: 'schema: [\n', rule: 'meta/openspec-yaml' },
+  ]
+  for (const u of unresolved)
+    test(`10.3 ${u.label}: refused as archive refuses it, never nothing to sync`, async () => {
+      const root = mkTempRepo({ git: true })
+      const name = R7_SCHEMA_UNRESOLVED.build(root)
+      const yaml = join(root, 'openspec/changes', name, '.openspec.yaml')
+      if (u.yaml === undefined) rmSync(yaml)
+      else writeFileSync(yaml, u.yaml)
+      const before = openspecOf(root)
+      const archive = await own('10.3', root, ['archive', name])
+      expect(archive.exitCode).toBe(1)
+      const res = await ownWithoutScratch('10.3', root, ['sync-specs', name])
+      expect(res.exitCode).toBe(1)
+      expect(res.stdout).toContain(u.rule)
+      expect(res.stdout).not.toContain('Nothing to sync')
+      expect(res.stdout).toBe(archive.stdout.replace('cospec archive', 'cospec sync-specs'))
+      const j = await ownWithoutScratch('10.3', root, ['sync-specs', name, '--json'])
+      expect(j.exitCode).toBe(1)
+      const doc = document(j.stdout)
+      expect(doc).toMatchObject({ change: name, synced: false, reason: 'validation' })
+      expect(doc).not.toHaveProperty('skipReason')
+      expect(doc.status).toEqual([
+        {
+          severity: 'error',
+          code: 'archive_validation_failed',
+          message: `Validation failed for change '${name}'.`,
+          fix: `Run cospec validate ${name} for details, then fix the errors.`,
+        },
+      ])
+      expect(openspecOf(root)).toEqual(before)
+    })
+
+  // The schema resolves, and the merge never reads its schema.yaml.
+  for (const fixture of [R7_SCHEMA_UNPARSEABLE, R7_SCHEMA_UNREADABLE])
+    test(`10.4 ${fixture.key}: synced, the main specs are the binary's archive's`, async () => {
+      const { root, copy, name } = twin(fixture)
+      const res = await own('10.4', root, ['sync-specs', name])
+      const up = await binary(copy, ['archive', name, '-y'])
+      expect([res.exitCode, up.exitCode]).toEqual([0, 0])
+      expect(res.stdout).toContain('Synced:   openspec/specs/widgets/spec.md (written)\n')
+      expect(specsOf(root)).toEqual(specsOf(copy))
     })
 })
 

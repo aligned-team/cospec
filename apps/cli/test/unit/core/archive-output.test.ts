@@ -10,6 +10,7 @@ import {
   relayedReason,
 } from '../../../src/core/archive-output.ts'
 import type { ScenarioDrop } from '../../../src/core/deltas.ts'
+import type { ResolvedRoot } from '../../../src/core/root.ts'
 
 const APPLIED = `Task status: ✓ Complete
 Specs to update:
@@ -154,5 +155,22 @@ describe('diagnostics.scenarioDropped', () => {
     expect(d.message).not.toContain('not present in the modified block')
     expect(d.message).toContain('has 1 scenario(s) with a body; the current spec has 2')
     expect(d.fix).toBe('Fix the change delta specs and rerun. No files were changed.')
+  })
+})
+
+describe('diagnostics.syncValidationFailed', () => {
+  const root = { store: 'team' } as ResolvedRoot
+
+  test('keeps the archive code and message, with a fix that sync-specs can follow', () => {
+    const archive = diagnostics.validationFailed('c1', undefined)
+    const sync = diagnostics.syncValidationFailed('c1', undefined)
+    expect([sync.code, sync.message]).toEqual([archive.code, archive.message])
+    expect(sync.fix).toBe('Run cospec validate c1 for details, then fix the errors.')
+  })
+
+  test('carries --store and never names --no-validate', () => {
+    const fix = diagnostics.syncValidationFailed('c1', root).fix
+    expect(fix).toBe('Run cospec validate c1 --store team for details, then fix the errors.')
+    expect(fix).not.toContain('--no-validate')
   })
 })

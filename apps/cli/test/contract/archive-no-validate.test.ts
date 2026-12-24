@@ -41,6 +41,7 @@ import {
   R7_RETIRED,
   R7_REVALIDATION_ONLY,
   R7_SCENARIO_DROP,
+  R7_SCHEMA_UNRESOLVED,
   R7_SHORT_PURPOSE,
   R7_SYNCED_MODIFIED,
   R7_SYNCED_SHAPES,
@@ -306,6 +307,18 @@ describe('1. archive --no-validate skips only revalidation', () => {
     } finally {
       restoreUnrelatedMode(root)
     }
+  })
+
+  test('1.8 a schema that exists nowhere: the deltas are merged as the binary merges them', async () => {
+    const { root, copy, name } = twin(R7_SCHEMA_UNRESOLVED)
+    const res = await own('1.8', root, ['archive', name, '--no-validate', '--json'])
+    const up = await binary(copy, ['archive', name, '-y', '--no-validate'])
+    expect([res.exitCode, up.exitCode]).toEqual([0, 0])
+    expect([archived(root, name), archived(copy, name)]).toEqual([true, true])
+    expect(specsOf(root)).toEqual(specsOf(copy))
+    const doc = document(res.stdout)
+    expect(doc).not.toHaveProperty('specsSkipReason')
+    expect(doc.specs).toEqual({ added: 0, modified: 1, removed: 0, renamed: 0 })
   })
 })
 

@@ -5,6 +5,7 @@ import {
   COSPEC_TYPES,
   enforcedApplyRequires,
   introducedAt,
+  mayDeclareSpecs,
   TYPE_ARTIFACTS,
 } from '../../../src/core/rules/type-facts.ts'
 
@@ -75,6 +76,20 @@ describe('enforcedApplyRequires — the monotonic version filter', () => {
           expect(TYPE_ARTIFACTS[type].applyRequires).toContain(id)
         }
       }
+    }
+  })
+})
+
+describe('mayDeclareSpecs', () => {
+  test('a specs-bearing type, a fork, an unknown name and the empty name may', () => {
+    for (const schema of ['feat', 'feat-team', 'nowhere', '']) {
+      expect(mayDeclareSpecs(schema)).toBe(true)
+    }
+  })
+
+  test('a cospec type without a specs artifact may not', () => {
+    for (const schema of ['chore', 'ci', 'docs']) {
+      expect(mayDeclareSpecs(schema)).toBe(false)
     }
   })
 })
