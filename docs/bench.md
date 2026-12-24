@@ -486,7 +486,10 @@ The token columns use one definition for both harnesses. `tok-in` is uncached
 input: Claude Code reports it that way, and the harness subtracts cached and
 cache-write tokens from Codex's total. `tok-out` includes reasoning. Because
 Codex does not report cache writes, any it makes stay in its `tok-in`, while
-Claude's are excluded. Compare `tok-in` between arms, not between harnesses.
+Claude's are excluded, and Claude Code writes nearly all of its input to the
+cache. `tok-in` is therefore not comparable between Claude and GPT rows, and the
+legend under the table says so. Compare it between arms. `cost($)` counts every
+token of both.
 
 ## Quality judge (DeepSeek)
 
@@ -495,16 +498,30 @@ A judge from neither benchmarked vendor (avoiding self-preference) scores
 completeness, internal consistency, ambiguity (inverted: 3 = crisp),
 verifiability, traceability — at temperature 0, k=3 samples averaged. The judge
 is prompted for brief per-axis reasoning followed by a delimited final JSON
-verdict; a sample that hits the token ceiling (`finish_reason: 'length'`) is
-discarded rather than parsed from a truncated fragment. Quality is `null` when
-the key is unset, there is nothing to judge, or every sample fails to parse —
-never a fabricated score.
+verdict. Quality is `null` when the key is unset, there is nothing to judge, or
+every sample fails, and never a fabricated score.
+
+The request switches the model's thinking off. DeepSeek has it on by default,
+where it ignores the temperature and spends the sample's 2048-token ceiling
+before any verdict, most often on long artifacts, so samples were lost. The
+prompt asks for the reasoning itself.
+
+A sample fails when the connection fails, the API answers with an HTTP error or
+something other than JSON, the reply hits the token ceiling
+(`finish_reason: 'length'`), or no verdict can be read from it. A failed sample
+is left out of the average and not retried. When all three fail, the cell keeps
+its other scores and records why in `judgeError`; `--judge-report` can score it
+later.
 
 The default model id is `deepseek-flash`; `DEEPSEEK_MODEL_ID` overrides it. That
-id floats: DeepSeek can point it at a newer snapshot without notice. The harness
-records the model name the API returns, and reports show it when it differs from
-the id requested. Compare quality scores only between runs judged by the same
-model.
+id floats: DeepSeek can point it at a newer snapshot without notice, and a reply
+names only the floating id. The harness therefore reads DeepSeek's `/models`
+listing once, before judging starts, and records the release name and snapshot
+it gives for the id. The judge line of the report header shows them, as in
+`judge: deepseek-flash (served as DeepSeek-V4.1-Flash 1214)`. A reply that names
+a different model is recorded under that name instead. When the listing cannot
+be read or does not name the release, the run goes on and the header shows the
+id alone. Compare quality scores only between runs judged by the same release.
 
 ## Judge backfill (`--judge-report`)
 
@@ -527,9 +544,9 @@ agent re-run, mirroring `--review-report`'s standalone-mode structure:
    ceiling) and calls the real `judgeArtifacts` against it.
 3. Updates the row in place — a successful score clears any stale `judgeError`;
    a repeat failure records a fresh one — and rewrites the WHOLE `cells.jsonl`
-   (`writeCellsJsonl`), with the judge's served model name, then regenerates
-   that run's `aggregate.json` and `summary.md` from the updated rows, exactly
-   like `--review-report` does for its own file pair.
+   (`writeCellsJsonl`), with the judge's release name, then regenerates that
+   run's `aggregate.json` and `summary.md` from the updated rows, exactly like
+   `--review-report` does for its own file pair.
 
 Requires `DEEPSEEK_API_KEY` — there is nothing to backfill scores WITH
 otherwise, so a missing key exits 2 rather than silently doing nothing (unlike a
@@ -578,10 +595,11 @@ survived a skeptical second look.
 
 Before a sandbox is torn down, `src/sandbox.ts`'s `captureSandboxDiff` records
 the agent's change as a unified diff from the seed commit — work the agent
-committed, uncommitted edits, and untracked new files — **excluding** the
-spec-workflow dirs (`openspec/`, `.claude/`, `.agents/`, `.codex/`,
-`.opencode/`) and the injected `hidden-tests/`, so the diff is the arm-agnostic
-engineering change only. It is written **redacted and size-capped** to
+committed, uncommitted edits, and untracked new files, whatever characters their
+names hold (git lists them NUL-separated) — **excluding** the spec-workflow dirs
+(`openspec/`, `.claude/`, `.agents/`, `.codex/`, `.opencode/`) and the injected
+`hidden-tests/`, so the diff is the arm-agnostic engineering change only. It is
+written **redacted and size-capped** to
 `packages/bench/reports/<ts>/snapshots/<cellKey>.diff` (`src/report.ts`'s
 `writeCellDiff`).
 
@@ -595,10 +613,22 @@ engineering change only. It is written **redacted and size-capped** to
 - **Dedup, then refute** — findings are deduped by normalized title + location;
   each unique finding then gets its own **verifier** run (same model) prompted
   to REFUTE it against the diff. Only findings the verifier cannot refute count
-  as `MechanicalMetrics.reviewDefects.confirmed` — an unparseable or ambiguous
-  verdict refutes, so the confirmed count is never inflated on a parse failure.
-  The other side of that rule is that a reviewer run with no usable reply counts
-  as finding nothing.
+  as `MechanicalMetrics.reviewDefects.confirmed`. Only an explicit
+  `"confirmed": true` confirms: a verifier reply that is unparseable or
+  ambiguous refutes the finding, so a parse failure never inflates the count.
+- **A failed review is not a clean one** — a reviewer counts as finding nothing
+  only when its reply holds a JSON array with no usable finding in it: `[]`, or
+  entries that all lack a title. A reviewer reply with no parseable array is an
+  error. So is a reviewer or verifier run that fails (a login, a usage limit, an
+  API error, its own turn or budget ceiling) or returns an empty reply. One
+  error leaves the whole cell unreviewed, with its other scores intact and a
+  warning on the console. `--resume <dir> --review` or `--review-report <dir>`
+  reviews it later.
+- **Restricted** — reviewers and verifiers have `Read`, `Grep` and `Glob` and no
+  other tool, so no shell to go looking for the sandbox with. Their environment
+  drops the same variables as a Claude cell's (see [Auth](#auth)), the judge's
+  key and the OpenAI and Codex keys among them. `ANTHROPIC_API_KEY` stays when
+  it is set, since it is their login.
 - **Arm-blind** — reviewers and verifiers never learn which arm produced a diff:
   the diff and task text are scrubbed of `cospec`/`openspec` identifiers and
   every prompt passes an `assertArmBlind` guard before it is sent. Contaminating
@@ -612,8 +642,17 @@ Review is **off by default** (it spawns extra agents and costs money). Enable it
 inline with `--review`, or run it **post-hoc** over a finished run with
 `--review-report <dir>` — that mode reviews the persisted diffs with no
 benchmark agent re-run and rewrites the run's `aggregate.json` + `summary.md` in
-place. `summary.md`'s `review§` column reports the mean confirmed review defects
-per `(type, arm, model)` group (a dash when review did not run), and the paired
+place. It reviews every cell that has a persisted diff, already reviewed or not,
+and does not touch `cells.jsonl`. A later `--resume` or `--judge-report`
+rebuilds the report from `cells.jsonl` and drops those counts, so run
+`--review-report` last, or use `--resume <dir> --review`, which keeps them.
+
+A cell whose agent changed no code has an empty diff. An inline review counts it
+as zero findings without starting a reviewer, but no diff is persisted for it,
+so neither post-hoc mode can review it and it keeps its dash.
+
+`summary.md`'s `review§` column reports the mean confirmed review defects per
+`(type, arm, model)` group (a dash when none was reviewed), and the paired
 comparison gains a `review defects` metric.
 
 ## Resuming a run
@@ -671,7 +710,7 @@ What resuming does, in order:
 
 A cell that failed because of the account, the service or the setup says nothing
 about either tool. It is recorded as `skipped` with a reason, gets no scores,
-and is left out of every table. The account and service kinds, recorded as
+and is left out of every table. The kinds the harness tells apart, recorded as
 `infraFailure` in the cell's telemetry, are:
 
 | kind          | meaning                                                                                           |
@@ -683,8 +722,13 @@ and is left out of every table. The account and service kinds, recorded as
 | `rerouted`    | another model answered, so the cell does not measure the one it names                             |
 | `config`      | the setup was refused, the model or an option was rejected, or an installed skill was not offered |
 
-A cell is also skipped when its sandbox could not be built, when scoring failed,
-or when the agent ended without any result.
+The skip reason leads with the kind and keeps the detail the driver gave, if
+any: `infra: <kind>` or `infra: <kind> (<detail>)`. The kind decides even when
+the agent also reported a result.
+
+A cell is also skipped when its sandbox could not be built or scoring failed
+(`cell error: …`), and when the agent ended with no result and no known kind
+(`agent gave no result (…)`).
 
 An error the agent retried successfully is not a failure. Codex gives no error
 code, only a message, so its failures are sorted by matching the message text; a
@@ -695,9 +739,10 @@ flight finish, the queued ones are recorded as not attempted, and the other
 harness carries on. Once the limit resets, `--resume` the same directory with
 the same flags.
 
-**Publish only when a resume leaves nothing skipped.** The `cells:` line of
-`summary.md` and of the published header counts skipped cells, but nothing stops
-a publish that has some, and its tables would then compare uneven groups.
+**Publish only when a resume leaves nothing skipped.** Tables with skipped cells
+compare uneven groups. Nothing stops such a publish, but its header carries a
+[warning](#publishing) with the count, and the `cells:` line of `summary.md` and
+of the published header counts them too.
 
 ## Publishing
 
@@ -743,18 +788,20 @@ with the same header: the commit SHA (hyperlinked to
 tagged, whether the commit is on `main` or else the branch name, the publish
 date (ISO), the Claude Code version, the Codex version when Codex cells ran, the
 model ids + efforts and arms actually present in the published results,
-cell/repeat counts, and the judge id with the model that served it.
+cell/repeat counts, and the judge id with the release that served it.
 
-An explicit **WARNING** banner appears when the working tree was dirty or the
-commit was not on `main` at publish time. The publish still happens; the banner
-is a disclosure, not a gate. The check asks whether HEAD is an ancestor of
+An explicit **WARNING** banner appears for any of three reasons, and names each
+that applies: the working tree was dirty, the commit was not on `main` at
+publish time, or the report still has skipped cells (as "N of M cells were
+skipped and have no result"). The publish still happens; the banner is a
+disclosure, not a gate. The commit check asks whether HEAD is an ancestor of
 `origin/main` as last fetched, not what the branch is called, so a worktree at a
-commit of `main` publishes without a banner. Run `git fetch` first. The
-**canonical publish** is from a clean checkout of a commit on `main`:
-`RESULTS.md` and the README block read as "what cospec looked like at commit X,"
-and that claim is only as trustworthy as the commit it names. The commit is the
-one checked out when publishing, so publish a past report from the commit that
-produced it.
+commit of `main` does not trigger it. Run `git fetch` first. The **canonical
+publish** is a report with nothing skipped, from a clean checkout of a commit on
+`main`: `RESULTS.md` and the README block read as "what cospec looked like at
+commit X," and that claim is only as trustworthy as the commit it names. The
+commit is the one checked out when publishing, so publish a past report from the
+commit that produced it.
 
 **Results published before the seven-model matrix are not comparable with later
 ones.** The models, the agent options, the way skills are installed and offered,

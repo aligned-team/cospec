@@ -131,16 +131,17 @@ Test files are under `packages/bench/test/unit/` and sources under
 
 ## 6. Docs
 
-- [ ] 6.1 Update `docs/bench.md`: the seven models and their efforts, both
+- [x] 6.1 Update `docs/bench.md`: the seven models and their efforts, both
       harnesses and the logins they need, the cost basis, how cost per task is
       computed and that cells of unknown cost are left out of it, sandbox
-      isolation, skipped cells and resuming, per-harness concurrency, and the
-      floating judge id; verify each statement against the source and that its
-      commands parse
-- [ ] 6.2 Update the bench row in `.agents/shared.md` and any other line there
+      isolation, skipped cells and resuming, per-harness concurrency, the
+      floating judge id and its release name, what a failed review counts as,
+      and the publish banner's reasons; verify each statement against the source
+      and that its commands parse
+- [x] 6.2 Update the bench row in `.agents/shared.md` and any other line there
       this change makes stale, run `mise run agents:sync`, and verify with
       `mise run agents:check`
-- [ ] 6.3 Update the bench task descriptions in the root `mise.toml`, and verify
+- [x] 6.3 Update the bench task descriptions in the root `mise.toml`, and verify
       a search for the old model ids in it and in `docs/bench.md` finds nothing
 
 ## 7. Checks across units
