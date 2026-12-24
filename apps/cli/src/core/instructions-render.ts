@@ -5,12 +5,13 @@
 // text is rendered from the rewritten document by a port of the binary's
 // printer (`dist/commands/workflow/instructions.js` `printInstructionsText`
 // and `dist/core/references.js` `renderReferencedStoresBlock` with its
-// escape helpers, `@fission-ai/openspec` 1.13.1). The rendered text is never
+// escape helpers, `@fission-ai/openspec` 1.17.0). The rendered text is never
 // pattern-matched: a user's template, context, rule, spec Purpose, store id or
 // path reaches the answer exactly as the binary prints it.
 
 import { join } from 'node:path'
 
+import { sanitizeInline } from './inline-text.ts'
 import { type CommandField, respellCommandFields } from './passthrough-command.ts'
 import { respellSchemaLines } from './remedies.ts'
 
@@ -28,6 +29,7 @@ export interface InstructionsDocument {
   references?: ReferenceEntry[]
   skipped?: boolean
   warning?: string
+  warnings?: string[]
   template: string
   dependencies: {
     id: string
@@ -86,6 +88,12 @@ export function renderInstructionsText(doc: InstructionsDocument): string {
       ` schema="${escapeEnvelopeAttribute(schemaName)}">`,
   )
   log()
+  for (const warning of doc.warnings ?? []) {
+    log('<warning>')
+    log(escapeEnvelopeTags(warning))
+    log('</warning>')
+    log()
+  }
   if (doc.skipped) {
     log('<warning>')
     log(doc.warning ?? 'This artifact is skipped (skip_specs is set in .openspec.yaml).')
@@ -226,12 +234,6 @@ function renderEntryLines(entry: ReferenceEntry): string[] {
 function specLine(spec: { id: string; summary: string }): string {
   const id = sanitizeInline(spec.id, 100)
   return spec.summary ? `  - ${id}: ${spec.summary}` : `  - ${id}`
-}
-
-export function sanitizeInline(value: string, maxLength = 300): string {
-  // oxlint-disable-next-line no-control-regex -- the binary's own class, verbatim
-  const flattened = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
-  return flattened.length > maxLength ? `${flattened.slice(0, maxLength)}…` : flattened
 }
 
 const ENVELOPE_TAGS = [

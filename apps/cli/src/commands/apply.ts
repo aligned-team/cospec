@@ -15,11 +15,7 @@ import { join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import { parseBlockers, type ParsedBlockers, syncBlockers } from '../core/blockers.ts'
-import {
-  readUnknownChangeMetadataKeys,
-  unknownMetadataKeysMessage,
-  UPSTREAM_UNKNOWN_KEYS_RE,
-} from '../core/change-metadata.ts'
+import { withCospecMetadataWarning } from '../core/change-metadata.ts'
 import {
   type Change,
   listChanges,
@@ -415,13 +411,10 @@ async function applyInstructions(
 
 /**
  * The payload with the binary's unknown-metadata-key warning replaced by
- * cospec's (`change/unknown-metadata-key`), which does not count cospec's own
- * legacy `schemaVersion` stamp as unknown.
+ * cospec's (`withCospecMetadataWarning`), `warnings` last.
  */
 function withMetadataWarning(instr: ApplyInstructionsJson, change: Change): ApplyInstructionsJson {
-  const keys = readUnknownChangeMetadataKeys(change.dir)
-  const kept = (instr.warnings ?? []).filter((w) => !UPSTREAM_UNKNOWN_KEYS_RE.test(w))
-  const all = keys.length === 0 ? kept : [unknownMetadataKeysMessage(keys), ...kept]
+  const all = withCospecMetadataWarning(instr.warnings ?? [], change.dir)
   const { warnings: _warnings, ...rest } = instr
   return all.length === 0 ? rest : { ...rest, warnings: all }
 }

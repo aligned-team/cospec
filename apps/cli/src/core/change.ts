@@ -1,11 +1,11 @@
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-import { parse as parseYaml } from 'yaml'
-
 import {
   LEGACY_SCHEMA_VERSION_KEY,
   loadSchema,
+  type MetadataReadOptions,
+  parseMetadataYaml,
   SCHEMA_VERSION_KEY,
   trackedTasksGenerates,
   userSchemasDir,
@@ -108,12 +108,15 @@ export function isValidSchemaVersion(value: unknown): value is number {
  * absent, unparseable, or missing a string `schema:` — validation diagnostics
  * (meta/openspec-yaml) are the validate command's job, not this reader's.
  */
-export function readOpenspecYaml(changeDir: string): OpenspecYaml | undefined {
+export function readOpenspecYaml(
+  changeDir: string,
+  options?: MetadataReadOptions,
+): OpenspecYaml | undefined {
   const path = join(changeDir, '.openspec.yaml')
   if (!existsSync(path)) return undefined
   let doc: unknown
   try {
-    doc = parseYaml(readFileSync(path, 'utf8'))
+    doc = parseMetadataYaml(readFileSync(path, 'utf8'), options)
   } catch {
     return undefined
   }

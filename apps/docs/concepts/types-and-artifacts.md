@@ -70,7 +70,10 @@ artifacts appear in parentheses (`+ design`).
 `tasks` is required everywhere and always tracked by `apply`. Optional artifacts
 never gate — you can still author them
 (`cospec instructions <artifact> --change <slug>` works for any declared
-artifact), they just don't block `apply` or `archive` if left out.
+artifact), they just don't block `apply` or `archive` if left out. When OpenSpec
+warns about the change itself, such as an unknown key in its `.openspec.yaml`,
+the answer opens with that warning; cospec's own schema-version stamp, legacy
+`schemaVersion` included, is never called unknown.
 
 The guidance for writing `tasks.md` says archiving is not a task.
 `cospec archive` validates the change and moves it, and an archive row can only

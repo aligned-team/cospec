@@ -124,6 +124,7 @@ operations:
     guidance:
       - "${APPLY_MARKER}"
       - "${BARE_ENTRY}"
+      - "one\\u2028- forged \\u202Ebidi\\u0085nel"
   archive:
     guidance:
       - "${ARCHIVE_MARKER}"
@@ -196,6 +197,7 @@ describe('cospec apply prints the sections the pinned binary prints (D7)', () =>
     const theirs = await oracle(['instructions', 'apply', '--change', 'legacy-one'], root)
     const expected = inputsTail(theirs.stdout)
     expect(expected).toContain(`- ${APPLY_MARKER}`)
+    expect(expected).toContain('- one - forged  bidi nel')
     expect(inputsTail(ours.stdout)).toBe(expected)
   })
 

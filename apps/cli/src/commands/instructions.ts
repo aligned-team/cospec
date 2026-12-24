@@ -15,7 +15,8 @@
 // lists, a path) is ever rewritten.
 
 import type { CommandContext } from '../cli.ts'
-import { isCospecType } from '../core/change.ts'
+import { withCospecMetadataWarning } from '../core/change-metadata.ts'
+import { isCospecType, readOpenspecYaml } from '../core/change.ts'
 import { commandRow, flagValue, hasFlag, parseCommandArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
 import { relayStorePathRefusal, relayTextFailure } from '../core/forward-relay.ts'
@@ -99,6 +100,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   let doc = respellInstructionsDocument(JSON.parse(result.stdout) as InstructionsDocument)
   if (await resolvesFromPackage(doc.schemaName, root?.base ?? ctx.cwd))
     doc = respellBuiltInSchemaLines(doc)
+  doc = withoutStampWarning(doc)
   // The binary's text answer opens with its spinner's start line, which ora
   // prints on the wrapped call's stderr (a pipe, never a TTY) ahead of any
   // warning the call prints.
@@ -106,6 +108,23 @@ export async function run(ctx: CommandContext): Promise<number> {
   if (stderr.length > 0) process.stderr.write(stderr)
   process.stdout.write(ctx.flags.json ? renderJsonDocument(doc) : renderInstructionsText(doc))
   return EXIT.success
+}
+
+/**
+ * `doc` with its metadata warning decided by cospec when the change carries the
+ * legacy `schemaVersion` stamp, which the binary calls unknown. Without the
+ * stamp the two agree and the document stays the binary's. `warnings` keeps its
+ * place, and is absent when empty, as the binary omits it. Both reads are quiet:
+ * the binary's stderr, relayed here, already carries the yaml library's warnings.
+ */
+function withoutStampWarning(doc: InstructionsDocument): InstructionsDocument {
+  const quiet = { quiet: true }
+  if (doc.warnings === undefined || readOpenspecYaml(doc.changeDir, quiet)?.legacyStamp !== true)
+    return doc
+  const warnings = withCospecMetadataWarning(doc.warnings, doc.changeDir, quiet)
+  if (warnings.length > 0) return { ...doc, warnings }
+  const { warnings: _warnings, ...rest } = doc
+  return rest
 }
 
 /** The command-bearing fields of the binary's failure document. */
