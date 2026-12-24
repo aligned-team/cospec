@@ -72,11 +72,11 @@ parses SHALL complete, and one that completes SHALL parse.
 
 Every completion spelling given no shell SHALL detect it from the basename of
 `$SHELL`, stripping a leading `-`, or resolve `powershell` when `$SHELL` is
-unset and `PSModulePath` is set, never forking to probe its parent. A shell
-argument SHALL be case-insensitive. An undetectable or unsupported shell SHALL
-exit 1 naming the supported shells and the explicit `cospec completion <shell>`
-form. `--json` on any completion spelling SHALL exit 1 with a one-document error
-envelope.
+unset and `PSModulePath` shows PowerShell, never forking to probe its parent. A
+shell argument SHALL be case-insensitive. An undetectable or unsupported shell
+SHALL exit 1 naming the supported shells and the explicit
+`cospec completion <shell>` form. `--json` on any completion spelling SHALL exit
+1 with a one-document error envelope.
 
 #### Scenario: Shell is detected from the environment
 
@@ -99,7 +99,8 @@ envelope.
 
 #### Scenario: PowerShell is detected when no shell variable is set
 
-- **WHEN** `cospec completion` runs with `SHELL` unset and `PSModulePath` set
+- **WHEN** `cospec completion` runs off Windows with `SHELL` unset and
+  `PSModulePath` set
 - **THEN** the PowerShell script is printed and the command exits 0
 
 #### Scenario: Shell argument is case-insensitive
@@ -687,3 +688,24 @@ naming a target never turns that outcome into a failure.
   and then `cospec completion uninstall bash -y` run
 - **THEN** the block goes into and comes out of the link target, the link
   remains, and both receipts name the resolved target
+
+### Requirement: PSModulePath on Windows means PowerShell only with a per-user folder
+
+On Windows, `PSModulePath` SHALL show PowerShell only when one of its entries is
+an absolute `PowerShell\Modules` or `WindowsPowerShell\Modules` folder outside
+Program Files. Off Windows, any non-empty value SHALL show PowerShell.
+
+#### Scenario: cmd.exe is not taken for PowerShell
+
+- **WHEN** `cospec completion install` runs on Windows with `SHELL` unset and
+  `PSModulePath` holding only Program Files and Windows directory folders
+- **THEN** it exits 1, stderr names `cospec completion install <shell>` and says
+  cmd.exe has no completion support, and no file is written
+
+#### Scenario: A PowerShell session on Windows is detected
+
+- **WHEN** `cospec completion` runs on Windows with `SHELL` unset and
+  `PSModulePath` holding a per-user `WindowsPowerShell\Modules` (5.1) or
+  `PowerShell\Modules` (7) folder, on the profile drive, under OneDrive or on a
+  network share
+- **THEN** the PowerShell script is printed and the command exits 0
