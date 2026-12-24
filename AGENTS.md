@@ -41,7 +41,7 @@ self-hosts: this repo's own `openspec/` tree is managed by cospec.
 | Git hooks     | hk (jdx/hk) via mise                                             |
 | Tests         | bun test — unit, contract (real binary), integration, pack smoke |
 | Eval          | DeepSeek v4 Flash (native API) — advisory, never gates CI        |
-| Bench         | Claude Agent SDK + Codex CLI; DeepSeek-judged — advisory         |
+| Bench         | Claude Code CLI + Codex CLI; DeepSeek-judged — advisory          |
 
 ## Repository layout
 
@@ -820,11 +820,11 @@ apps, workflows, tasks, conventions, disciplines) updates `.agents/shared.md` in
 the same change — unprompted — then `mise run agents:sync`. `agents:check`
 enforces propagation only; stale guidance is a defect no tool catches.
 
-**Secrets** — never read or print `.env.local`; the eval and the bench harness
-read their keys (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`) from the process
-environment only. Reports contain counts, scores, and rule IDs, never keys, raw
-prompts, completions, or artifact bodies — a redaction self-check gates every
-write.
+**Secrets** — never read or print `.env.local`; the eval and the bench judge
+read their key (`DEEPSEEK_API_KEY`) from the process environment only, and the
+bench agents use the logins `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name, never an
+API key. Reports contain counts, scores, and rule IDs, never keys, raw prompts,
+completions, or artifact bodies — a redaction self-check gates every write.
 
 **Decisiveness** — research before asking; if the answer is in the codebase or
 DESIGN, find it. Lead with a recommendation when presenting options.
