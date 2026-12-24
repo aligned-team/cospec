@@ -162,14 +162,32 @@ which root a command targets from any directory:
 `references:` is read-only context, never a root override at any step above — it
 does not change where a change is created or gated.
 
-`cospec init` applies the pointer rule at its target before it writes anything:
-when the nearest `openspec/` at or above the target is config-only and its
-`store:` line names a store, init refuses
-(`This repo's planning is externalized to store '<id>' …`) rather than scaffold
-a local root beside it, and a `store:` value that can't be read refuses the same
-way (`The store declaration in <path> is invalid …`). Remove the `store:` line
-first to turn the repo into a local root. The refusal comes before
-`--language`'s own check and before any legacy tool-root move.
+### `cospec init` in a project that points to a store
+
+A project points to a store when its `openspec/` has a config file with a
+`store:` line and no `specs/` or `changes/` directory. What `cospec init` does
+there depends on where you run it, or on the path you give it:
+
+- **At the project's root**, it installs the harness files, and the gate files
+  with `--gate`, and copies the typed schemas into `openspec/schemas/`. It
+  leaves the config file as it is and creates no `openspec/specs/` or
+  `openspec/changes/`. The store must resolve first: an unregistered or empty id
+  fails like any other [selection error](#errors). `--language` is refused,
+  since the context belongs in the store's own config.
+- **Below the root**, it refuses
+  (`This repo's planning is externalized to store '<id>' …`) and says to run it
+  from the root.
+- **With a config file that is not valid YAML, or a `store:` value that is not a
+  string**, it refuses in either place
+  (`The store declaration in <path> is invalid …`).
+
+Each of these refusals exits `1` before anything is written or moved.
+
+Changes are still created in the store with the store's schemas, so the store
+needs its own `cospec init` (`cospec store setup` and `register` run it). To
+turn the project into a local root instead, remove the `store:` line and run
+`cospec init` again. In a project that has its own `openspec/specs/` or
+`openspec/changes/`, the `store:` line is ignored and `init` runs as usual.
 
 ### Store verification
 

@@ -87,12 +87,13 @@ exists and its `context` does not already hold that directive. Before it refuses
 file that is not valid YAML or not a mapping, and each field that fails its
 check (`schema`, a `context` that is not a string or is over 50KB, `rules`,
 `operations`, `references`, `store` and `githubCopilot`), one line each on
-stderr. A config-only `openspec/` that declares a `store:` is refused first,
-before `--language`'s own check. A new file also carries commented examples of
-three more keys: `operations:` (advisory guidance for `apply` and `archive`),
-`store:` (the registered store that holds this repo's planning) and
-`references:` (other stores this project reads). They are comments until you
-uncomment them.
+stderr. In a project that only points to a store, `--language` is always
+refused, before that check (see
+[`cospec init` in a project that points to a store](/concepts/stores#cospec-init-in-a-project-that-points-to-a-store)).
+A new file also carries commented examples of three more keys: `operations:`
+(advisory guidance for `apply` and `archive`), `store:` (the registered store
+that holds this repo's planning) and `references:` (other stores this project
+reads). They are comments until you uncomment them.
 
 ### `operations`: advisory guidance for `apply` and `archive`
 
