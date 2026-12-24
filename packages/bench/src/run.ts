@@ -1,13 +1,13 @@
 // Bench harness entry point — `mise run bench` / `mise run bench:smoke`.
 //
 // Expands the (scenario × arm × model × repeat) matrix, runs each cell in an
-// isolated hermetic sandbox through the model's own coding agent (Claude Code via
-// the Agent SDK, or the Codex CLI), scores mechanical metrics and an optional
+// isolated hermetic sandbox through the model's own coding agent (the installed
+// `claude` or `codex` CLI), scores mechanical metrics and an optional
 // DeepSeek quality judge, and writes a gitignored report (JSONL + aggregate JSON +
 // markdown table). Advisory only: a run ALWAYS exits 0 (a malformed invocation
 // exits 2) and is never part of `mise run check`. Auth is inherited from the
-// process env: CLAUDE_CONFIG_DIR names the Claude account (ANTHROPIC_API_KEY wins
-// if set) and CODEX_HOME the Codex one, which has no default. A cell that fails
+// process env: CLAUDE_CONFIG_DIR names the Claude account (an ANTHROPIC_API_KEY is
+// not passed on) and CODEX_HOME the Codex one, which has no default. A cell that fails
 // for the account, the service or the setup is recorded as skipped, not scored.
 
 import { rm } from 'node:fs/promises'
@@ -33,7 +33,7 @@ import {
 } from './matrix.ts'
 import { resolveChange, scoreMechanical, snapshotChangeArtifacts } from './mechanical.ts'
 import { formatCellStatus, runHarnessPools } from './pool.ts'
-import { publishFromReportDir, publishResults } from './publish.ts'
+import { headCommit, publishFromReportDir, publishResults } from './publish.ts'
 import { redactText, type Sentinels } from './redact.ts'
 import {
   appendCellResult,
@@ -484,6 +484,8 @@ async function main(): Promise<number> {
 
   const sentinels = buildSentinels()
   const startedAt = new Date().toISOString()
+  // Read once, before any cell: a commit made while the run goes on is not what it ran.
+  const harnessCommit = await headCommit(REPO_ROOT)
 
   console.log(
     `bench — ${cellsToRun.length} cell(s) to run, concurrency ${filters.concurrency} per harness; report ${runDir}`,
@@ -492,6 +494,7 @@ async function main(): Promise<number> {
   const freshResults = await runHarnessPools({
     cells: cellsToRun,
     concurrency: filters.concurrency,
+    harnessCommit,
     runOne: async (cell) => {
       if (filters.resume !== undefined) await removeCellSnapshots(runDir, cell)
       return runCell(cell, judge, sentinels, runDir, filters.review)

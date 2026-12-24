@@ -1,7 +1,7 @@
-// What the two agent drivers share: the workflow sentence, the environment
-// rules every cell's agent gets, the skills a sandbox installed, and the
-// cleanup of processes an agent leaves behind. Kept apart from `agent.ts` so
-// `codex.ts` can use it without an import cycle.
+// What the agent drivers share: the workflow sentence, the environment rules
+// every cell's agent gets, the skills a sandbox installed, reading a CLI's
+// output, and stopping a CLI with every process it leaves behind. Kept apart
+// from `agent.ts` so the CLI modules can use it without an import cycle.
 
 import { readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -35,7 +35,10 @@ export function workflowSystemPrompt(harness: AgentHarness): string {
   )
 }
 
-/** Names of the skills the arm's tool installed in a sandbox: all a cell's agent may be offered. */
+/**
+ * Names of the skills the arm's tool installed in a sandbox. A Codex cell is offered
+ * no others; a Claude cell also gets the ones Claude Code bundles.
+ */
 export function installedSkills(sandboxDir: string, harness: AgentHarness): string[] {
   const root = join(sandboxDir, SKILLS_DIR[harness])
   try {
@@ -197,4 +200,60 @@ export async function killProcessesIn(sandboxDir: string): Promise<void> {
   for (const { pid, cwd } of await workingDirectories()) {
     if (pid !== process.pid && (cwd === root || cwd.startsWith(`${root}/`))) killIfAlive(pid)
   }
+}
+
+/** Feed a stream to `onLine` line by line, an unterminated last one included. */
+export async function readLines(
+  stdout: ReadableStream<Uint8Array>,
+  onLine: (line: string) => void,
+): Promise<void> {
+  const decoder = new TextDecoder()
+  let pending = ''
+  for await (const chunk of stdout) {
+    pending += decoder.decode(chunk, { stream: true })
+    const lines = pending.split('\n')
+    pending = lines.pop() ?? ''
+    for (const line of lines) onLine(line)
+  }
+  onLine(pending + decoder.decode())
+}
+
+/**
+ * End a running CLI. SIGINT first: on it an agent CLI also stops the commands it
+ * started, which run in process groups of their own that no signal to the CLI's
+ * group reaches. Then SIGKILL for whatever of the tree outlives the grace period.
+ */
+export async function stopTree(child: Bun.Subprocess, graceMs: number): Promise<void> {
+  const before = descendantsOf(child.pid, await processTable())
+  child.kill('SIGINT')
+  await Promise.race([child.exited, Bun.sleep(graceMs)])
+  const table = await processTable()
+  const seen = new Set(before.map((row) => `${row.pid} ${row.started}`))
+  const survivors = table.filter((row) => seen.has(`${row.pid} ${row.started}`))
+  for (const row of [...descendantsOf(child.pid, table), ...survivors]) killIfAlive(row.pid)
+  child.kill('SIGKILL')
+}
+
+const live = new Set<Bun.Subprocess>()
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
+/**
+ * A harness stopped mid-run takes its agents along; Node's default would leave
+ * them spending. The signal is then raised again for its usual effect.
+ */
+function stopLiveChildren(signal: NodeJS.Signals): void {
+  for (const child of live) child.kill('SIGINT')
+  for (const name of STOP_SIGNALS) process.off(name, stopLiveChildren)
+  process.kill(process.pid, signal)
+}
+
+/** Stop `child` when the harness itself is stopped, until `untrackChild`. */
+export function trackChild(child: Bun.Subprocess): void {
+  if (live.size === 0) for (const name of STOP_SIGNALS) process.on(name, stopLiveChildren)
+  live.add(child)
+}
+
+export function untrackChild(child: Bun.Subprocess): void {
+  live.delete(child)
+  if (live.size === 0) for (const name of STOP_SIGNALS) process.off(name, stopLiveChildren)
 }

@@ -213,6 +213,22 @@ describe('partitionResumeCells', () => {
     expect(merged).toEqual([finished, ...fresh])
   })
 
+  test('a kept row keeps the harness commit it ran at, or its lack of one', () => {
+    const cells = expandMatrix(
+      ['ci'],
+      filters({ repeats: 3, arms: ['cospec'], models: ['claude-sonnet-5-6'] }),
+    )
+    const existing = [
+      result(),
+      result({ cell: cell({ repeat: 2 }), harnessCommit: 'old' }),
+      result({ cell: cell({ repeat: 3 }), harnessCommit: 'old', skipped: 'infra: auth' }),
+    ]
+    const { toRun } = partitionResumeCells(cells, existing)
+    const fresh = toRun.map((c) => result({ cell: c, harnessCommit: 'new' }))
+    const merged = dedupeResults([...existing, ...fresh])
+    expect(merged.map((r) => r.harnessCommit)).toEqual([undefined, 'old', 'new'])
+  })
+
   test('an empty existing set runs the full matrix (equivalent to a fresh run)', () => {
     const cells = expandMatrix(['ci', 'feat'], filters())
     const { toRun, alreadyComplete } = partitionResumeCells(cells, [])

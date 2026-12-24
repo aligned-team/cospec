@@ -6,6 +6,7 @@ import { buildSentinels } from '../../src/sentinels.ts'
 const VARIABLES = {
   DEEPSEEK_API_KEY: 'deepseekKey',
   ANTHROPIC_API_KEY: 'anthropicKey',
+  CLAUDE_CODE_OAUTH_TOKEN: 'claudeOauthToken',
   OPENAI_API_KEY: 'openaiKey',
   CODEX_API_KEY: 'codexKey',
   CODEX_ACCESS_TOKEN: 'codexAccessToken',

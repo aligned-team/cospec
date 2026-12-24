@@ -3,11 +3,11 @@
 `mise run bench` drives a **real headless coding agent** through the same
 engineering task twice per scenario, once with the `cospec` arm and once with
 the bare-`openspec` arm, across the 11 schema types and seven models. Claude
-models run in Claude Code, GPT models in the Codex CLI. It then compares the two
-arms on mechanical validation, artifact fidelity, DeepSeek-judged quality, and
-cost per completed task. It answers one question: does cospec's typed, sized
-workflow produce better spec-driven output than bare OpenSpec under an identical
-prompt?
+models run in the installed Claude Code CLI, GPT models in the installed Codex
+CLI. It then compares the two arms on mechanical validation, artifact fidelity,
+DeepSeek-judged quality, and cost per completed task. It answers one question:
+does cospec's typed, sized workflow produce better spec-driven output than bare
+OpenSpec under an identical prompt?
 
 The benchmark is **advisory**, exactly like the [E2E eval](./eval.md). It is
 never in `mise run check`, never in required CI, and a run always exits 0 (only
@@ -23,9 +23,10 @@ mise run bench:smoke     # __complete timing, then one cheap cell: ci scenario, 
 mise run bench:complete  # __complete timing only
 ```
 
-The full matrix needs a Claude login and a Codex login; see [Auth](#auth).
-Without `DEEPSEEK_API_KEY` the run still executes; quality scores are recorded
-as `null`.
+The full matrix needs `claude` and `codex` on PATH, each with a login; see
+[Auth](#auth). `--review` needs `claude` whatever the matrix holds. Without
+`DEEPSEEK_API_KEY` the run still executes; quality scores are recorded as
+`null`.
 
 CLI filters narrow each axis (pass after `--`, e.g.
 `mise run bench -- --scenario feat --arm cospec`):
@@ -88,8 +89,10 @@ CLAUDE_CONFIG_DIR=~/.claude-accounts/aligned CODEX_HOME=~/.codex-accounts/bench 
 ```
 
 A run narrowed with `--model` to one vendor needs only that vendor's login, plus
-the Claude one if `--review` is on, since the reviewer is a Claude model. For
-Claude cells, `ANTHROPIC_API_KEY` wins over a session login when it is set.
+the Claude one if `--review` is on, since the reviewer is a Claude model. A
+Claude login can also be given as a token in `CLAUDE_CODE_OAUTH_TOKEN`.
+`ANTHROPIC_API_KEY` is not passed to Claude cells or to the reviewer, so a key
+in the shell never replaces the account.
 
 Codex uses the `CODEX_HOME` directory in place; the harness never copies the
 login. Codex loads some files from that directory whatever flags it is given, so
@@ -105,15 +108,18 @@ The agent inherits the invoking environment, with these exceptions:
 
 - `DEEPSEEK_*`, `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are
   dropped for both harnesses. The first is the judge's; the others would
-  override the Codex login. Codex cells also lose every `ANTHROPIC_*` and
-  `CLAUDE_*` variable.
+  override the Codex login.
+- Every `ANTHROPIC_*` and `CLAUDE_*` variable is dropped for both harnesses,
+  except that Claude cells keep `CLAUDE_CONFIG_DIR` and
+  `CLAUDE_CODE_OAUTH_TOKEN`. Claude cells also lose the other variables Claude
+  Code takes settings from, such as `DISABLE_*`, `ENABLE_*` and `MCP_*`.
 - The variables that identify an enclosing Claude Code session are dropped, so a
   run started from inside one does not pass that session on.
 - `PATH` starts with the arm's own tool (see [Sandbox](#sandbox)), and `ZDOTDIR`
   is an empty directory, so the operator's zsh startup files cannot put another
   copy ahead of it. Codex cells also get an empty `HOME`, which keeps
   `~/.agents/skills` out. Claude cells keep the real `HOME`, because the login
-  may need the keychain.
+  may be in the keychain.
 
 ## The matrix
 
@@ -137,8 +143,9 @@ Effort is always passed explicitly, because a harness's own default differs per
 model.
 
 The benchmark compares arms: the two cells of a pair share the model, harness,
-effort and limits. Comparing models is weaker evidence. Models of different
-vendors also differ in harness, built-in system prompt, tools and limits.
+effort and limits. Comparing models is weaker evidence, and comparing a Claude
+row with a GPT row is not like for like: the two harnesses are not configured
+alike (see [Transport](#transport)).
 
 ## Hard-mode variants (opt-in, `--hard`)
 
@@ -268,20 +275,97 @@ and read only structure from it: versions, model, outcome, cost, duration, turn
 or tool-call counts, and token usage. The assistant's text, commands and tool
 output never reach a report.
 
-### Claude models: the Agent SDK
+**The two harnesses are not under the same rule yet.** Claude cells run with the
+feature set Claude Code ships. Codex cells run with several shipped Codex
+features switched off and a capped context window. Both arms of a model always
+get the same configuration, so cospec versus openspec within a model is like for
+like. Claude versus GPT is not. A change that brings Codex under the Claude rule
+is pending.
 
-Claude cells run through `query()` of `@anthropic-ai/claude-agent-sdk`, pinned
-to `0.3.357`, which bundles Claude Code 2.1.357.
+### Claude models: the Claude Code CLI
 
-- **Settings.** Only the sandbox's own project settings load, since Claude Code
-  finds project skills through that source alone. The operator's settings,
-  skills, plugins, hooks and `CLAUDE.md` stay out, as do MCP servers, auto
-  memory, session persistence and the skills Claude Code bundles.
-- **Skills.** A cell is offered exactly the skills its sandbox installed, by
-  name. The harness checks them against the agent's init message and stops the
-  cell as a `config` failure when one is missing.
-- **Tools.** The agent has `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep` and
-  `Skill`, and no others. There is no web access tool and no subagent tool.
+Claude cells spawn the `claude` found on PATH, one headless process per cell
+with streamed JSON output. The CLI is not pinned. Reports give the version from
+its start-up event, taken from the first Claude cell that ran, so the CLI should
+not change partway through a matrix.
+
+A Claude cell runs Claude Code as it ships and keeps out only what belongs to
+the operator. It has the default system prompt, with the
+[workflow instruction](#workflow-framing) appended, the default context window
+and memory, the bundled skills, and the default tool set, sub-agents, task tools
+and web tools included. The only exceptions are the few tools, and single uses
+of tools, described below, which act on the operator's other sessions or
+account.
+
+What stays out, and how:
+
+| the operator's                                                                                  | kept out by                                                         |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| settings, `CLAUDE.md`, rules, hooks, plugins, agents, commands and skills, synced ones included | `--setting-sources project,local`, which leaves out the user source |
+| account connectors and other MCP servers                                                        | `--strict-mcp-config`, with no server configured                    |
+| other Claude sessions                                                                           | permission rules and a refusal of inbound messages in `--settings`  |
+| account, organization, devices and cloud                                                        | permission rules in `--settings`                                    |
+| zsh startup files                                                                               | an empty `ZDOTDIR`                                                  |
+| enclosing session, Claude Code variables, judge and API keys                                    | the environment rules under [Auth](#auth)                           |
+
+The sandbox project's own files still load, since they are the arm under test.
+
+What the harness sets is the same for both arms: the model, an explicit effort,
+permission bypass, the turn, spend and wall-clock [limits](#limits), and the
+arm's tool first on PATH. Two more settings are hygiene. The updater is off, so
+no cell changes the version the next one runs. The project directory
+(transcripts and memory) and the per-session directories a cell writes into the
+account home are removed when it ends; the transcripts exist until then because
+Claude Code continues a finished sub-agent from its transcript. Interrupting a
+run can leave them behind.
+
+**Other sessions.** Claude Code ships tools that list and message every session
+of the account home, and a cell runs with permissions bypassed. A cell is
+therefore denied `ListAgents` and any `SendMessage` addressed to another
+session, and it refuses messages other sessions send it. Its own sub-agents
+still work, and it can still message them. The cost is the listing: `ListAgents`
+returns the cell's sub-agents and the operator's sessions in one list that
+cannot be divided, so a cell cannot list its sub-agents either. It does not need
+to, because starting one returns its id.
+
+**Tools that act on the account.** The same permission rules deny shipped calls
+whose effect lands on the operator's account, organization, devices or cloud. A
+person can see and refuse such a call; a cell runs unattended with permission
+prompts bypassed. The rules cover:
+
+- saving a plugin to the account or publishing one to the organization;
+- sharing an onboarding guide with the organization;
+- sending a push notification to the operator's devices;
+- creating, changing or running scheduled cloud agents, both the tool and the
+  bundled `schedule` skill that goes with it;
+- starting a sub-agent in a cloud session, while local and worktree sub-agents
+  stay;
+- the `ultra` level of `/code-review`, a cloud review billed to the account,
+  while its local levels stay.
+
+Apart from `ListAgents`, everything that works on the sandbox, the cell's own
+session, its local sub-agents or the open web stays. The rules cover tool calls
+only: a cell's shell can still run any program signed in as the operator,
+`claude` included. The exact list is `ACCOUNT_ACTIONS` in
+`packages/bench/src/claude-cli.ts`.
+
+**Start-up check.** The harness reads the start-up event and stops the cell as a
+`config` failure when the event:
+
+- lacks a skill the sandbox installed;
+- shows a plugin that does not ship with Claude Code, an MCP server or tool, or
+  a skill, agent or command of the operator's, or a skill or agent of a plugin;
+- still offers a tool the permission rules withhold whole, `ListAgents` or one
+  of the account tools, which would mean the rules were not applied;
+- lacks one of the lists these checks read.
+
+The operator's items are recognized by name, so one that shares its name with
+something Claude Code ships also stops the cell. The event does not report
+instructions, rules or hooks, so keeping those out rests on the flags alone. A
+rule on a single use of a tool that stays leaves no trace in the event either,
+so the check cannot confirm it. Those are the `SendMessage` rules, the
+`schedule` skill, the cloud sub-agent and the `ultra` review level. The refusal
+of inbound messages does not show either.
 
 ### GPT models: the Codex CLI
 
@@ -293,11 +377,13 @@ the Codex source gives 0.177.0 as the minimum client version for
 
 - **Unattended and ephemeral.** No approvals, no Codex sandbox (the Claude cells
   have none either), and no saved session.
-- **The operator's setup is off:** user config, rules, hooks, plugins,
-  connectors, memories and bundled skills. So are web search, subagents, and the
-  browser and image tools. An option the installed CLI does not recognize fails
-  the cell instead of being ignored.
-- **One context window.** All four models run with a 272,000-token window.
+- **The operator's setup is off:** user config, rules, hooks, plugins and
+  connectors.
+- **Shipped features are off too:** bundled skills, sub-agents, web search,
+  memories, goals, tool suggestions, fast mode, and the browser, computer-use
+  and image tools. The full list is in `packages/bench/src/codex.ts`. An option
+  the installed CLI does not recognize fails the cell instead of being ignored.
+- **A capped context window.** All four models run with a 272,000-token window.
   OpenAI charges a higher rate for a request above 272,000 input tokens, and
   Codex's event stream does not show which requests crossed that line. One
   window keeps the models level and is meant to keep every request in the priced
@@ -325,8 +411,10 @@ ceiling. When a cell ends, the harness also kills whatever the agent left
 running in its sandbox.
 
 Reaching a limit is a result, not an infrastructure failure: the cell is scored
-on what it left behind. A cell that times out reports no usage, so its
-[cost](#cost) is unknown.
+on what it left behind. A Claude cell that times out is interrupted first and
+given ten seconds to report what it spent, so it usually still has a
+[cost](#cost). A Codex cell that times out reports no usage, so its cost is
+unknown.
 
 ## Mechanical metrics (authoritative — no LLM)
 
@@ -458,9 +546,9 @@ subscription login is not charged per token. The figure covers the benchmarked
 agent only, not the judge or the reviewer. Each cell records which of two
 sources its cost came from:
 
-- **Claude cells** carry the figure Claude Code computes itself. Under a
-  subscription login it writes its prompt cache with a 1-hour lifetime, and
-  those writes are priced at the 1-hour rate.
+- **Claude cells** carry the figure Claude Code computes itself, sub-agents
+  included. Under a subscription login it writes its prompt cache with a 1-hour
+  lifetime, and those writes are priced at the 1-hour rate.
 - **Codex cells** are priced by the harness, because Codex reports tokens and no
   dollar figure. `packages/bench/src/pricing.ts` holds OpenAI's published list
   prices as of 2026-12-23 and must be updated by hand when they change. Cached
@@ -470,8 +558,8 @@ sources its cost came from:
   premium a cache write carries.
 
 A cell that ends without usage has **no cost**, never 0. This happens when a
-cell times out, and when a Codex cell fails. Such a cell is left out of cost
-means, spreads and paired comparisons.
+Codex cell times out or fails, and when a Claude cell ends before reporting a
+result. Such a cell is left out of cost means, spreads and paired comparisons.
 
 Two columns report cost:
 
@@ -486,14 +574,15 @@ The **"Cost per task"** section collapses every scenario into one row per model
 and arm. Its `no-cost` column counts the cells that ran but have no cost. Read
 it first: a model whose failures lost their spend looks cheaper than it was.
 
-The token columns use one definition for both harnesses. `tok-in` is uncached
-input: Claude Code reports it that way, and the harness subtracts cached and
-cache-write tokens from Codex's total. `tok-out` includes reasoning. Because
-Codex does not report cache writes, any it makes stay in its `tok-in`, while
-Claude's are excluded, and Claude Code writes nearly all of its input to the
-cache. `tok-in` is therefore not comparable between Claude and GPT rows, and the
-legend under the table says so. Compare it between arms. `cost($)` counts every
-token of both.
+The token columns use one definition for both harnesses. For Claude cells they
+are summed from Claude Code's per-model totals, so they include what sub-agents
+used. `tok-in` is uncached input: Claude Code reports it that way, and the
+harness subtracts cached and cache-write tokens from Codex's total. `tok-out`
+includes reasoning. Because Codex does not report cache writes, any it makes
+stay in its `tok-in`, while Claude's are excluded, and Claude Code writes nearly
+all of its input to the cache. `tok-in` is therefore not comparable between
+Claude and GPT rows, and the legend under the table says so. Compare it between
+arms. `cost($)` counts every token of both.
 
 ## Quality judge (DeepSeek)
 
@@ -609,11 +698,12 @@ written **redacted and size-capped** to
 
 `src/review.ts` then reviews that diff:
 
-- **K=2 independent reviewer runs** — a cheap `claude-haiku-5-5` (effort high,
-  an empty working directory, low `maxTurns`, small budget) each prompted to
-  find real CORRECTNESS bugs (logic errors, off-by-one, unhandled edge cases —
-  explicitly NOT style, formatting, docs, test coverage, or spec-workflow
-  concerns) and return a strict JSON findings array.
+- **K=2 independent reviewer runs** — a cheap `claude-haiku-5-5` through the
+  same installed `claude` CLI as the cells (effort high, an empty working
+  directory, at most 15 turns and 1 USD) each prompted to find real CORRECTNESS
+  bugs (logic errors, off-by-one, unhandled edge cases — explicitly NOT style,
+  formatting, docs, test coverage, or spec-workflow concerns) and return a
+  strict JSON findings array.
 - **Dedup, then refute** — findings are deduped by normalized title + location;
   each unique finding then gets its own **verifier** run (same model) prompted
   to REFUTE it against the diff. Only findings the verifier cannot refute count
@@ -624,15 +714,16 @@ written **redacted and size-capped** to
   only when its reply holds a JSON array with no usable finding in it: `[]`, or
   entries that all lack a title. A reviewer reply with no parseable array is an
   error. So is a reviewer or verifier run that fails (a login, a usage limit, an
-  API error, its own turn or budget ceiling) or returns an empty reply. One
-  error leaves the whole cell unreviewed, with its other scores intact and a
-  warning on the console. `--resume <dir> --review` or `--review-report <dir>`
-  reviews it later.
+  API error, its own turn, budget or wall-clock ceiling) or returns an empty
+  reply. One error leaves the whole cell unreviewed, with its other scores
+  intact and a warning on the console. `--resume <dir> --review` or
+  `--review-report <dir>` reviews it later.
 - **Restricted** — reviewers and verifiers have `Read`, `Grep` and `Glob` and no
-  other tool, so no shell to go looking for the sandbox with. Their environment
-  drops the same variables as a Claude cell's (see [Auth](#auth)), the judge's
-  key and the OpenAI and Codex keys among them. `ANTHROPIC_API_KEY` stays when
-  it is set, since it is their login.
+  other tool, unlike a cell. The reviewer is the harness's instrument, not a
+  subject, and with a shell it could go looking for the sandbox and learn the
+  arm. The operator's configuration is kept out with the same flags, variable
+  removals and start-up check as a Claude cell's, except that no installed skill
+  is expected (see [Transport](#claude-models-the-claude-code-cli)).
 - **Arm-blind** — reviewers and verifiers never learn which arm produced a diff:
   the diff and task text are scrubbed of `cospec`/`openspec` identifiers and
   every prompt passes an `assertArmBlind` guard before it is sent. Contaminating
@@ -697,8 +788,9 @@ What resuming does, in order:
    whose row says it was skipped has no result, so it runs again.
 3. Runs the missing and the skipped cells, appending each result to the SAME
    `cells.jsonl`. A cell's old snapshot and diff are removed before it runs
-   again. When the run ends, `cells.jsonl` is rewritten with one row per cell: a
-   real result replaces a skipped row, never the other way round.
+   again. New rows record the current [harness commit](#harness-commit); kept
+   rows keep theirs. When the run ends, `cells.jsonl` is rewritten with one row
+   per cell: a real result replaces a skipped row, never the other way round.
 4. If `--review` is set, ALSO backfills the adversarial review stage onto
    already-complete cells that have no `reviewDefects` yet (mechanical metrics
    were scored, but review was off, or failed, on the original invocation) —
@@ -710,6 +802,16 @@ What resuming does, in order:
    reads as one complete matrix, never just the tail that was re-run.
    `--publish` renders the committed artifacts from that same full set.
 
+### Harness commit
+
+Every row a run writes records `harnessCommit`, the commit checked out when that
+run started. A resumed or partly re-run report can therefore hold cells from
+several commits. The header of `summary.md` then gains a `cells run at:` line
+listing each commit with its number of cells, skipped ones left out. Rows from
+before the field existed are counted as `unrecorded`. The line is absent when
+every cell ran at one commit. Only the commit is recorded, not uncommitted
+changes, so run from a clean checkout.
+
 ### Skipped cells
 
 A cell that failed because of the account, the service or the setup says nothing
@@ -717,14 +819,14 @@ about either tool. It is recorded as `skipped` with a reason, gets no scores,
 and is left out of every table. The kinds the harness tells apart, recorded as
 `infraFailure` in the cell's telemetry, are:
 
-| kind          | meaning                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------- |
-| `usage_limit` | the account's usage or spend limit is used up                                                     |
-| `rate_limit`  | requests were still rate-limited after the agent's own retries                                    |
-| `auth`        | the login was missing, expired or refused                                                         |
-| `overloaded`  | the service was overloaded or unreachable                                                         |
-| `rerouted`    | another model answered, so the cell does not measure the one it names                             |
-| `config`      | the setup was refused, the model or an option was rejected, or an installed skill was not offered |
+| kind          | meaning                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usage_limit` | the account's usage or spend limit is used up                                                                                                       |
+| `rate_limit`  | requests were still rate-limited after the agent's own retries                                                                                      |
+| `auth`        | the login was missing, expired or refused                                                                                                           |
+| `overloaded`  | the service was overloaded or unreachable                                                                                                           |
+| `rerouted`    | another model answered, so the cell does not measure the one it names                                                                               |
+| `config`      | the setup was refused, the CLI was missing, the model or an option was rejected, or the [start-up check](#claude-models-the-claude-code-cli) failed |
 
 The skip reason leads with the kind and keeps the detail the driver gave, if
 any: `infra: <kind>` or `infra: <kind> (<detail>)`. The kind decides even when
@@ -792,7 +894,10 @@ with the same header: the commit SHA (hyperlinked to
 tagged, whether the commit is on `main` or else the branch name, the publish
 date (ISO), the Claude Code version, the Codex version when Codex cells ran, the
 model ids + efforts and arms actually present in the published results,
-cell/repeat counts, and the judge id with the release that served it.
+cell/repeat counts, and the judge id with the release that served it. A
+`cells run at:` line lists the [harness commits](#harness-commit) with their
+cell counts when the cells come from more than one commit, or from one other
+than the published commit.
 
 An explicit **WARNING** banner appears for any of three reasons, and names each
 that applies: the working tree was dirty, the commit was not on `main` at
@@ -805,11 +910,18 @@ publish** is a report with nothing skipped, from a clean checkout of a commit on
 `main`: `RESULTS.md` and the README block read as "what cospec looked like at
 commit X," and that claim is only as trustworthy as the commit it names. The
 commit is the one checked out when publishing, so publish a past report from the
-commit that produced it.
+commit that produced it. Otherwise the `cells run at:` line shows the
+difference.
 
 **Results published before the seven-model matrix are not comparable with later
 ones.** The models, the agent options, the way skills are installed and offered,
 and the tool on the agent's PATH all changed with it.
+
+**Claude results from before the move to the installed CLI are not comparable
+with later ones either.** Those cells ran another build of Claude Code with
+seven tools and no bundled skills, memory or sub-agents. They also predate the
+recorded harness commit, so in a report that mixes them with later cells they
+count as `unrecorded`.
 
 Every publish passes through the same redaction self-check as every other bench
 artifact (see below) before either file is written.

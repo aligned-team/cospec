@@ -2,7 +2,7 @@
 //
 // Given one cell's persisted code diff and the engineering task it was solving,
 // spawn K independent, ARM-BLIND reviewer runs (a cheap read-only Claude Code
-// via the same Agent SDK the harness already uses) each prompted to find real
+// through the same installed CLI the cells use) each prompted to find real
 // CORRECTNESS bugs in the diff — not style, not spec-conformance. Each reviewer
 // returns strict JSON findings; findings are deduped, then a per-finding
 // verifier run (same model) is prompted to REFUTE each one against the actual
@@ -24,10 +24,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { query } from '@anthropic-ai/claude-agent-sdk'
-import type { Options, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
-
-import { baseAgentEnv } from './driver.ts'
+import {
+  buildClaudeEnv,
+  claudeArgs,
+  claudeConfigDir,
+  type ClaudeResult,
+  findClaude,
+  isolationRefusal,
+  runClaudeCli,
+} from './claude-cli.ts'
+import { DEFAULT_CELL_TIMEOUT_MS } from './driver.ts'
 import type { ReviewDefects } from './mechanical.ts'
 
 /**
@@ -62,7 +68,7 @@ export interface ReviewFinding {
 /**
  * An LLM boundary: given a fully-built prompt, return the model's text reply.
  * Injected so the orchestration is testable with no network. `defaultReviewRunner`
- * is the production implementation over the Agent SDK.
+ * is the production implementation over the `claude` CLI.
  */
 export type ReviewRunner = (prompt: string) => Promise<string>
 
@@ -290,31 +296,23 @@ export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefe
 }
 
 /**
- * Hermetic query options for a reviewer/verifier run: the cheap Haiku, read-only
- * tools, a throwaway empty cwd (nothing sensitive to read), and the same
- * MCP lockdown the arms use, with no setting source at all. `tools` is what limits
- * the tool set (`allowedTools` only pre-approves): a reviewer with a shell could go
- * and find the sandbox, and with it the arm. The prompt carries the diff inline, so
- * the tools are not a data source.
+ * Arguments after `claude` for a reviewer or verifier run: the cheap Haiku with the
+ * operator's configuration kept out as it is for the cells, and with read-only tools.
+ * Cells get every tool that ships; the reviewer does not, because it is the harness's
+ * instrument and not a subject: one with a shell could go and find the sandbox, and
+ * with it the arm. The prompt, which carries the diff, goes in on stdin, as a diff can
+ * be longer than an argument may be.
  */
-export function reviewOptions(cwd: string): Options {
-  return {
-    cwd,
+export function reviewArgs(): string[] {
+  const args = claudeArgs({
     model: REVIEW_MODEL,
-    tools: REVIEW_TOOLS,
-    allowedTools: REVIEW_TOOLS,
-    permissionMode: 'bypassPermissions',
-    allowDangerouslySkipPermissions: true,
-    mcpServers: {},
-    strictMcpConfig: true,
-    settingSources: [],
-    persistSession: false,
+    effort: REVIEW_EFFORT,
     maxTurns: REVIEW_MAX_TURNS,
-    maxBudgetUsd: REVIEW_BUDGET_USD,
-    executable: 'bun',
-    env: { ...baseAgentEnv(process.env, {}), CLAUDE_CODE_EFFORT_LEVEL: REVIEW_EFFORT },
-    stderr: () => {},
-  }
+    budgetUsd: REVIEW_BUDGET_USD,
+    tools: REVIEW_TOOLS,
+  })
+  // It starts no sub-agent, the one thing a cell needs a transcript for.
+  return [...args, '--no-session-persistence']
 }
 
 /**
@@ -324,31 +322,48 @@ export function reviewOptions(cwd: string): Options {
  * so it throws and the cell stays unreviewed instead of counting as reviewed and
  * clean; `--resume --review` or `--review-report` reviews it later.
  */
-export function reviewReply(result: SDKResultMessage | undefined): string {
+export function reviewReply(result: ClaudeResult | undefined): string {
   if (result === undefined) throw new Error('the reviewer gave no result')
-  if (result.subtype === 'success' && !result.is_error && result.result.trim() !== '') {
-    return result.result
-  }
+  const text = result.result ?? ''
+  if (result.subtype === 'success' && !result.is_error && text.trim() !== '') return text
   throw new Error(`the reviewer gave no usable reply (${result.subtype})`)
 }
 
 /**
- * Production `ReviewRunner`: drive one headless reviewer/verifier via the Agent
- * SDK and return only its final result text. Runs in a fresh empty temp cwd so
- * the read-only tools have nothing of the host repo to read.
+ * Production `ReviewRunner`: drive one headless reviewer/verifier through the CLI
+ * and return only its final result text. Runs in a fresh empty temp cwd so the
+ * read-only tools have nothing of the host repo to read.
  */
 export const defaultReviewRunner: ReviewRunner = async (prompt) => {
+  const binary = findClaude(process.env)
+  if (binary === null) throw new Error('no claude on PATH')
+  const env = buildClaudeEnv(process.env)
   const cwd = await mkdtemp(join(tmpdir(), 'cospec-bench-review-'))
   try {
-    let result: SDKResultMessage | undefined
-    try {
-      for await (const message of query({ prompt, options: reviewOptions(cwd) })) {
+    let result: ClaudeResult | undefined
+    let refusal: string | undefined
+    await runClaudeCli({
+      binary,
+      args: reviewArgs(),
+      cwd,
+      env,
+      stdin: prompt,
+      timeoutMs: DEFAULT_CELL_TIMEOUT_MS,
+      onMessage: (message, stop) => {
         if (message.type === 'result') result = message
-      }
-    } catch (err) {
-      // The SDK also throws after an error result, which `reviewReply` sorts.
-      if (result === undefined) throw err
-    }
+        else if (message.type === 'system' && message.subtype === 'init') {
+          refusal ??= isolationRefusal(message, {
+            configDir: claudeConfigDir(env),
+            projectDir: cwd,
+          })
+          if (refusal !== undefined) stop()
+        }
+      },
+      onTimeout: () => {
+        refusal ??= 'the reviewer reached the wall-clock ceiling'
+      },
+    })
+    if (refusal !== undefined) throw new Error(refusal)
     return reviewReply(result)
   } finally {
     await rm(cwd, { recursive: true, force: true })

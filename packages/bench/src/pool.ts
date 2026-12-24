@@ -36,6 +36,8 @@ export interface HarnessPoolOptions {
   cells: readonly Cell[]
   /** Workers per harness, not in total: the harnesses bill separate accounts with separate limits. */
   concurrency: number
+  /** Recorded on every result: the harness commit this run is at. */
+  harnessCommit: string
   runOne: (cell: Cell) => Promise<CellResult>
   /** Called once per cell as its result arrives (completion order), attempted or not. */
   onResult: (result: CellResult, index: number) => Promise<void>
@@ -50,7 +52,7 @@ export interface HarnessPoolOptions {
  * back in the order of `cells`.
  */
 export async function runHarnessPools(options: HarnessPoolOptions): Promise<CellResult[]> {
-  const { cells, concurrency, runOne, onResult, onBreakerOpen } = options
+  const { cells, concurrency, harnessCommit, runOne, onResult, onBreakerOpen } = options
   const results: CellResult[] = Array.from({ length: cells.length })
 
   const runQueue = async (harness: AgentHarness, queue: readonly IndexedCell[]): Promise<void> => {
@@ -61,7 +63,8 @@ export async function runHarnessPools(options: HarnessPoolOptions): Promise<Cell
         const item = queue[next]
         if (item === undefined) return
         next += 1
-        const result = open ? notAttemptedResult(item.cell) : await runOne(item.cell)
+        const outcome = open ? notAttemptedResult(item.cell) : await runOne(item.cell)
+        const result = { ...outcome, harnessCommit }
         if (!open && result.telemetry?.infraFailure === 'usage_limit') {
           open = true
           onBreakerOpen(harness, queue.length - next)

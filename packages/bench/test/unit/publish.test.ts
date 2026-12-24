@@ -12,6 +12,7 @@ import {
   collectGitInfo,
   commitUrl,
   type GitInfo,
+  headCommit,
   parseGitHubRemote,
   publishFromReportDir,
   publishResults,
@@ -239,11 +240,27 @@ describe('renderProvenanceLines (mocked git info)', () => {
     expect(lines).toContain('- judge: deepseek-flash (served as DeepSeek-V4.1-Flash-1214)')
   })
 
+  test('names what the cells ran at only when it is not the commit published from', () => {
+    const { sha } = gitInfo()
+    const lines = (...results: CellResult[]): string[] =>
+      renderProvenanceLines(buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, results))
+    expect(lines(result({ harnessCommit: sha })).join('\n')).not.toContain('cells run at')
+    const mixed = lines(result({ harnessCommit: sha }), result({ harnessCommit: '8'.repeat(40) }))
+    expect(mixed[1]).toBe('- cells run at: `abcdef123456` (1), `888888888888` (1)')
+    expect(mixed[0]).toStartWith('- commit: ')
+  })
+
   test('has no codex line for a report without a codex version', () => {
     const lines = renderProvenanceLines(
       buildProvenance(gitInfo(), '2026-07-17T12:00:00.000Z', META, [result()]),
     )
     expect(lines.join('\n')).not.toContain('codex')
+  })
+})
+
+describe('headCommit', () => {
+  test('fails outside a repository instead of recording an empty commit', async () => {
+    await expect(headCommit(makeRoot())).rejects.toThrow('cannot read the harness commit')
   })
 })
 

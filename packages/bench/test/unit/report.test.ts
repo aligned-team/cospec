@@ -11,11 +11,13 @@ import {
   aggregateByArmModel,
   appendCellResult,
   type CellResult,
+  countCommits,
   ensureRunDir,
   isStaleSchema,
   readCellDiff,
   readCellsJsonl,
   readPastReport,
+  renderCommitLines,
   renderCompactArmModelMarkdown,
   renderRunMetaLines,
   renderSummaryBody,
@@ -27,6 +29,7 @@ import {
   writeCellsJsonl,
   writeMarkdown,
 } from '../../src/report.ts'
+import { countCells } from '../../src/resume.ts'
 
 const roots: string[] = []
 
@@ -598,7 +601,7 @@ describe('renderRunMetaLines', () => {
   }
 
   test('a report from before the codex and resolved-judge fields renders as it did', () => {
-    expect(renderRunMetaLines(meta)).toEqual([
+    expect(renderRunMetaLines(meta, [result()])).toEqual([
       '- run: 2026-01-01T00:00:00.000Z',
       '- claude code: 2.1.357',
       '- judge: deepseek-flash',
@@ -607,19 +610,62 @@ describe('renderRunMetaLines', () => {
   })
 
   test('names the codex version and the model that served the judge id', () => {
-    const lines = renderRunMetaLines({
-      ...meta,
-      codexVersion: '0.180.0',
-      judgeResolvedModel: 'DeepSeek-V4.1-Flash-1214',
-    })
+    const lines = renderRunMetaLines(
+      {
+        ...meta,
+        codexVersion: '0.180.0',
+        judgeResolvedModel: 'DeepSeek-V4.1-Flash-1214',
+      },
+      [],
+    )
     expect(lines).toContain('- codex: 0.180.0')
     expect(lines).toContain('- judge: deepseek-flash (served as DeepSeek-V4.1-Flash-1214)')
   })
 
   test('says nothing extra when the served model is the configured id', () => {
-    expect(renderRunMetaLines({ ...meta, judgeResolvedModel: 'deepseek-flash' })).toContain(
+    expect(renderRunMetaLines({ ...meta, judgeResolvedModel: 'deepseek-flash' }, [])).toContain(
       '- judge: deepseek-flash',
     )
+  })
+})
+
+function commitLine(rows: CellResult[], published?: string): string[] {
+  return renderCommitLines(countCommits(rows), published)
+}
+
+describe('the harness commits of a report', () => {
+  const A = 'abc123def4560000000000000000000000000000'
+  const B = '8dde1aa88c8a0000000000000000000000000000'
+  const at = (...commits: (string | undefined)[]): CellResult[] =>
+    commits.map((harnessCommit, i) => result({ cell: cell({ repeat: i + 1 }), harnessCommit }))
+
+  test('cells of two commits are listed with their counts, unrecorded ones last', () => {
+    expect(commitLine(at(undefined, A, B, B))).toEqual([
+      '- cells run at: `abc123def456` (1), `8dde1aa88c8a` (2), unrecorded (1)',
+    ])
+  })
+
+  test('one commit says nothing, unless a published document names another', () => {
+    expect(commitLine(at(A, A))).toEqual([])
+    expect(commitLine(at(A, A), A)).toEqual([])
+    expect(commitLine(at(A, A), B)).toEqual(['- cells run at: `abc123def456` (2)'])
+    expect(commitLine([], B)).toEqual([])
+  })
+
+  test('a report from before the field says so only where a commit is claimed for it', () => {
+    expect(commitLine(at(undefined, undefined))).toEqual([])
+    expect(commitLine(at(undefined, undefined), A)).toEqual(['- cells run at: unrecorded (2)'])
+  })
+
+  test('a skipped row ran at no commit', () => {
+    const skipped = result({ cell: cell({ repeat: 9 }), harnessCommit: B, skipped: 'infra: auth' })
+    expect(commitLine([...at(A), skipped])).toEqual([])
+  })
+
+  test('summary.md carries the line when the rows are mixed', async () => {
+    const meta = { version: 1, startedAt: 'now', judgeEnabled: false, ...countCells(at(A, B)) }
+    const text = await Bun.file(await writeMarkdown(makeRunDir(), meta, at(A, B))).text()
+    expect(text).toContain('- run: now\n- cells run at: `abc123def456` (1), `8dde1aa88c8a` (1)\n')
   })
 })
 

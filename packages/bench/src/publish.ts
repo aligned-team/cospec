@@ -22,8 +22,11 @@ import { assertRedacted, type Sentinels } from './redact.ts'
 import {
   aggregateByArmModel,
   type CellResult,
+  type CommitCount,
+  countCommits,
   isStaleSchema,
   renderCodexLines,
+  renderCommitLines,
   renderCompactArmModelMarkdown,
   renderJudgeLine,
   renderSummaryBody,
@@ -62,9 +65,16 @@ export function parseGitHubRemote(url: string): { org: string; repo: string } {
   return { org: org ?? '', repo: repo ?? '' }
 }
 
+/** The commit checked out in `repoRoot`; throws when git cannot say. */
+export async function headCommit(repoRoot: string): Promise<string> {
+  const { stdout, stderr, exitCode } = await spawnIn(['git', 'rev-parse', 'HEAD'], repoRoot)
+  if (exitCode !== 0) throw new Error(`cannot read the harness commit: ${stderr.trim()}`)
+  return stdout.trim()
+}
+
 /** Collect the git provenance facts for `repoRoot` by spawning real `git` commands — never cached, never guessed. */
 export async function collectGitInfo(repoRoot: string): Promise<GitInfo> {
-  const sha = (await spawnIn(['git', 'rev-parse', 'HEAD'], repoRoot)).stdout.trim()
+  const sha = await headCommit(repoRoot)
   const remoteUrl = (await spawnIn(['git', 'remote', 'get-url', 'origin'], repoRoot)).stdout.trim()
   const { org, repo } = parseGitHubRemote(remoteUrl)
   const tagResult = await spawnIn(['git', 'describe', '--tags', '--exact-match'], repoRoot)
@@ -120,6 +130,8 @@ export interface Provenance {
   repeats: number
   arms: Arm[]
   modelEfforts: { model: BenchModel; effort: string }[]
+  /** What the cells ran at, which `git` (the tree at publish time) does not say. */
+  commits: CommitCount[]
 }
 
 export function buildProvenance(
@@ -142,6 +154,7 @@ export function buildProvenance(
     repeats: maxRepeats(results),
     arms: armsUsed(results),
     modelEfforts: modelsUsed(results),
+    commits: countCommits(results),
   }
 }
 
@@ -179,6 +192,7 @@ export function renderProvenanceLines(p: Provenance): string[] {
   const place = p.git.onMain ? 'on `main`' : `on branch \`${p.git.branch}\``
   lines.push(
     `- commit: ${commit}${p.git.tag !== undefined ? ` (tag \`${p.git.tag}\`)` : ''} ${place}`,
+    ...renderCommitLines(p.commits, p.git.sha),
     `- published: ${p.generatedAt}`,
     `- claude code: ${p.claudeCodeVersion ?? 'unknown'}`,
     ...renderCodexLines(p.codexVersion),

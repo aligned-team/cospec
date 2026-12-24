@@ -1,6 +1,6 @@
 // Published list prices for the models the Codex CLI drives. `codex exec --json`
 // reports tokens and no dollar figure, so these cells are priced here; Claude
-// cells keep the Agent SDK's own `total_cost_usd`. Both are API list-price
+// cells keep Claude Code's own `total_cost_usd`. Both are API list-price
 // equivalents: nobody is billed them under a subscription login.
 //
 // USD per 1M tokens, Standard tier, requests of at most 272,000 input tokens
