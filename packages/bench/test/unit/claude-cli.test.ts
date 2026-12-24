@@ -40,6 +40,7 @@ describe('isolationRefusal', () => {
 
   test('passes everything that ships: tools, bundled skills, agents, built-in plugins', () => {
     expect(recorded.tools).toContain('Workflow')
+    expect(recorded.tools).toContain('SendMessage')
     expect(recorded.skills).toContain('code-review')
     expect(recorded.plugins.length).toBeGreaterThan(0)
     expect(isolationRefusal(recorded, dirs)).toBeUndefined()
@@ -55,6 +56,10 @@ describe('isolationRefusal', () => {
     const reason = refusal(extra)
     expect(reason).toContain(expected)
     expect(reason).not.toContain('private-name')
+  })
+
+  test("refuses a run that can list the operator's other sessions", () => {
+    expect(refusal({ tools: [...recorded.tools, 'ListAgents'] })).toContain('ListAgents')
   })
 
   test("refuses the operator's own skill, agent and command, known from the account home", () => {

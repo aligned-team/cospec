@@ -290,9 +290,12 @@ describe('reviewArgs', () => {
       '--setting-sources',
       'project,local',
       '--strict-mcp-config',
-      '--no-session-persistence',
+      '--settings',
+      '{"permissions":{"deny":["ListAgents","SendMessage(recipient_kind:name)",' +
+        '"SendMessage(recipient_kind:session)"]},"crossSessionInbound":"refuse"}',
       '--tools',
       'Read,Grep,Glob',
+      '--no-session-persistence',
     ])
   })
 })

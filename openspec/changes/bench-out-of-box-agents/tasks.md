@@ -15,9 +15,9 @@ call.
       both arms get identical bytes
 - [x] 1.2 Keep the operator's settings, instructions, skills, plugins, hooks,
       MCP servers and connectors out while the sandbox's own project files still
-      load, and turn off session persistence and update checks; compare a stock
-      run in a fresh project with a cell's init event to settle any unclear
-      item, and verify with `agent.test.ts` rows on the argv and environment
+      load, and turn off update checks; compare a stock run in a fresh project
+      with a cell's init event to settle any unclear item, and verify with
+      `agent.test.ts` rows on the argv and environment
 - [x] 1.3 Build the child's environment from the invoking one, with
       `CLAUDE_CONFIG_DIR` passed through, `binDir` first on PATH, the operator's
       shell startup files out of reach, and the judge keys, API keys and

@@ -304,13 +304,15 @@ export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefe
  * be longer than an argument may be.
  */
 export function reviewArgs(): string[] {
-  return claudeArgs({
+  const args = claudeArgs({
     model: REVIEW_MODEL,
     effort: REVIEW_EFFORT,
     maxTurns: REVIEW_MAX_TURNS,
     budgetUsd: REVIEW_BUDGET_USD,
     tools: REVIEW_TOOLS,
   })
+  // It starts no sub-agent, the one thing a cell needs a transcript for.
+  return [...args, '--no-session-persistence']
 }
 
 /**

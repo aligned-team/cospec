@@ -22,7 +22,36 @@ import {
 } from './driver.ts'
 
 /**
- * What keeps the operator out of a run, each flag removing nothing that ships.
+ * What keeps a run and the operator's other sessions apart. Claude Code lets a
+ * session list and message every other one of its account home, a headless one
+ * included, and with permissions bypassed a cell can write to a live session of
+ * the operator's unasked. That was seen with 2.1.354 against a throwaway session,
+ * as was each effect below.
+ *
+ * `SendMessage` is also how an agent goes on with a sub-agent it started, so it
+ * stays, and only the recipients outside the cell are denied. Claude Code sorts a
+ * recipient by the form of its address: `agent` (the id a spawned sub-agent has),
+ * `main` (a sub-agent's own main conversation), `name`, and `session` (`uds:`,
+ * `bridge:` and `did:` addresses). A sub-agent has no name, so a name can only be
+ * another session's.
+ *
+ * `ListAgents` returns the cell's sub-agents and the operator's sessions in one
+ * list that no parameter divides, so it goes whole. That costs a cell only the
+ * list: starting a sub-agent already returns its id.
+ *
+ * `crossSessionInbound` is the other direction. Another session of the account
+ * sees a cell in its own list and could write to it.
+ */
+export const SESSION_ISOLATION = {
+  permissions: {
+    deny: ['ListAgents', 'SendMessage(recipient_kind:name)', 'SendMessage(recipient_kind:session)'],
+  },
+  crossSessionInbound: 'refuse',
+}
+
+/**
+ * What keeps the operator out of a run, each flag removing nothing that ships
+ * but the one listing `SESSION_ISOLATION` explains.
  *
  * `--setting-sources` without `user` drops the account home's settings, CLAUDE.md,
  * rules, hooks, skills, commands, agents, output style and plugins, those the
@@ -35,13 +64,16 @@ import {
  * covers.
  *
  * Not `--bare` or `--safe-mode`: the first also drops memory, the second the
- * sandbox's skills.
+ * sandbox's skills. Not `--no-session-persistence` either: Claude Code continues
+ * a finished sub-agent from its transcript, so without one a cell could not.
+ * `removeAccountTraces` deletes the transcripts with the rest.
  */
 export const ISOLATION_FLAGS: readonly string[] = [
   '--setting-sources',
   'project,local',
   '--strict-mcp-config',
-  '--no-session-persistence',
+  '--settings',
+  JSON.stringify(SESSION_ISOLATION),
 ]
 
 export interface ClaudeArgs {
@@ -220,7 +252,8 @@ const INIT_LISTS = [
  * `plugin:` prefix, and the operator's own are found by name in the account home.
  * One named like something that ships is refused too, as the event cannot tell
  * them apart. The event says nothing of instructions, rules or hooks; those rest
- * on the flags alone.
+ * on the flags alone. Of `SESSION_ISOLATION` it shows one effect, the missing
+ * `ListAgents`, which proves that the settings were read and their rules applied.
  */
 export function isolationRefusal(
   init: ClaudeInit,
@@ -228,6 +261,10 @@ export function isolationRefusal(
 ): string | undefined {
   const missing = INIT_LISTS.filter((key) => !Array.isArray(init[key]))
   if (missing.length > 0) return `the init event has no ${missing.join(', ')}`
+
+  if (init.tools.includes('ListAgents')) {
+    return "the operator's other sessions are in reach: ListAgents was offered"
+  }
 
   const own = definedNames(join(dirs.projectDir, '.claude'))
   const operators = definedNames(dirs.configDir)
@@ -329,7 +366,7 @@ const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /**
  * Remove what a run left in the account home under names only it can have: the
- * project directory (its memory) and the per-session directories. The project's
+ * project directory (its transcripts and memory) and the per-session directories. The project's
  * name is its path with every other character than a letter or digit turned into
  * `-`, which is unique because the path holds a `mkdtemp` name.
  */

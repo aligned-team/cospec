@@ -24,13 +24,17 @@ from the operator's own configuration.
   under test.
 - **What stays out.** The operator's settings, instructions, skills, plugins,
   hooks, account-linked connectors and MCP servers, shell startup files,
-  enclosing session variables, and the judge and API keys. Session history and
-  update checks stay off, which removes nothing the agent can do.
+  enclosing session variables, and the judge and API keys. Update checks stay
+  off, which removes nothing the agent can do. Session history is written while
+  a cell runs, because Claude Code continues a finished sub-agent from it, and
+  deleted when the cell ends.
 - **The operator's other sessions.** Claude Code ships tools that list and
   message other agent sessions, which could reach the operator's own from inside
-  a cell. The change establishes what a headless cell can reach through them and
-  closes that reach as narrowly as possible. Sub-agents inside the cell keep
-  working as they ship.
+  a cell. A headless cell can list every running session of its account home and
+  deliver a message to one, so permission rules deny messages addressed to
+  another session and withhold `ListAgents`, whose one list mixes those sessions
+  with the cell's own sub-agents. Messages from other sessions into a cell are
+  refused as well. Sub-agents inside the cell keep working as they ship.
 - **What the harness still sets.** The model and its effort, the one workflow
   sentence both arms get, permission bypass, the arm's tool first on PATH, the
   30-minute limit, and a turn and budget ceiling.

@@ -59,7 +59,9 @@ describe('claudeCellArgs', () => {
       '--setting-sources',
       'project,local',
       '--strict-mcp-config',
-      '--no-session-persistence',
+      '--settings',
+      '{"permissions":{"deny":["ListAgents","SendMessage(recipient_kind:name)",' +
+        '"SendMessage(recipient_kind:session)"]},"crossSessionInbound":"refuse"}',
       '--append-system-prompt',
       workflowSystemPrompt('claude'),
       '--',
