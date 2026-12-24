@@ -113,6 +113,7 @@ describe('hard-variant planted-bug registry integrity', () => {
       REPO_ROOT,
       join(SCENARIOS_DIR, scenario.fixtureDir),
       'cospec',
+      'claude',
     )
     try {
       const glob = new Bun.Glob('**/planted-check/**')

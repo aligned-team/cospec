@@ -20,7 +20,14 @@ import {
   type JudgeConfig,
   judgeInputFromArtifactFiles,
 } from './judge.ts'
-import { type Cell, cellKey, expandMatrix, type MatrixFilters, parseArgs } from './matrix.ts'
+import {
+  type Cell,
+  cellKey,
+  expandMatrix,
+  type MatrixFilters,
+  MODEL_HARNESS,
+  parseArgs,
+} from './matrix.ts'
 import { resolveChange, scoreMechanical, snapshotChangeArtifacts } from './mechanical.ts'
 import { formatCellStatus, runHarnessPools } from './pool.ts'
 import { publishFromReportDir, publishResults } from './publish.ts'
@@ -74,10 +81,15 @@ async function runCell(
   const base: CellResult = { cell, scenarioId: scenario.id }
   const fixtureAbsDir = join(SCENARIOS_DIR, scenario.fixtureDir)
 
-  let sandboxDir: string | undefined
+  let sandboxRoot: string | undefined
   try {
-    const sandbox = await createArmSandbox(REPO_ROOT, fixtureAbsDir, cell.arm)
-    sandboxDir = sandbox.dir
+    const sandbox = await createArmSandbox(
+      REPO_ROOT,
+      fixtureAbsDir,
+      cell.arm,
+      MODEL_HARNESS[cell.model],
+    )
+    sandboxRoot = sandbox.root
 
     const telemetry: AgentTelemetry = await runAgent({
       sandboxDir: sandbox.dir,
@@ -85,6 +97,8 @@ async function runCell(
       model: cell.model,
       prompt: scenario.prompt,
       maxTurns: scenario.maxTurns,
+      binDir: sandbox.binDir,
+      homeDir: sandbox.homeDir,
     })
     base.telemetry = telemetry
 
@@ -101,7 +115,7 @@ async function runCell(
     // Capture + persist the code diff BEFORE mechanical scoring seeds
     // `hidden-tests/` into the sandbox, so the snapshot is purely the agent's
     // change. Redacted on disk; the same redacted text feeds any review.
-    const rawDiff = await captureSandboxDiff(sandbox.dir)
+    const rawDiff = await captureSandboxDiff(sandbox)
     const diff = redactText(rawDiff, sentinels)
     await writeCellDiff(runDir, cellKey(cell), rawDiff, sentinels)
 
@@ -147,8 +161,8 @@ async function runCell(
   } catch (err) {
     return { ...base, skipped: `cell error: ${err instanceof Error ? err.message : String(err)}` }
   } finally {
-    if (sandboxDir !== undefined) {
-      await teardown({ dir: sandboxDir, arm: cell.arm })
+    if (sandboxRoot !== undefined) {
+      await teardown({ root: sandboxRoot })
     }
   }
 }

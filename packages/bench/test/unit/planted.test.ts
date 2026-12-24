@@ -122,7 +122,12 @@ describe('planted-bug registry integrity', () => {
   })
 
   test('createArmSandbox never seeds any file from scenarios/planted/ into the sandbox', async () => {
-    const sandbox = await createArmSandbox(REPO_ROOT, join(SCENARIOS_DIR, 'fixtures/fix'), 'cospec')
+    const sandbox = await createArmSandbox(
+      REPO_ROOT,
+      join(SCENARIOS_DIR, 'fixtures/fix'),
+      'cospec',
+      'claude',
+    )
     try {
       const glob = new Bun.Glob('**/planted-check/**')
       const matches = await Array.fromAsync(glob.scan({ cwd: sandbox.dir }))

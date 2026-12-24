@@ -1,24 +1,45 @@
-// Per-cell hermetic sandbox lifecycle (mirrors e2e/eval/context.ts conventions).
+// Per-cell sandbox lifecycle (mirrors e2e/eval/context.ts conventions).
 //
-// Each cell gets a fresh mkdtemp git repo seeded from the scenario's fixture
-// dir, then initialized for its arm:
-//   - cospec arm  → the WORKING-TREE CLI (apps/cli/src/index.ts) runs
-//     `cospec init . --harness claude --yes`, so the generated /cospec:* skills
-//     and schemas come from the current tree under test.
-//   - openspec arm → the repo's PINNED @fission-ai/openspec binary, resolved by
-//     path (never $PATH), runs `openspec init . --tools claude` — OpenSpec's own
-//     instructions, no cospec skills.
-// Sandboxes are torn down after scoring.
+// Each cell gets one private mkdtemp root, removed whole after scoring:
+//   project/   the git repo seeded from the scenario's fixture: the agent's cwd
+//   bin/       one executable, the arm's own tool, for the front of the agent's PATH
+//   toolhome/  the global config, data, state and cache directories that tool uses
+//   home/      empty; the drivers point the agent's shell startup files (or HOME) here
+//
+// The project is initialized for the cell's arm and harness:
+//   - cospec arm: the WORKING-TREE CLI (apps/cli/src/index.ts) runs
+//     `init . --harness <harness> --yes`, so the skills and schemas come from the tree under test.
+//   - openspec arm: the repo's PINNED @fission-ai/openspec binary, resolved by path (never $PATH),
+//     runs `init . --tools <harness>`: OpenSpec's own instructions, no cospec skills.
+//
+// Init runs with every home and config directory inside the root, so each tool installs its own
+// shipped defaults, not the profile in the operator's global OpenSpec config, and writes to no real
+// home. The defaults differ in size (cospec installs more skills than openspec); that is a property
+// of the tools and is left as it is.
+//
+// The skills tell the agent to run `cospec ...` or `openspec ...`, so `bin/` answers that name with
+// the same program init ran. It is run once before the sandbox is handed over, so no agent spend
+// goes to a cell whose tool cannot run.
 
-import { cp, mkdtemp, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
-import type { Arm } from './matrix.ts'
+import type { AgentHarness, Arm } from './matrix.ts'
 
 export interface Sandbox {
+  /** The project: a git repo, the agent's cwd. */
   dir: string
   arm: Arm
+  harness: AgentHarness
+  /** Private parent of `dir`, `binDir`, `homeDir` and the tool's home; `teardown` removes it. */
+  root: string
+  /** Holds only the arm's own tool; goes first on the agent's PATH. */
+  binDir: string
+  /** Empty directory for the agent's shell startup files. */
+  homeDir: string
+  /** The commit holding the fixture alone, which the captured diff starts from. */
+  seedSha: string
 }
 
 export interface SpawnResult {
@@ -104,44 +125,139 @@ export function openspecArgv(repoRoot: string, args: readonly string[]): string[
   ]
 }
 
+/** The arm's tool's global directories, for init and the agent's shim alike. */
+function toolDirs(root: string): Record<string, string> {
+  const toolHome = join(root, 'toolhome')
+  return {
+    XDG_CONFIG_HOME: join(toolHome, 'config'),
+    XDG_DATA_HOME: join(toolHome, 'data'),
+    XDG_STATE_HOME: join(toolHome, 'state'),
+    XDG_CACHE_HOME: join(toolHome, 'cache'),
+  }
+}
+
 /**
- * Create and initialize a sandbox for one cell. Seeds the fixture (if any),
- * makes a baseline git commit so task-completion diffs have a reference point,
- * then runs the arm's init. Throws with an actionable message if init fails, so
+ * Home directories for the harness's own runs of the tool. They sit under `toolhome/`, not
+ * `home/`, which must reach the agent empty.
+ */
+function toolHomes(root: string): Record<string, string> {
+  const home = join(root, 'toolhome', 'home')
+  return { HOME: home, USERPROFILE: home, CODEX_HOME: join(root, 'toolhome', 'codex') }
+}
+
+/**
+ * Fresh directories make every cell a first run, where OpenSpec prints a telemetry notice on
+ * stdout and reports a new anonymous user. Off for both arms; cospec already turns it off for the
+ * binary it wraps.
+ */
+const NO_TELEMETRY = { OPENSPEC_TELEMETRY: '0' }
+
+function isolatedEnv(root: string): Record<string, string> {
+  return { ...toolDirs(root), ...toolHomes(root), ...NO_TELEMETRY }
+}
+
+function shellQuote(word: string): string {
+  return `'${word.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * Write `bin/<arm>`, the command the arm's skills tell the agent to run. The runtime is named by
+ * absolute path because the agent's shell may not have it on PATH.
+ */
+async function writeToolShim(repoRoot: string, root: string, arm: Arm): Promise<void> {
+  const argv = arm === 'cospec' ? cospecSourceArgv(repoRoot, []) : openspecArgv(repoRoot, [])
+  const lines = [
+    '#!/bin/sh',
+    ...Object.entries({ ...toolDirs(root), ...NO_TELEMETRY }).map(
+      ([key, value]) => `export ${key}=${shellQuote(value)}`,
+    ),
+    `exec ${argv.with(0, process.execPath).map(shellQuote).join(' ')} "$@"`,
+  ]
+  await writeFile(join(root, 'bin', arm), `${lines.join('\n')}\n`, { mode: 0o755 })
+}
+
+/**
+ * Run `<arm> --version` the way the agent will find it, by name with `bin/` first on PATH, and
+ * throw unless it answers with a version.
+ */
+export async function preflightTool(
+  sandbox: Pick<Sandbox, 'arm' | 'dir' | 'root' | 'binDir'>,
+): Promise<void> {
+  const { arm, dir, root, binDir } = sandbox
+  // `env` does the PATH lookup, so what is tested is the PATH given here and not this process's.
+  const result = await run(['/usr/bin/env', arm, '--version'], dir, {
+    ...isolatedEnv(root),
+    PATH: [binDir, process.env['PATH'] ?? ''].join(delimiter),
+  })
+  if (result.exitCode !== 0 || !/^\d+\.\d+\.\d+/.test(result.stdout.trim())) {
+    throw new Error(
+      `the ${arm} arm's own tool does not run in its sandbox: \`${arm} --version\` through ` +
+        `${join(binDir, arm)} exited ${result.exitCode}. Run \`mise install\` and \`bun install\` ` +
+        `in the repository, then retry.\n${result.stdout}${result.stderr}`,
+    )
+  }
+}
+
+/** Run a git command the sandbox cannot do without, returning its stdout. */
+async function git(dir: string, ...args: readonly string[]): Promise<string> {
+  const result = await run(['git', ...args], dir)
+  if (result.exitCode !== 0) {
+    throw new Error(`git ${args[0]} failed in sandbox (exit ${result.exitCode})\n${result.stderr}`)
+  }
+  return result.stdout
+}
+
+/**
+ * Create and initialize a sandbox for one cell: seed the fixture (if any) as a git commit so
+ * task-completion diffs have a reference point, run the arm's init for `harness`, and put the arm's
+ * tool in `bin/`. Throws with an actionable message, leaving nothing behind, if any step fails, so
  * a broken arm surfaces rather than silently scoring an uninitialized tree.
  */
 export async function createArmSandbox(
   repoRoot: string,
   fixtureAbsDir: string,
   arm: Arm,
+  harness: AgentHarness,
 ): Promise<Sandbox> {
-  const dir = await mkdtemp(join(tmpdir(), 'cospec-bench-'))
-  await run(['git', 'init', '-q'], dir)
-  await run(['git', 'config', 'user.email', 'bench@aligned.team'], dir)
-  await run(['git', 'config', 'user.name', 'cospec-bench'], dir)
+  const root = await mkdtemp(join(tmpdir(), 'cospec-bench-'))
+  try {
+    const dir = join(root, 'project')
+    const binDir = join(root, 'bin')
+    const homeDir = join(root, 'home')
+    const toolPaths = Object.values({ ...toolDirs(root), ...toolHomes(root) })
+    for (const path of [dir, binDir, homeDir, ...toolPaths]) {
+      await mkdir(path, { recursive: true })
+    }
 
-  if (await exists(fixtureAbsDir)) {
-    await cp(fixtureAbsDir, dir, { recursive: true })
-  }
-  await run(['git', 'add', '-A'], dir)
-  await run(['git', 'commit', '-q', '-m', 'seed', '--allow-empty'], dir)
+    await git(dir, 'init', '-q')
+    await git(dir, 'config', 'user.email', 'bench@aligned.team')
+    await git(dir, 'config', 'user.name', 'cospec-bench')
+    if (await exists(fixtureAbsDir)) {
+      await cp(fixtureAbsDir, dir, { recursive: true })
+    }
+    await git(dir, 'add', '-A')
+    await git(dir, 'commit', '-q', '-m', 'seed', '--allow-empty')
+    const seedSha = (await git(dir, 'rev-parse', 'HEAD')).trim()
 
-  if (arm === 'cospec') {
     const init = await run(
-      cospecSourceArgv(repoRoot, ['init', '.', '--harness', 'claude', '--yes']),
+      arm === 'cospec'
+        ? cospecSourceArgv(repoRoot, ['init', '.', '--harness', harness, '--yes'])
+        : openspecArgv(repoRoot, ['init', '.', '--tools', harness]),
       dir,
+      isolatedEnv(root),
     )
     if (init.exitCode !== 0) {
-      throw new Error(`cospec init failed in sandbox (exit ${init.exitCode})\n${init.stderr}`)
+      throw new Error(`${arm} init failed in sandbox (exit ${init.exitCode})\n${init.stderr}`)
     }
-  } else {
-    const init = await run(openspecArgv(repoRoot, ['init', '.', '--tools', 'claude']), dir)
-    if (init.exitCode !== 0) {
-      throw new Error(`openspec init failed in sandbox (exit ${init.exitCode})\n${init.stderr}`)
-    }
-  }
 
-  return { dir, arm }
+    await writeToolShim(repoRoot, root, arm)
+    const sandbox: Sandbox = { dir, arm, harness, root, binDir, homeDir, seedSha }
+    await preflightTool(sandbox)
+    return sandbox
+  } catch (err) {
+    await rm(root, { recursive: true, force: true })
+    throw err
+  }
 }
 
 // Paths never included in a captured cell diff: the spec-workflow artifacts
@@ -151,30 +267,40 @@ export async function createArmSandbox(
 const DIFF_EXCLUDES = [
   ':(exclude)openspec/**',
   ':(exclude).claude/**',
+  ':(exclude).agents/**',
   ':(exclude).codex/**',
   ':(exclude).opencode/**',
   ':(exclude)hidden-tests/**',
 ] as const
 
 /**
- * Capture the agent's code change as a unified diff from the seed commit: the
- * diff of tracked files plus the full content of each untracked file (rendered
- * via `git diff --no-index` against /dev/null), EXCLUDING the spec-workflow
- * dirs and the hidden-test suite (see `DIFF_EXCLUDES`) — so the result is the
+ * Capture the agent's code change as a unified diff from the seed commit (not
+ * HEAD, so work the agent committed itself is included): the diff of tracked
+ * files plus the full content of each untracked file (rendered via
+ * `git diff --no-index` against /dev/null), EXCLUDING the spec-workflow dirs and the hidden-test suite (see `DIFF_EXCLUDES`) — so the result is the
  * arm-agnostic engineering change only, never the openspec/cospec artifacts
  * that would reveal which arm produced it. Raw (unredacted) text; callers MUST
  * redact before persisting. Best captured before `scoreMechanical` seeds
  * `hidden-tests/`, though that path is excluded defensively regardless.
  */
-export async function captureSandboxDiff(dir: string): Promise<string> {
-  const tracked = await run(['git', 'diff', 'HEAD', '--', '.', ...DIFF_EXCLUDES], dir)
-  const untracked = await run(
-    ['git', 'ls-files', '--others', '--exclude-standard', '--', '.', ...DIFF_EXCLUDES],
+export async function captureSandboxDiff(
+  sandbox: Pick<Sandbox, 'dir' | 'seedSha'>,
+): Promise<string> {
+  const { dir, seedSha } = sandbox
+  // A failed git call throws: an empty diff would be reviewed as a change with no defects.
+  const tracked = await git(dir, 'diff', seedSha, '--', '.', ...DIFF_EXCLUDES)
+  const untracked = await git(
     dir,
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '--',
+    '.',
+    ...DIFF_EXCLUDES,
   )
   const parts: string[] = []
-  if (tracked.stdout.trim().length > 0) parts.push(tracked.stdout.trimEnd())
-  for (const rel of untracked.stdout
+  if (tracked.trim().length > 0) parts.push(tracked.trimEnd())
+  for (const rel of untracked
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)) {
@@ -186,8 +312,8 @@ export async function captureSandboxDiff(dir: string): Promise<string> {
   return parts.join('\n')
 }
 
-export async function teardown(sandbox: Sandbox): Promise<void> {
-  await rm(sandbox.dir, { recursive: true, force: true })
+export async function teardown(sandbox: Pick<Sandbox, 'root'>): Promise<void> {
+  await rm(sandbox.root, { recursive: true, force: true })
 }
 
 /** Read a sandbox-relative file, or undefined when absent. */
