@@ -168,20 +168,26 @@ A project points to a store when its `openspec/` has a config file with a
 `store:` line and no `specs/` or `changes/` directory. What `cospec init` does
 there depends on where you run it, or on the path you give it:
 
-- **At the project's root**, it installs the harness files, and the gate files
-  with `--gate`, and copies the typed schemas into `openspec/schemas/`. It
-  leaves the config file as it is and creates no `openspec/specs/` or
-  `openspec/changes/`. The store must resolve first: an unregistered or empty id
-  fails like any other [selection error](#errors). `--language` is refused,
-  since the context belongs in the store's own config.
+- **At the project's root**, it installs the harness files and copies the typed
+  schemas into `openspec/schemas/`. It writes the gate files under the
+  [same rule as anywhere](/guide/installation#scaffolding-a-project): with
+  `--gate`, or when the project has already adopted the gate. It leaves the
+  config file as it is, so it saves no
+  [Copilot cloud choice](/guide/harness-setup#how-init-decides), and creates no
+  `openspec/specs/` or `openspec/changes/`. The store must resolve first: an
+  unregistered or empty id fails with the same message and `Fix:` line as any
+  other [selection error](#errors). `--language` is refused, since the context
+  belongs in the store's own config.
 - **Below the root**, it refuses
   (`This repo's planning is externalized to store '<id>' …`) and says to run it
-  from the root.
+  from the root. `init` goes by the nearest `openspec/` at or above the target,
+  so a subproject with its own `openspec/` is judged by that one instead.
 - **With a config file that is not valid YAML, or a `store:` value that is not a
   string**, it refuses in either place
   (`The store declaration in <path> is invalid …`).
 
-Each of these refusals exits `1` before anything is written or moved.
+Each of these refusals exits `1` before anything is written or moved. They are
+text on stderr, even with `--json`.
 
 Changes are still created in the store with the store's schemas, so the store
 needs its own `cospec init` (`cospec store setup` and `register` run it). To
@@ -242,6 +248,10 @@ when there is nothing to suggest):
   ]
 }
 ```
+
+Two commands differ. `cospec init` prints its refusals as text on stderr, with
+or without `--json` ([above](#cospec-init-in-a-project-that-points-to-a-store)),
+and `cospec doctor --json` reports the failure as a finding in its own document.
 
 `cospec context --json` and `cospec schemas --json` put their command's empty
 payload ahead of `status`, exactly as OpenSpec does (`"root": null`,

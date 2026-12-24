@@ -11,12 +11,17 @@ is not a string.
 
 - `apps/docs/concepts/stores.md`, the page that owns the fact: a section for
   `cospec init` in a project that points to a store, covering the root, below
-  the root, an unreadable config or `store:` value, `--language` and exit codes.
+  the root, an unreadable config or `store:` value, `--language`, exit codes,
+  and that the refusals stay text under `--json`. Its "Errors" section names the
+  commands whose `--json` failure is not the `status` envelope.
 - `docs/stores.md`: the pointer guard paragraph names `initPointerCheck`, states
   when it refuses and what runs at the root, and links to that section.
 - `apps/docs/reference/configuration.md`: the `--language` paragraph says that
   `--language` is always refused in a pointer project, and links to that
-  section.
+  section. The two sentences on who writes `githubCopilot.cloudAgent` say that
+  `init` does not write it there.
+- `apps/docs/guide/harness-setup.md`: the Copilot cloud decision is not saved in
+  a pointer project.
 
 ## Impact
 
