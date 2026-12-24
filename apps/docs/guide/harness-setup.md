@@ -789,6 +789,12 @@ other keys stay as they are. OpenSpec's own `init` reads the same key, so a repo
 that uses both tools shares one decision. A skipped question (including Ctrl-D
 at it), a flag left off and `update` save nothing.
 
+In a
+[project that points to a store](/concepts/stores#cospec-init-in-a-project-that-points-to-a-store),
+`init` saves no choice. Cloud files already written stay current (step 3), but
+an opt-out is not remembered. A `githubCopilot.cloudAgent` you add to that
+config by hand is read as usual.
+
 ### Removal and updates
 
 - `cospec update` re-syncs the files on every run while the decision is on. An

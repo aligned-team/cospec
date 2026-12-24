@@ -35,9 +35,11 @@ below.
 
 Your own change and spec content, plus `openspec/config.yaml`, is never touched
 by cospec, except for two keys: `githubCopilot.cloudAgent`, which init writes
-when you pass a Copilot cloud flag or answer its question, and `context`, which
-`cospec init --language` writes when it creates the file. The config file gives
-you two levers, both delegated straight to the wrapped OpenSpec binary:
+when you pass a Copilot cloud flag or answer its question
+([not in a project that points to a store](#the-copilot-cloud-agent-key)), and
+`context`, which `cospec init --language` writes when it creates the file. The
+config file gives you two levers, both delegated straight to the wrapped
+OpenSpec binary:
 
 - **`context`** — free-text project context injected into every generated
   instruction.
@@ -87,12 +89,13 @@ exists and its `context` does not already hold that directive. Before it refuses
 file that is not valid YAML or not a mapping, and each field that fails its
 check (`schema`, a `context` that is not a string or is over 50KB, `rules`,
 `operations`, `references`, `store` and `githubCopilot`), one line each on
-stderr. A config-only `openspec/` that declares a `store:` is refused first,
-before `--language`'s own check. A new file also carries commented examples of
-three more keys: `operations:` (advisory guidance for `apply` and `archive`),
-`store:` (the registered store that holds this repo's planning) and
-`references:` (other stores this project reads). They are comments until you
-uncomment them.
+stderr. In a project that only points to a store, `--language` is always
+refused, before that check (see
+[`cospec init` in a project that points to a store](/concepts/stores#cospec-init-in-a-project-that-points-to-a-store)).
+A new file also carries commented examples of three more keys: `operations:`
+(advisory guidance for `apply` and `archive`), `store:` (the registered store
+that holds this repo's planning) and `references:` (other stores this project
+reads). They are comments until you uncomment them.
 
 ### `operations`: advisory guidance for `apply` and `archive`
 
@@ -212,7 +215,9 @@ githubCopilot:
 
 - **Who writes it.** `cospec init`, and only when you pass `--copilot-cloud` or
   `--no-copilot-cloud`, or answer its question. `update`, `doctor` and
-  `update --check` only read it.
+  `update --check` only read it. In a
+  [project that points to a store](/concepts/stores#cospec-init-in-a-project-that-points-to-a-store),
+  `init` never writes it either; a value you add by hand is read as usual.
 - **What it does.** `true` writes the GitHub Copilot cloud-agent files
   (`.github/workflows/copilot-setup-steps.yml` and
   `.github/agents/cospec.agent.md`). `false` removes cospec's untouched copies,

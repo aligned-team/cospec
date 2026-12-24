@@ -90,12 +90,17 @@ which root a command targets from any directory:
    registered, the cwd is an **implicit** root, and each command's own
    missing-`openspec/` check reports it from there.
 
-`cospec init` ports the binary's pointer guard (`initPointerRefusal`,
+`cospec init` ports the binary's pointer guard (`initPointerCheck`,
 `core/root.ts`): at its target it finds the nearest `openspec/` at or above it,
-and when that directory is config-only (no planning shape) with a `store:`
-value, or a malformed one, it refuses with the binary's message spelled
-`cospec`, before the `--language` check, any legacy tool-root move or any write.
-A planning root's `store:` line is ignored, as everywhere else.
+and acts only when that directory is config-only (no planning shape). A config
+it cannot read as YAML, or a `store:` value that is not a string, is refused. A
+`store:` id is refused when the target is below that directory. At the root
+itself the store is resolved (`selectRoot`) and init runs with
+`integrationsOnly`. The order is a bad `--language` value, then the pointer,
+then `--language` against the target (always refused with `integrationsOnly`),
+all before any legacy tool-root move or any write. A planning root's `store:`
+line is ignored, as everywhere else. What a user sees is on the site:
+[`cospec init` in a project that points to a store](https://cospec.aligned.team/concepts/stores#cospec-init-in-a-project-that-points-to-a-store).
 
 Every store selection (steps 1, 3's pointer branch, and 4) is verified on disk —
 identity metadata, then root health — before it is used, and announced once on
