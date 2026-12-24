@@ -81,22 +81,27 @@ call.
 
 ## 3. Docs
 
-- [ ] 3.1 Update `docs/bench.md`: the installed `claude` CLI and its account,
+- [x] 3.1 Update `docs/bench.md`: the installed `claude` CLI and its account,
       what a Claude cell keeps and what stays out, other sessions included, the
-      isolation check and its `config` refusal, the reviewer's restricted tools
-      and why, the recorded harness commit and when the header shows it, and
-      that earlier Claude results are not comparable; verify each statement
-      against the source
-- [ ] 3.2 Document the Codex driver in `docs/bench.md` as it stands: the shipped
+      isolation check and its `config` refusal, the account-acting calls a cell
+      is denied and which rules the check cannot confirm, the reviewer's
+      restricted tools and why, the recorded harness commit and when the header
+      shows it, and that earlier Claude results are not comparable; verify each
+      statement against the source
+- [x] 3.2 Document the Codex driver in `docs/bench.md` as it stands: the shipped
       features it still disables, the 272,000-token window, and that Claude and
       GPT cells are therefore not configured alike while the two arms within a
       model are; verify each statement against `codex.ts`, and that `git diff`
-      shows no change to that file beyond comments
-- [ ] 3.3 Correct comments elsewhere in `packages/bench` that this change made
+      shows no change to that file
+- [x] 3.3 Correct comments elsewhere in `packages/bench` that this change made
       false, such as those in `matrix.ts`, `run.ts`, `pricing.ts` and
-      `codex.ts`, and verify that a search for the Agent SDK in `packages/bench`
-      and `docs/bench.md` finds no claim that the harness uses it
-- [ ] 3.4 Update the bench row in `.agents/shared.md` and any other line there
+      `driver.ts`, and verify that a search for the Agent SDK in
+      `packages/bench` and `docs/bench.md` finds no claim that the harness uses
+      it
+- [x] 3.4 Add the Claude login token, `CLAUDE_CODE_OAUTH_TOKEN`, to the report
+      redaction sentinels, since a cell receives it when it is set; verify with
+      `sentinels.test.ts` rows
+- [x] 3.5 Update the bench row in `.agents/shared.md` and any other line there
       this change makes stale, run `mise run agents:sync`, and verify with
       `mise run agents:check`
 

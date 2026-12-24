@@ -293,28 +293,31 @@ A Claude cell runs Claude Code as it ships and keeps out only what belongs to
 the operator. It has the default system prompt, with the
 [workflow instruction](#workflow-framing) appended, the default context window
 and memory, the bundled skills, and the default tool set, sub-agents, task tools
-and web tools included. The only tools withheld are the few described below,
-which act on the operator's other sessions or account.
+and web tools included. The only exceptions are the few tools, and single uses
+of tools, described below, which act on the operator's other sessions or
+account.
 
 What stays out, and how:
 
-| the operator's                                                                | kept out by                                                         |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| settings, `CLAUDE.md`, rules, hooks, plugins, and user-level or synced skills | `--setting-sources project,local`, which leaves out the user source |
-| account connectors and other MCP servers                                      | `--strict-mcp-config`, with no server configured                    |
-| other Claude sessions                                                         | permission rules and a refusal of inbound messages in `--settings`  |
-| zsh startup files                                                             | an empty `ZDOTDIR`                                                  |
-| enclosing session, Claude Code variables, judge and API keys                  | the environment rules under [Auth](#auth)                           |
+| the operator's                                                                                  | kept out by                                                         |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| settings, `CLAUDE.md`, rules, hooks, plugins, agents, commands and skills, synced ones included | `--setting-sources project,local`, which leaves out the user source |
+| account connectors and other MCP servers                                                        | `--strict-mcp-config`, with no server configured                    |
+| other Claude sessions                                                                           | permission rules and a refusal of inbound messages in `--settings`  |
+| account, organization, devices and cloud                                                        | permission rules in `--settings`                                    |
+| zsh startup files                                                                               | an empty `ZDOTDIR`                                                  |
+| enclosing session, Claude Code variables, judge and API keys                                    | the environment rules under [Auth](#auth)                           |
 
 The sandbox project's own files still load, since they are the arm under test.
 
 What the harness sets is the same for both arms: the model, an explicit effort,
 permission bypass, the turn, spend and wall-clock [limits](#limits), and the
 arm's tool first on PATH. Two more settings are hygiene. The updater is off, so
-no cell changes the version the next one runs. The transcripts, memory and other
-session files a cell writes into the account home are removed when it ends; they
-exist until then because Claude Code continues a finished sub-agent from its
-transcript. Interrupting a run can leave them behind.
+no cell changes the version the next one runs. The project directory
+(transcripts and memory) and the per-session directories a cell writes into the
+account home are removed when it ends; the transcripts exist until then because
+Claude Code continues a finished sub-agent from its transcript. Interrupting a
+run can leave them behind.
 
 **Other sessions.** Claude Code ships tools that list and message every session
 of the account home, and a cell runs with permissions bypassed. A cell is
@@ -325,27 +328,44 @@ returns the cell's sub-agents and the operator's sessions in one list that
 cannot be divided, so a cell cannot list its sub-agents either. It does not need
 to, because starting one returns its id.
 
-**Tools that act on the account.** The same permission rules deny shipped tools
-whose effect lands on the operator's account, organization, devices or cloud:
-publishing or saving plugins, push notifications, sharing files, and
-cloud-scheduled or remote agents. In a person's own session each would ask
-first; a cell runs unattended with prompts bypassed. Tools that act on the
-sandbox, the cell's own session and sub-agents, or the open web stay. The exact
-list is in `packages/bench/src/claude-cli.ts`.
+**Tools that act on the account.** The same permission rules deny shipped calls
+whose effect lands on the operator's account, organization, devices or cloud. A
+person can see and refuse such a call; a cell runs unattended with permission
+prompts bypassed. The rules cover:
+
+- saving a plugin to the account or publishing one to the organization;
+- sharing an onboarding guide with the organization;
+- sending a push notification to the operator's devices;
+- creating, changing or running scheduled cloud agents, both the tool and the
+  bundled `schedule` skill that goes with it;
+- starting a sub-agent in a cloud session, while local and worktree sub-agents
+  stay;
+- the `ultra` level of `/code-review`, a cloud review billed to the account,
+  while its local levels stay.
+
+Apart from `ListAgents`, everything that works on the sandbox, the cell's own
+session, its local sub-agents or the open web stays. The rules cover tool calls
+only: a cell's shell can still run any program signed in as the operator,
+`claude` included. The exact list is `ACCOUNT_ACTIONS` in
+`packages/bench/src/claude-cli.ts`.
 
 **Start-up check.** The harness reads the start-up event and stops the cell as a
 `config` failure when the event:
 
 - lacks a skill the sandbox installed;
 - shows a plugin that does not ship with Claude Code, an MCP server or tool, or
-  a skill, agent or command of the operator's;
-- still offers `ListAgents`, which would mean the permission rules were not
-  applied.
+  a skill, agent or command of the operator's, or a skill or agent of a plugin;
+- still offers a tool the permission rules withhold whole, `ListAgents` or one
+  of the account tools, which would mean the rules were not applied;
+- lacks one of the lists these checks read.
 
 The operator's items are recognized by name, so one that shares its name with
 something Claude Code ships also stops the cell. The event does not report
-instructions, rules or hooks, and of the session rules it shows only the missing
-`ListAgents`. Those rest on the flags alone.
+instructions, rules or hooks, so keeping those out rests on the flags alone. A
+rule on a single use of a tool that stays leaves no trace in the event either,
+so the check cannot confirm it. Those are the `SendMessage` rules, the
+`schedule` skill, the cloud sub-agent and the `ultra` review level. The refusal
+of inbound messages does not show either.
 
 ### GPT models: the Codex CLI
 
@@ -702,8 +722,8 @@ written **redacted and size-capped** to
   other tool, unlike a cell. The reviewer is the harness's instrument, not a
   subject, and with a shell it could go looking for the sandbox and learn the
   arm. The operator's configuration is kept out with the same flags, variable
-  removals and start-up check as a Claude cell's (see
-  [Transport](#claude-models-the-claude-code-cli)).
+  removals and start-up check as a Claude cell's, except that no installed skill
+  is expected (see [Transport](#claude-models-the-claude-code-cli)).
 - **Arm-blind** — reviewers and verifiers never learn which arm produced a diff:
   the diff and task text are scrubbed of `cospec`/`openspec` identifiers and
   every prompt passes an `assertArmBlind` guard before it is sent. Contaminating
