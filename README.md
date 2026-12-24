@@ -265,30 +265,38 @@ See [SECURITY.md](SECURITY.md).
 
 ## Benchmark: cospec vs openspec
 
-> **WARNING:** published while the working tree had uncommitted changes and the
-> current branch was `worktree-bench-cospec-vs-openspec` (not `main`) — treat
-> this as a point-in-time snapshot, not a release-verified result.
-
 - commit:
-  [`caf32af1414a`](https://github.com/aligned-team/cospec/commit/caf32af1414a77b367d4aa0cd27ef8e8d1941d37)
-  on branch `worktree-bench-cospec-vs-openspec`
-- published: 2026-07-21T17:20:34.706Z
-- claude code: 2.1.211
+  [`8dde1aa88c8a`](https://github.com/aligned-team/cospec/commit/8dde1aa88c8a2f23452a1ab96976529d93324e0a)
+  on `main`
+- published: 2026-12-24T08:23:39.723Z
+- claude code: 2.1.357
+- codex: codex-cli 0.172.0
 - arms: cospec, openspec
-- models: claude-opus-4-8/medium, claude-sonnet-5/high
-- cells: 192 ran, 0 skipped, 192 total (repeats=3)
-- judge: deepseek-v4-flash
+- models: claude-haiku-5-5/high, claude-opus-5-6/medium, claude-sonnet-5-6/high,
+  gpt-6-luna/high, gpt-6.1-terra/high, gpt-6.2-sol/high, gpt-6.3-astra/medium
+- cells: 672 ran, 0 skipped, 672 total (repeats=3)
+- judge: deepseek-flash (served as DeepSeek-V4.1-Flash 1214)
 
-| arm      | model           | n   | escaped‡ | review§ | plant¶ | cost($) | dur(ms) |
-| -------- | --------------- | --- | -------- | ------- | ------ | ------- | ------- |
-| cospec   | claude-opus-4-8 | 48  | 0.0/6.1  | 0.3     | 0%     | 1.0201  | 160185  |
-| cospec   | claude-sonnet-5 | 48  | 0.0/6.1  | 0.4     | 0%     | 1.1197  | 192095  |
-| openspec | claude-opus-4-8 | 48  | 0.0/6.1  | 0.3     | 0%     | 0.8172  | 127700  |
-| openspec | claude-sonnet-5 | 48  | 0.0/6.1  | 0.4     | 0%     | 0.8894  | 168573  |
+| arm      | model             | n   | escaped‡ | review§ | plant¶ | cost($)†† | $/task‡‡ | dur(ms) |
+| -------- | ----------------- | --- | -------- | ------- | ------ | --------- | -------- | ------- |
+| cospec   | claude-haiku-5-5  | 48  | 0.1/6.1  | 0.2     | 0%     | 0.0222    | 0.0227   | 77253   |
+| cospec   | claude-opus-5-6   | 48  | 0.0/6.1  | 0.1     | 0%     | 0.3113    | 0.3113   | 35940   |
+| cospec   | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2215    | 0.2215   | 49532   |
+| cospec   | gpt-6-luna        | 48  | 1.9/6.1  | 0.6     | 0%     | 0.0085    | 0.0136   | 128211  |
+| cospec   | gpt-6.1-terra     | 48  | 0.2/6.1  | 0.3     | 0%     | 0.0551    | 0.0563   | 80781   |
+| cospec   | gpt-6.2-sol       | 48  | 0.0/6.1  | 0.2     | 0%     | 0.1472    | 0.1472   | 100556  |
+| cospec   | gpt-6.3-astra     | 48  | 0.0/6.1  | 0.2     | 0%     | 0.3458    | 0.3458   | 67229   |
+| openspec | claude-haiku-5-5  | 48  | 1.2/6.1  | 0.2     | 0%     | 0.0212    | 0.0319   | 68113   |
+| openspec | claude-opus-5-6   | 48  | 0.0/6.1  | 0.1     | 0%     | 0.3841    | 0.3841   | 38173   |
+| openspec | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2546    | 0.2546   | 51731   |
+| openspec | gpt-6-luna        | 48  | 0.5/6.1  | 0.6     | 0%     | 0.0086    | 0.0092   | 98991   |
+| openspec | gpt-6.1-terra     | 48  | 0.0/6.1  | 0.3     | 0%     | 0.0546    | 0.0546   | 69489   |
+| openspec | gpt-6.2-sol       | 48  | 0.0/6.1  | 0.1     | 0%     | 0.1529    | 0.1529   | 110015  |
+| openspec | gpt-6.3-astra     | 48  | 0.0/6.1  | 0.1     | 0%     | 0.3266    | 0.3266   | 58617   |
 
-Full per-scenario metrics, statistics, and the metric legend:
-[`packages/bench/RESULTS.md`](packages/bench/RESULTS.md).
-
+Costs are API list-price equivalents, not a bill; `$/task` is total spend
+divided by tasks completed. Full per-scenario metrics, statistics, and the
+metric legend: [`packages/bench/RESULTS.md`](packages/bench/RESULTS.md).
 <!-- bench:end -->
 
 ## License
