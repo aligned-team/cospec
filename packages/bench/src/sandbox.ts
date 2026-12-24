@@ -277,9 +277,10 @@ const DIFF_EXCLUDES = [
  * Capture the agent's code change as a unified diff from the seed commit (not
  * HEAD, so work the agent committed itself is included): the diff of tracked
  * files plus the full content of each untracked file (rendered via
- * `git diff --no-index` against /dev/null), EXCLUDING the spec-workflow dirs and the hidden-test suite (see `DIFF_EXCLUDES`) — so the result is the
- * arm-agnostic engineering change only, never the openspec/cospec artifacts
- * that would reveal which arm produced it. Raw (unredacted) text; callers MUST
+ * `git diff --no-index` against /dev/null), EXCLUDING the spec-workflow dirs and
+ * the hidden-test suite (see `DIFF_EXCLUDES`) — so the result is the arm-agnostic
+ * engineering change only, never the openspec/cospec artifacts that would reveal
+ * which arm produced it. Raw (unredacted) text; callers MUST
  * redact before persisting. Best captured before `scoreMechanical` seeds
  * `hidden-tests/`, though that path is excluded defensively regardless.
  */
@@ -292,6 +293,9 @@ export async function captureSandboxDiff(
   const untracked = await git(
     dir,
     'ls-files',
+    // NUL-separated: without it git quotes a name holding a non-ASCII or special
+    // character, and the quoted form names no file.
+    '-z',
     '--others',
     '--exclude-standard',
     '--',
@@ -300,10 +304,7 @@ export async function captureSandboxDiff(
   )
   const parts: string[] = []
   if (tracked.trim().length > 0) parts.push(tracked.trimEnd())
-  for (const rel of untracked
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)) {
+  for (const rel of untracked.split('\0').filter(Boolean)) {
     // `git diff --no-index` exits 1 when the files differ (they always do here:
     // one side is /dev/null); the diff text is on stdout regardless.
     const added = await run(['git', 'diff', '--no-index', '--', '/dev/null', rel], dir)

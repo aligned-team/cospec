@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
+
 import {
   assertArmBlind,
   buildReviewPrompt,
@@ -10,6 +12,8 @@ import {
   parseVerdict,
   reviewDiff,
   type ReviewFinding,
+  reviewOptions,
+  reviewReply,
   type ReviewRunner,
   scrubArmIdentifiers,
 } from '../../src/review.ts'
@@ -209,5 +213,33 @@ describe('reviewDiff (mocked runner)', () => {
     })
     expect(result.found).toBe(1)
     expect(result.confirmed).toBe(0)
+  })
+})
+
+describe('reviewReply', () => {
+  const reply = (fields: Record<string, unknown>) =>
+    reviewReply({ type: 'result', is_error: false, ...fields } as unknown as SDKResultMessage)
+
+  test('returns the text of a finished run, and none for one that hit its own ceiling', () => {
+    expect(reply({ subtype: 'success', result: '[]' })).toBe('[]')
+    expect(reply({ subtype: 'error_max_turns', is_error: true })).toBe('')
+    expect(reply({ subtype: 'error_max_budget_usd', is_error: true })).toBe('')
+  })
+
+  test('throws where the reviewer never answered, so the cell is not counted as clean', () => {
+    // An API error (a usage limit, a login) can arrive as a "success" whose text is the error.
+    expect(() => reply({ subtype: 'success', is_error: true, result: 'limit reached' })).toThrow(
+      'the reviewer failed (success)',
+    )
+    expect(() => reply({ subtype: 'error_during_execution', is_error: true })).toThrow(
+      'the reviewer failed (error_during_execution)',
+    )
+    expect(() => reviewReply(undefined)).toThrow('the reviewer gave no result')
+  })
+})
+
+describe('reviewOptions', () => {
+  test('limits the reviewer to read-only tools rather than only pre-approving them', () => {
+    expect(reviewOptions('/tmp').tools).toEqual(['Read', 'Grep', 'Glob'])
   })
 })

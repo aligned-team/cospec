@@ -8,10 +8,10 @@ import {
   completedCellKeys,
   countCells,
   dedupeResults,
-  infraSkipReason,
   needsJudgeBackfill,
   needsReviewBackfill,
   partitionResumeCells,
+  skipReason,
 } from '../../src/resume.ts'
 
 function cell(overrides: Partial<Cell> = {}): Cell {
@@ -76,7 +76,7 @@ describe('completedCellKeys', () => {
   })
 })
 
-describe('infraSkipReason', () => {
+describe('skipReason', () => {
   const kinds: InfraFailure[] = [
     'usage_limit',
     'rate_limit',
@@ -86,14 +86,26 @@ describe('infraSkipReason', () => {
     'overloaded',
   ]
   test.each(kinds)('%s is a skip that names the kind', (kind) => {
-    expect(infraSkipReason(telemetry({ isError: true, infraFailure: kind }))).toBe(`infra: ${kind}`)
+    const failed = telemetry({ isError: true, infraFailure: kind })
+    expect(skipReason(failed)).toBe(`infra: ${kind}`)
+    // Drivers also set it beside a result, and beside a crash that says more.
+    expect(skipReason({ ...failed, resultSubtype: 'success' })).toBe(`infra: ${kind}`)
+    expect(skipReason({ ...failed, crashed: 'CODEX_HOME is not set' })).toBe(
+      `infra: ${kind} (CODEX_HOME is not set)`,
+    )
+  })
+
+  test('a crash with no result is a skip; one after a result is not', () => {
+    const crashed = telemetry({ isError: true, crashed: 'exited 1' })
+    expect(skipReason(crashed)).toBe('agent gave no result (exited 1)')
+    expect(skipReason({ ...crashed, resultSubtype: 'error_max_turns' })).toBeUndefined()
   })
 
   test("the agent's own failure is a result, not a skip", () => {
     expect(
-      infraSkipReason(telemetry({ isError: true, resultSubtype: 'error_max_turns' })),
+      skipReason(telemetry({ isError: true, resultSubtype: 'error_max_turns' })),
     ).toBeUndefined()
-    expect(infraSkipReason(telemetry({ resultSubtype: 'success' }))).toBeUndefined()
+    expect(skipReason(telemetry({ resultSubtype: 'success' }))).toBeUndefined()
   })
 })
 

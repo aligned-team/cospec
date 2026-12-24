@@ -134,6 +134,19 @@ describe('judgeArtifacts', () => {
     expect(error).toBe('3 sample(s) failed: http 500 x3')
   })
 
+  test('a failed connection or a body that is not JSON is a failed sample, never a throw', async () => {
+    const refused = (() =>
+      Promise.reject(new Error('unable to connect'))) as unknown as typeof fetch
+    expect((await judgeArtifacts(config(refused), 'text')).error).toBe(
+      '3 sample(s) failed: connection failed x3',
+    )
+    const html = (() => Promise.resolve(new Response('<html>'))) as unknown as typeof fetch
+    expect(await judgeArtifacts(config(html), 'text')).toMatchObject({
+      quality: null,
+      error: '3 sample(s) failed: not json x3',
+    })
+  })
+
   test('a 402 (insufficient balance) response is surfaced verbatim in the diagnostic', async () => {
     // This is the actual root cause of the first full run's all-44-cells
     // `quality: null`: the configured DeepSeek key had no account balance, so

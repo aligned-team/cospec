@@ -254,9 +254,13 @@ type SampleOutcome = (
   resolvedModel?: string
 }
 
-async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
+/** Send one request. A connection that fails is a failed sample, like an HTTP error status. */
+async function requestSample(
+  config: JudgeConfig,
+  artifactText: string,
+): Promise<{ res: Response; text: string } | undefined> {
   const fetchImpl = config.fetchImpl ?? fetch
-  const res = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+  const init = {
     method: 'POST',
     headers: {
       authorization: `Bearer ${config.apiKey}`,
@@ -271,11 +275,30 @@ async function oneSample(config: JudgeConfig, artifactText: string): Promise<Sam
       temperature: 0,
       max_tokens: MAX_TOKENS_PER_SAMPLE,
     }),
-  })
-  if (!res.ok) return { ok: false, reason: `http ${res.status}` }
-  const body = (await res.json()) as {
+  }
+  try {
+    const res = await fetchImpl(`${config.baseUrl}/chat/completions`, init)
+    return { res, text: await res.text() }
+  } catch {
+    // Everything this block does is network I/O, and the error's text can carry
+    // the URL, so it is dropped here and reported as `connection failed`.
+    return undefined
+  }
+}
+
+async function oneSample(config: JudgeConfig, artifactText: string): Promise<SampleOutcome> {
+  const answer = await requestSample(config, artifactText)
+  if (answer === undefined) return { ok: false, reason: 'connection failed' }
+  if (!answer.res.ok) return { ok: false, reason: `http ${answer.res.status}` }
+  let body: {
     model?: unknown
     choices?: { message?: { content?: string }; finish_reason?: string }[]
+  }
+  try {
+    body = JSON.parse(answer.text) as typeof body
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return { ok: false, reason: 'not json' }
   }
   const resolvedModel =
     typeof body.model === 'string' && body.model.trim().length > 0 ? body.model.trim() : undefined

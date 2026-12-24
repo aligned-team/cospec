@@ -77,6 +77,16 @@ describe('captureSandboxDiff', () => {
     expect(diff).toContain('+export const untracked = 1')
   })
 
+  test('includes untracked files whose names git would quote', async () => {
+    const repo = await seededRepo()
+    const names = ['café.ts', 'two words.ts', ' leading.ts', 'tab\there.ts']
+    for (const [i, name] of names.entries()) {
+      writeFileSync(join(repo.dir, name), `export const quoted${i} = 1\n`)
+    }
+    const diff = await captureSandboxDiff(repo)
+    for (const i of names.keys()) expect(diff).toContain(`+export const quoted${i} = 1`)
+  })
+
   test('excludes the spec-workflow dirs and the injected hidden-test suite', async () => {
     const repo = await seededRepo()
     for (const d of SPEC_DIRS) {

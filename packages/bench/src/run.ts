@@ -1,12 +1,14 @@
 // Bench harness entry point — `mise run bench` / `mise run bench:smoke`.
 //
 // Expands the (scenario × arm × model × repeat) matrix, runs each cell in an
-// isolated hermetic sandbox through real headless Claude Code (Agent SDK), scores
-// mechanical metrics and an optional DeepSeek quality judge, and writes a
-// gitignored report (JSONL + aggregate JSON + markdown table). Advisory only: it
-// ALWAYS exits 0 and is never part of `mise run check`. Auth is inherited from
-// the process env (session via CLAUDE_CONFIG_DIR; ANTHROPIC_API_KEY wins if set);
-// a cell whose agent cannot authenticate is skipped gracefully.
+// isolated hermetic sandbox through the model's own coding agent (Claude Code via
+// the Agent SDK, or the Codex CLI), scores mechanical metrics and an optional
+// DeepSeek quality judge, and writes a gitignored report (JSONL + aggregate JSON +
+// markdown table). Advisory only: a run ALWAYS exits 0 (a malformed invocation
+// exits 2) and is never part of `mise run check`. Auth is inherited from the
+// process env: CLAUDE_CONFIG_DIR names the Claude account (ANTHROPIC_API_KEY wins
+// if set) and CODEX_HOME the Codex one, which has no default. A cell that fails
+// for the account, the service or the setup is recorded as skipped, not scored.
 
 import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -49,10 +51,10 @@ import {
 import {
   countCells,
   dedupeResults,
-  infraSkipReason,
   needsJudgeBackfill,
   needsReviewBackfill,
   partitionResumeCells,
+  skipReason,
 } from './resume.ts'
 import { defaultReviewRunner, reviewDiff } from './review.ts'
 import { captureSandboxDiff, createArmSandbox, teardown } from './sandbox.ts'
@@ -102,15 +104,10 @@ async function runCell(
     })
     base.telemetry = telemetry
 
-    // A crash with no result message almost always means auth is unavailable —
-    // skip gracefully rather than reporting a zeroed cell as if it ran.
-    if (telemetry.crashed !== undefined && telemetry.resultSubtype === undefined) {
-      return { ...base, skipped: `agent did not start (${telemetry.crashed})` }
-    }
-
-    // Not the model's doing, so nothing here may be scored; `--resume` runs it again.
-    const infraSkip = infraSkipReason(telemetry)
-    if (infraSkip !== undefined) return { ...base, skipped: infraSkip }
+    // Not a result, so nothing here may be scored; `--resume` runs the cell again.
+    // The telemetry stays on the row: the pool's breaker reads its `infraFailure`.
+    const skipped = skipReason(telemetry)
+    if (skipped !== undefined) return { ...base, skipped }
 
     // Capture + persist the code diff BEFORE mechanical scoring seeds
     // `hidden-tests/` into the sandbox, so the snapshot is purely the agent's
@@ -159,7 +156,7 @@ async function runCell(
 
     return base
   } catch (err) {
-    return { ...base, skipped: `cell error: ${err instanceof Error ? err.message : String(err)}` }
+    return { ...base, skipped: `cell error: ${errMessage(err)}` }
   } finally {
     if (sandboxRoot !== undefined) {
       await teardown({ root: sandboxRoot })
@@ -331,13 +328,6 @@ async function judgeReportPastRun(runDir: string): Promise<number> {
 }
 
 /**
- * Standalone `--publish-from <dir>` mode: re-render the committed publish
- * artifacts (`packages/bench/RESULTS.md`, the README managed block) from an
- * EXISTING report dir's `aggregate.json`, with no agent re-run — works with
- * the merged-report layout produced by hand-merging several runs' cells
- * together (e.g. `packages/bench/reports/2026-07-16-full-run-merged/`).
- */
-/**
  * `--resume`'s inline-review backfill: for every already-complete cell that
  * has no `reviewDefects` yet (mechanical scored, but review was off or failed
  * on the original run), review its persisted diff in place — mirroring
@@ -372,6 +362,13 @@ async function backfillReview(runDir: string, existing: readonly CellResult[]): 
   return backfilled
 }
 
+/**
+ * Standalone `--publish-from <dir>` mode: re-render the committed publish
+ * artifacts (`packages/bench/RESULTS.md`, the README managed block) from an
+ * EXISTING report dir's `aggregate.json`, with no agent re-run — works with
+ * the merged-report layout produced by hand-merging several runs' cells
+ * together (e.g. `packages/bench/reports/2026-07-16-full-run-merged/`).
+ */
 async function publishPastRun(runDir: string): Promise<number> {
   try {
     const { resultsPath, readmePath } = await publishFromReportDir({ repoRoot: REPO_ROOT, runDir })
@@ -509,9 +506,6 @@ async function main(): Promise<number> {
   // from, so a resumed run's report always reads as one complete matrix.
   const results = dedupeResults([...existingResults, ...freshResults])
   if (filters.resume !== undefined) await writeCellsJsonl(runDir, results, sentinels)
-  // Counted from the rows, not the request: a resume with narrower flags than
-  // the original run still reports the original's other cells.
-  const cells = results.map((r) => r.cell)
   const ran = results.filter((r) => r.skipped === undefined)
   const claudeCodeVersion = ran
     .map((r) => r.telemetry?.claudeCodeVersion)
@@ -526,9 +520,9 @@ async function main(): Promise<number> {
     judgeModel: judge?.model,
     judgeResolvedModel,
     judgeEnabled,
-    totalCells: cells.length,
-    ranCells: ran.length,
-    skippedCells: cells.length - ran.length,
+    // Counted from the rows, not the request: a resume with narrower flags than
+    // the original run still reports the original's other cells.
+    ...countCells(results),
   }
 
   const aggregatePath = await writeAggregate(runDir, meta, results, sentinels)

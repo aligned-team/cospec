@@ -1,7 +1,8 @@
 // Scenario contract for the cospec-vs-openspec benchmark. One scenario per
 // cospec schema type (11 total); a later stage authors the full set. Each
-// scenario carries an identical task prompt run across both arms and both
-// models — only the tool (cospec vs bare openspec) and the model/effort vary.
+// scenario carries an identical task prompt run across both arms and every
+// model — only the tool (cospec vs bare openspec) and the model, with its effort
+// and harness, vary.
 
 import type { CospecType } from '../../../apps/cli/src/core/rules/type-facts.ts'
 
@@ -47,9 +48,9 @@ export interface Scenario {
   title: string
   /**
    * Identical task prompt across arms and models — the scenario itself never
-   * mentions the spec-driven workflow. A byte-identical, tool-neutral
-   * instruction to use it is appended to the SDK system prompt for both arms
-   * in `src/agent.ts` (`WORKFLOW_SYSTEM_PROMPT`), not here.
+   * mentions the spec-driven workflow. A tool-neutral instruction to use it,
+   * byte-identical for both arms, reaches the agent beside the prompt:
+   * `workflowSystemPrompt` in `src/driver.ts`.
    */
   prompt: string
   /**
@@ -57,7 +58,10 @@ export interface Scenario {
    * sandbox before the agent runs. Empty/absent means a bare git repo.
    */
   fixtureDir: string
-  /** Per-scenario turn ceiling passed to the Agent SDK. */
+  /**
+   * Per-scenario turn ceiling for Claude cells. Codex has no such option, so its
+   * cells are bounded by the per-cell timeout alone.
+   */
   maxTurns: number
   /** Whether the fixture's requested code change landed (mechanical task-completion signal). */
   completed: CompletionPredicate

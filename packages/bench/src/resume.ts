@@ -15,14 +15,22 @@ import { type Cell, cellKey } from './matrix.ts'
 import type { CellResult, RunMeta } from './report.ts'
 
 /**
- * The skip reason for a cell that failed because of the account, the service or
- * the setup, or undefined when the outcome is the model's own (an ordinary
- * failure such as `error_max_turns` is a result and gets scored).
+ * Why a cell that ran is not a result, or undefined when the outcome is the
+ * model's own (an ordinary failure such as `error_max_turns` is a result and gets
+ * scored). `infraFailure` decides first, whatever else the driver recorded: it
+ * can stand beside a `resultSubtype` or a `crashed`, whose text then says what
+ * went wrong. A crash with neither says nothing about the model either.
  */
-export function infraSkipReason(
-  telemetry: Pick<AgentTelemetry, 'infraFailure'>,
+export function skipReason(
+  telemetry: Pick<AgentTelemetry, 'infraFailure' | 'crashed' | 'resultSubtype'>,
 ): string | undefined {
-  return telemetry.infraFailure === undefined ? undefined : `infra: ${telemetry.infraFailure}`
+  const { infraFailure, crashed, resultSubtype } = telemetry
+  if (infraFailure !== undefined) {
+    return crashed === undefined ? `infra: ${infraFailure}` : `infra: ${infraFailure} (${crashed})`
+  }
+  return crashed !== undefined && resultSubtype === undefined
+    ? `agent gave no result (${crashed})`
+    : undefined
 }
 
 /**

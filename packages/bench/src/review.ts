@@ -25,8 +25,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { query } from '@anthropic-ai/claude-agent-sdk'
-import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { Options, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 
+import { baseAgentEnv } from './driver.ts'
 import type { ReviewDefects } from './mechanical.ts'
 
 /**
@@ -277,13 +278,16 @@ export async function reviewDiff(options: ReviewDiffOptions): Promise<ReviewDefe
 /**
  * Hermetic query options for a reviewer/verifier run: the cheap Haiku, read-only
  * tools, a throwaway empty cwd (nothing sensitive to read), and the same
- * settings-source/MCP lockdown the arms use. The prompt carries the diff inline,
- * so the tools are a belt-and-braces read-only guarantee, not a data source.
+ * MCP lockdown the arms use, with no setting source at all. `tools` is what limits
+ * the tool set (`allowedTools` only pre-approves): a reviewer with a shell could go
+ * and find the sandbox, and with it the arm. The prompt carries the diff inline, so
+ * the tools are not a data source.
  */
-function reviewOptions(cwd: string): Options {
+export function reviewOptions(cwd: string): Options {
   return {
     cwd,
     model: REVIEW_MODEL,
+    tools: REVIEW_TOOLS,
     allowedTools: REVIEW_TOOLS,
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
@@ -294,26 +298,43 @@ function reviewOptions(cwd: string): Options {
     maxTurns: REVIEW_MAX_TURNS,
     maxBudgetUsd: REVIEW_BUDGET_USD,
     executable: 'bun',
-    env: { ...process.env, CLAUDE_CODE_EFFORT_LEVEL: REVIEW_EFFORT },
+    env: { ...baseAgentEnv(process.env, {}), CLAUDE_CODE_EFFORT_LEVEL: REVIEW_EFFORT },
     stderr: () => {},
   }
 }
 
 /**
+ * The reply a finished reviewer run gave. One that used up its own turn or budget
+ * ceiling gave none, which the parsers read as "no findings" / "refuted". Any
+ * other failure (a login, a usage limit, an API error, which can arrive under
+ * subtype 'success' with the error as its text) says nothing about the diff, so it
+ * throws and the cell stays unreviewed instead of counting as reviewed and clean.
+ */
+export function reviewReply(result: SDKResultMessage | undefined): string {
+  if (result === undefined) throw new Error('the reviewer gave no result')
+  if (result.subtype === 'success' && !result.is_error) return result.result
+  if (result.subtype === 'error_max_turns' || result.subtype === 'error_max_budget_usd') return ''
+  throw new Error(`the reviewer failed (${result.subtype})`)
+}
+
+/**
  * Production `ReviewRunner`: drive one headless reviewer/verifier via the Agent
  * SDK and return only its final result text. Runs in a fresh empty temp cwd so
- * the read-only tools have nothing of the host repo to read. Returns '' if the
- * run produced no successful result (the caller's parsers treat '' as "no
- * findings" / "refuted", never as a defect).
+ * the read-only tools have nothing of the host repo to read.
  */
 export const defaultReviewRunner: ReviewRunner = async (prompt) => {
   const cwd = await mkdtemp(join(tmpdir(), 'cospec-bench-review-'))
   try {
-    let text = ''
-    for await (const message of query({ prompt, options: reviewOptions(cwd) })) {
-      if (message.type === 'result' && message.subtype === 'success') text = message.result
+    let result: SDKResultMessage | undefined
+    try {
+      for await (const message of query({ prompt, options: reviewOptions(cwd) })) {
+        if (message.type === 'result') result = message
+      }
+    } catch (err) {
+      // The SDK also throws after an error result, which `reviewReply` sorts.
+      if (result === undefined) throw err
     }
-    return text
+    return reviewReply(result)
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }
