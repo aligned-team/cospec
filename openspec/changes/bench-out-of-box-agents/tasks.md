@@ -49,7 +49,7 @@ call.
       `apps/cli/test/unit/compile-autoload-flags.test.ts`, and verify that the
       test passes and that `git diff` shows no other change under `apps/`
 
-## 2. Other sessions and harness commit
+## 2. Other sessions, the account and harness commit
 
 - [x] 2.1 Establish what a headless cell can reach through the tools that list
       and message other agent sessions, by running one beside a throwaway
@@ -67,6 +67,17 @@ call.
       `publish.test.ts` rows for one commit, two commits and a row without one,
       and with `resume.test.ts` rows that a kept row keeps its own commit when a
       later run adds cells at another
+- [x] 2.3 Classify every tool a cell is offered by what its effect lands on,
+      from the tool's own description and schema, and deny those that act on the
+      operator's account, organization, devices or cloud in one list,
+      `ACCOUNT_ACTIONS` in `claude-cli.ts`: five whole tools, the `schedule`
+      skill, a remote sub-agent and the cloud level of `/code-review`. Refuse a
+      cell that is still offered a withheld tool as `config`. Verify with
+      `agent.test.ts` and `review.test.ts` rows that pin the whole list in the
+      argv, `claude-cli.test.ts` rows for the refusal of each withheld tool, and
+      live, without ever making a denied call, that the init event loses those
+      five names and no other, that parameter rules hold on harmless values, and
+      that a sub-agent can still be spawned and continued
 
 ## 3. Docs
 

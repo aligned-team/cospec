@@ -50,8 +50,47 @@ export const SESSION_ISOLATION = {
 }
 
 /**
+ * Shipped tools, and single values of a tool's parameters, whose effect lands on
+ * the operator's account, organization, devices or cloud. A person can see and
+ * refuse such a call; a cell runs unattended with permissions bypassed. Whatever
+ * works on the sandbox, the cell's own session, its local sub-agents or the open
+ * web stays, and so does a tool whose effect is in doubt.
+ *
+ * The effects are taken from the tools' own descriptions in 2.1.354 and were
+ * never tried. That a rule on a parameter holds under bypass, for a sub-agent's
+ * calls too, was seen with harmless values: `isolation:worktree` for `Agent`,
+ * and another skill and review level for `Skill`.
+ */
+export const ACCOUNT_ACTIONS: readonly string[] = [
+  // Upload a plugin to the account, and submit one to the organization. Both say
+  // they refuse when nobody can be asked, which no cell should put to the test.
+  'SavePlugin',
+  'PublishPlugin',
+  // Uploads ONBOARDING.md for the organization and returns a share link.
+  'ShareOnboardingGuide',
+  // Notifies the operator's desktop, and their phone through Remote Control.
+  'PushNotification',
+  // Creates, changes and runs scheduled cloud agents.
+  'RemoteTrigger',
+  // The skill for that tool. Loading it is enough to create a cloud environment
+  // on an account that has none.
+  'Skill(skill:schedule)',
+  // Starts the sub-agent in a cloud session. Local and worktree ones stay.
+  'Agent(isolation:remote)',
+  // `/code-review ultra`, a cloud review billed to the account; the level comes
+  // first or after flags. The local levels stay.
+  'Skill(args:ultra*)',
+  'Skill(args:--* ultra*)',
+]
+
+const DENIED: readonly string[] = [...SESSION_ISOLATION.permissions.deny, ...ACCOUNT_ACTIONS]
+
+/** The denied rules that name a whole tool, which Claude Code then does not offer. */
+const WITHHELD_TOOLS = DENIED.filter((rule) => !rule.includes('('))
+
+/**
  * What keeps the operator out of a run, each flag removing nothing that ships
- * but the one listing `SESSION_ISOLATION` explains.
+ * but what `SESSION_ISOLATION` and `ACCOUNT_ACTIONS` name.
  *
  * `--setting-sources` without `user` drops the account home's settings, CLAUDE.md,
  * rules, hooks, skills, commands, agents, output style and plugins, those the
@@ -73,7 +112,7 @@ export const ISOLATION_FLAGS: readonly string[] = [
   'project,local',
   '--strict-mcp-config',
   '--settings',
-  JSON.stringify(SESSION_ISOLATION),
+  JSON.stringify({ ...SESSION_ISOLATION, permissions: { deny: DENIED } }),
 ]
 
 export interface ClaudeArgs {
@@ -252,8 +291,9 @@ const INIT_LISTS = [
  * `plugin:` prefix, and the operator's own are found by name in the account home.
  * One named like something that ships is refused too, as the event cannot tell
  * them apart. The event says nothing of instructions, rules or hooks; those rest
- * on the flags alone. Of `SESSION_ISOLATION` it shows one effect, the missing
- * `ListAgents`, which proves that the settings were read and their rules applied.
+ * on the flags alone. Of the deny rules it shows those that withhold a whole
+ * tool, whose absence proves that the settings were read; a rule on a parameter
+ * leaves no trace in it.
  */
 export function isolationRefusal(
   init: ClaudeInit,
@@ -262,8 +302,9 @@ export function isolationRefusal(
   const missing = INIT_LISTS.filter((key) => !Array.isArray(init[key]))
   if (missing.length > 0) return `the init event has no ${missing.join(', ')}`
 
-  if (init.tools.includes('ListAgents')) {
-    return "the operator's other sessions are in reach: ListAgents was offered"
+  const offered = WITHHELD_TOOLS.filter((name) => init.tools.includes(name))
+  if (offered.length > 0) {
+    return `the operator's account or other sessions are in reach: ${offered.join(', ')} offered`
   }
 
   const own = definedNames(join(dirs.projectDir, '.claude'))

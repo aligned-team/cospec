@@ -18,10 +18,10 @@ from the operator's own configuration.
   `CLAUDE_CONFIG_DIR` from the invoking environment.
 - **Reviewer.** It moves to the same CLI. It keeps its read-only tool set,
   because it is the harness's measuring instrument and not a subject.
-- **What a Claude cell keeps.** The default system prompt, the full default tool
-  set, bundled skills, and the default context window, memory and shell
-  behaviour. The sandbox project's own files stay too, since they are the arm
-  under test.
+- **What a Claude cell keeps.** The default system prompt, the default tool set
+  and bundled skills apart from the few calls the next bullets name, and the
+  default context window, memory and shell behaviour. The sandbox project's own
+  files stay too, since they are the arm under test.
 - **What stays out.** The operator's settings, instructions, skills, plugins,
   hooks, account-linked connectors and MCP servers, shell startup files,
   enclosing session variables, and the judge and API keys. Update checks stay
@@ -34,13 +34,24 @@ from the operator's own configuration.
   deliver a message to one, so permission rules deny messages addressed to
   another session and withhold `ListAgents`, whose one list mixes those sessions
   with the cell's own sub-agents. Messages from other sessions into a cell are
-  refused as well. Sub-agents inside the cell keep working as they ship.
+  refused as well. Local sub-agents inside the cell keep working as they ship.
+- **The operator's account.** Claude Code also ships tools whose effect lands on
+  the operator's account, organization, devices or cloud, and a cell runs
+  unattended with permission prompts bypassed. Everything that works on the
+  sandbox, the cell's own session, its local sub-agents or the open web stays.
+  Permission rules withhold the tools that save or publish a plugin, share an
+  onboarding guide, push a notification, or manage scheduled cloud agents, and
+  deny three single uses of tools that stay: the `schedule` skill, a sub-agent
+  in a cloud session, and the `ultra` level of `/code-review`, which is a billed
+  cloud review. The rules cover tool calls only. A cell's shell can still run
+  any program signed in as the operator, `claude` included, as a person's can.
 - **What the harness still sets.** The model and its effort, the one workflow
   sentence both arms get, permission bypass, the arm's tool first on PATH, the
   30-minute limit, and a turn and budget ceiling.
 - **Proof of isolation.** The Claude driver checks what the CLI reports at start
   and refuses the cell as a `config` infrastructure failure if anything of the
-  operator's is present.
+  operator's is present or a withheld tool is still offered. A rule on a single
+  use leaves no trace there, so it rests on the rule alone.
 - **Harness commit per cell.** Each cell row records the harness commit it ran
   at, and the report header shows the commits when the report holds cells from
   more than one. Today a resumed or partly re-run report mixes them silently.

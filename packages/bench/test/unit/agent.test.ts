@@ -61,7 +61,10 @@ describe('claudeCellArgs', () => {
       '--strict-mcp-config',
       '--settings',
       '{"permissions":{"deny":["ListAgents","SendMessage(recipient_kind:name)",' +
-        '"SendMessage(recipient_kind:session)"]},"crossSessionInbound":"refuse"}',
+        '"SendMessage(recipient_kind:session)","SavePlugin","PublishPlugin",' +
+        '"ShareOnboardingGuide","PushNotification","RemoteTrigger","Skill(skill:schedule)",' +
+        '"Agent(isolation:remote)","Skill(args:ultra*)","Skill(args:--* ultra*)"]},' +
+        '"crossSessionInbound":"refuse"}',
       '--append-system-prompt',
       workflowSystemPrompt('claude'),
       '--',
