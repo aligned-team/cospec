@@ -3,9 +3,9 @@
 ## Why
 
 The stores pages say `cospec init` refuses in a project that only points to a
-store (issue #152). It installs integrations at that project's root and refuses
-only below it, or where the config cannot be read as YAML or its `store:` value
-is not a string.
+store (issue #152). With a store that resolves, it installs integrations at that
+project's root. It refuses the pointer itself only below the root, or where the
+config cannot be read as YAML or its `store:` value is not a string.
 
 ## What Changes
 
