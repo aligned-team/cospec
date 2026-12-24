@@ -402,7 +402,8 @@ and pass through read-only, never aliased to `cospec archive`.
 #### Scenario: Text is rendered from the document
 
 - **WHEN** `cospec instructions <artifact> --change <id>` succeeds on a change
-  with no referenced stores on a project-local schema
+  with no referenced stores on a project-local schema, whose metadata carries no
+  legacy `schemaVersion` key
 - **THEN** stdout is byte-identical to the wrapped binary's text answer for the
   same argv
 
@@ -482,6 +483,21 @@ and pass through read-only, never aliased to `cospec archive`.
 - **WHEN** `cospec instructions archive` runs
 - **THEN** it passes through read-only, because the wrapped
   `instructions archive` neither gates nor moves anything
+
+#### Scenario: The document's warnings are printed in text
+
+- **WHEN** `cospec instructions <artifact> --change <id>` succeeds and the
+  document carries `warnings`
+- **THEN** stdout holds one `<warning>` block per entry, after the opening tag
+  and before a skipped or unmet-dependency block, escaped as the binary escapes
+  it, and stderr carries none of them
+
+#### Scenario: cospec's read of the metadata adds no warning
+
+- **WHEN** the YAML library warns about a change's `.openspec.yaml` and
+  `cospec instructions <artifact> --change <id>` succeeds
+- **THEN** stderr carries that warning only as often as the wrapped binary's own
+  answer does
 
 ### Requirement: Relayed wrapped guidance never instructs bare openspec
 
