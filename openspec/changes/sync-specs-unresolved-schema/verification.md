@@ -16,4 +16,4 @@
 
 ## 4. Docs
 
-- [ ] 4.1 @manual (agent) read the `sync-specs` row and the `--no-validate` section of the docs site, and the sync-specs section of `docs/apply-archive.md`, against the observed output -> each states the new behaviour
+- [x] 4.1 @manual (agent) read the `sync-specs` row and the `--no-validate` section of the docs site, and the sync-specs section of `docs/apply-archive.md`, against the observed output -> each states the new behaviour; observed: read against sandboxed source runs: missing, unreadable, unparseable and `schema:`-less `.openspec.yaml` each exit 1 with the report, `--json` `fix` names no `--no-validate`, and `archive --no-validate` on schema `nowhere` printed `Specs:    +1 ~0 -0 →0 applied and verified`; all three pages state this; `mise run docs:build` completed

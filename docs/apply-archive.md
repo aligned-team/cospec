@@ -85,6 +85,10 @@ deleted and pruned paths are applied and re-read. The scratch directory is
 removed in a `finally`, so the binary's `.openspec-archive.lock` — or any
 partial write of a failed run — can only ever exist there.
 
+`sync-specs` and `archive` share `mayDeclareSpecs` (`core/rules/type-facts.ts`):
+only a cospec type without a `specs` artifact skips the merge, so an unresolved
+schema reaches revalidation and, under `archive --no-validate`, the merge.
+
 ## The project's inputs: relay, respell and transcript order
 
 `context`, `operations.<id>.guidance` and `references` come from

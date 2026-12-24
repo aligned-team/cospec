@@ -242,7 +242,10 @@ check, the on-disk verification and the spot-check. A banner on stderr says so
 before the first of them, in text and `--json` mode alike. Under the flag
 OpenSpec also skips its rebuilt-spec validation and retires no capability, so a
 `REMOVED` that empties a spec writes it empty instead of deleting it. cospec
-never prompts, so there is no confirmation to answer.
+never prompts, so there is no confirmation to answer. A change whose schema
+resolves nowhere, which revalidation would refuse, has its delta specs merged
+under the flag, as OpenSpec merges them: an unresolved schema is not a schema
+without a `specs` artifact.
 
 **Early-synced operations are not blockers**
 

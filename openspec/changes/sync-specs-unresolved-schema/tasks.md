@@ -18,7 +18,7 @@
 
 ## 3. Docs
 
-- [ ] 3.1 Update the `sync-specs` row and JSON tip in
+- [x] 3.1 Update the `sync-specs` row and JSON tip in
       `apps/docs/reference/commands.md`, the `--no-validate` section of
       `apps/docs/concepts/apply-and-archive.md` and the sync-specs section of
       `docs/apply-archive.md`; verify with `mise run docs:build`. The archive
