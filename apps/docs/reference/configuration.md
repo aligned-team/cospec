@@ -446,13 +446,11 @@ through the output streams, as Node does, so an answer printed after a prompt
 has redrawn many times (`yes | …`) always arrives, and a line whose reader has
 already gone (`… | head -0`) is dropped without stopping OpenSpec, as Node drops
 it. Its error lines (`config edit`'s editor failures, say) print uncoloured, as
-OpenSpec prints them under Node. cospec writes that file to its cache
-(`${XDG_CACHE_HOME:-~/.cache}/cospec`), or — when it cannot write there — to a
-directory of its own under the system temp directory, removed when cospec exits,
-so a read-only cache never stops a prompt. The preload every OpenSpec call runs
-behind, which lists directories in Node's order (see
+OpenSpec prints them under Node. cospec writes that file to
+[its cache directory](#the-cache-directory). The preload every OpenSpec call
+runs behind, which lists directories in Node's order (see
 [How it relates to OpenSpec](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec)),
-is written beside it the same way.
+is written beside it.
 
 `--scope` is a parent-level option (not `--store` — OpenSpec config is
 machine-global, so `cospec config` never resolves a root or threads
@@ -568,6 +566,40 @@ there, and Bun runs the project's `bunfig.toml` `preload` before any launcher
 code runs (and, for `bun path/to/cospec.js`, loads the project's `.env` too,
 which the launcher hands on to the binary). Install the standalone binary, or
 run the launcher under Node, to avoid it.
+
+### The cache directory
+
+cospec writes the files OpenSpec runs from into
+`${XDG_CACHE_HOME:-~/.cache}/cospec`. A relative `XDG_CACHE_HOME` is read from
+the directory you run cospec in. The directory holds:
+
+- the embedded copy of OpenSpec, in an `openspec-<version>-<hash>/` folder. Only
+  a standalone binary writes it, and only when no
+  [project install](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec)
+  is found;
+- the small preload files OpenSpec runs behind;
+- the empty `bunfig.toml` replacement named above.
+
+cospec checks each file's content before it uses it. A file that is already
+right is not written again, so a read-only cache with a good copy is used as it
+is.
+
+When a file cannot be written there, cospec writes it to a private directory
+under the system temp directory (`TMPDIR`) instead. That directory has a fresh
+name for every process (mode `0700` on macOS and Linux) and is removed when
+cospec exits, so each such run writes its files again. A run that is killed
+leaves the directory behind. Commands otherwise behave as they do with a
+writable cache, and nothing is printed about the change.
+
+When the temp directory cannot be written either, the command exits `1` with one
+line that names both paths and both errors:
+
+```
+cospec: cannot write the files OpenSpec runs from: the cache directory <path> failed (<error>) and so did the temporary directory <path> (<error>). Set XDG_CACHE_HOME to a directory you can write to.
+```
+
+Set `XDG_CACHE_HOME` to a directory you can write to. A command that reports a
+file error under `--json` carries the same line as its `message`.
 
 ## The managed-file protocol
 

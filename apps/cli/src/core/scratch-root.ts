@@ -20,7 +20,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -34,10 +33,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import { relayedReason } from './archive-output.ts'
+import { makeWrappedScratchDir } from './openspec.ts'
 import { realPathByName } from './real-path.ts'
 import { assertDiscoveredSpecFile } from './spec-paths.ts'
 
@@ -375,7 +374,7 @@ export async function syncThroughScratch(
     )
 
   const realBefore = fingerprint(realSpecs, linked)
-  const scratch = mkdtempSync(join(tmpdir(), 'cospec-sync-'))
+  const scratch = makeWrappedScratchDir('cospec-sync-')
   try {
     const scratchOpenspec = join(scratch, 'openspec')
     mkdirSync(join(scratchOpenspec, 'changes/archive'), { recursive: true })

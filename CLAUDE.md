@@ -368,7 +368,12 @@ invocation directory that chooses what cospec runs is a project's own
 embedded copy by design (docs/architecture.md owns the order). Starting the npm
 launcher under Bun (`bun path/to/cospec.js`) is a residual no cospec code can
 close. Never scrub `process.env` after startup instead. See
-docs/architecture.md.
+docs/architecture.md. Every file cospec writes for the wrapped runtime goes
+through `withExtractionRoot` and `writeExtracted` (`core/extraction-root.ts`),
+whose temp-dir root is private (mode 0700, a fresh name per process, removed at
+exit); add no second writer or fallback. A temp directory a wrapped call works
+in comes from `makeWrappedScratchDir` (`core/openspec.ts`), which writes those
+files first.
 
 **A git spawn that reads a named project strips the hook's repository
 variables** — cospec runs inside hk hooks, which export `GIT_DIR`,

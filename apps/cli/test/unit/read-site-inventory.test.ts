@@ -56,6 +56,8 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
     'reached only through `core/change.ts`, for change metadata and schema loading that no update, init or doctor path calls (`userSchemasDir`, which `resolveSchema` uses, is a path)',
   'apps/cli/src/core/git-hooks.ts':
     'doctor’s `gate-hooks` probe: the executable bit of a git hook, a file git owns and generation never writes',
+  'apps/cli/src/core/extraction-root.ts':
+    'the wrapped binary: reads back the files cospec itself writes to its cache or its private temp folder, never a project file',
   'apps/cli/src/core/init-language.ts':
     '`init --language`: whether `openspec/config.yaml` can be written, PR 6’s refusal (design D7 keeps it), never a read of a managed file’s content',
   'apps/cli/src/core/installation.ts':
@@ -63,9 +65,7 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   'apps/cli/src/core/interactive.ts':
     'reads the terminal (`readSync` of the standard input) for a prompt’s answer, never a file',
   'apps/cli/src/core/openspec-embedded.ts':
-    'the wrapped binary: cospec’s own cache of the embedded OpenSpec package, never a project file',
-  'apps/cli/src/core/preload-file.ts':
-    'the wrapped binary: cospec’s own preload files in its cache, never a project file',
+    'the wrapped binary: reads the OpenSpec bundle embedded in cospec, never a project file',
   'apps/cli/src/core/root.ts':
     'root selection: the binary’s own resolver ported byte for byte (`RawSelectionError` relays its message), over the invocation directory, the pointer file and the global config, never a managed file',
   'apps/cli/src/canon/yaml.ts': "cospec's own embedded canon, never a project file",

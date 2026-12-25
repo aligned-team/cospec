@@ -9,8 +9,7 @@
 // wiring (WI-1); command-specific argv (item names, `--type`, …) is the
 // caller's job — this helper only owns the global-flag threading + relay.
 
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
@@ -18,6 +17,7 @@ import { isUpstreamStorePathRefusal } from './command-table.ts'
 import { EXIT } from './exit.ts'
 import { forwardCall, isParseRejection, relayStorePathRefusal } from './forward-relay.ts'
 import {
+  makeWrappedScratchDir,
   type OpenspecResult,
   passthroughOpenspec,
   type RunExpectation,
@@ -166,7 +166,7 @@ async function binaryParseRefusal(
   opts: PassthroughCommandOptions,
   threaded: readonly string[],
 ): Promise<OpenspecResult | undefined> {
-  const scratch = mkdtempSync(join(tmpdir(), 'cospec-parse-'))
+  const scratch = makeWrappedScratchDir('cospec-parse-')
   try {
     const result = await runOpenspec(threadedArgv(opts.command, threaded, opts.args), {
       cwd: scratch,

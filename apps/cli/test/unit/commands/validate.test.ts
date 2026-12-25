@@ -12,6 +12,7 @@ import {
   TARGET_INVALID_HEAD,
   TARGET_INVALID_LINE,
 } from '../../../src/commands/validate.ts'
+import { ExtractionRootError } from '../../../src/core/extraction-root.ts'
 import { rootSelectionDocument } from '../../../src/core/root.ts'
 import type { Issue } from '../../../src/core/rules/issue.ts'
 import { ctx, makeRepo, runCmd } from './helpers.ts'
@@ -376,6 +377,18 @@ describe('a change whose validation throws (verification 16.3)', () => {
 
   test('anything that is not an errno failure propagates', () => {
     const error = new Error('boom')
+    expect(() => erroredChange('/r', 'c1', error)).toThrow(error)
+  })
+
+  test("an ExtractionRootError propagates: it has an errno code but is no change's failure", () => {
+    const temp = Object.assign(new Error("ENOENT: no such file or directory, mkdtemp '/t/x'"), {
+      code: 'ENOENT',
+      syscall: 'mkdtemp',
+    })
+    const error = new ExtractionRootError(
+      { path: '/c/cospec', reason: 'EACCES' },
+      { path: '/t', error: temp },
+    )
     expect(() => erroredChange('/r', 'c1', error)).toThrow(error)
   })
 })

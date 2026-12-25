@@ -47,6 +47,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { CommandContext } from '../cli.ts'
 import { commandRow } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
+import { cacheRoot } from '../core/extraction-root.ts'
 import {
   forwardCall,
   isOptionToken,
@@ -59,7 +60,7 @@ import {
 } from '../core/forward-relay.ts'
 import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
-import { cacheRoot, extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
+import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
   assertOpenspecVersion,
   type OpenspecResult,
