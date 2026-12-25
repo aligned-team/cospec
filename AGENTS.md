@@ -795,6 +795,20 @@ version OpenSpec 1.17.0 names, so the vendored bundle takes it. On an OpenSpec
 pin bump, drop the entry or re-check it, then `mise run vendor:openspec`;
 `test/unit/bundled-modules.test.ts` holds the version.
 
+**The embedded copy** — the compiled binary carries OpenSpec's CLI bundle and
+every file of its built-in `schemas/`. `mise run vendor:openspec` generates each
+of its files from one list, and `vendor:openspec:check` compares every file on
+that list, so a new generated file goes on it. Only `core/openspec-embedded.ts`
+knows the embedded copy and its layout. cospec's own code reads a schema through
+`findSchema`, `packageSchema` or `hasPackageSchema` (`core/change-metadata.ts`),
+never through a package path. The embedded texts are read from memory, so a
+native read writes nothing; only a name in another case extracts, to ask the
+volume. A lookup added there answers as the file system would for the extracted
+copy, never by string equality alone. An extracted schema file keeps its owner
+write bit, since `schema fork` copies its mode. `openspecBin`
+(`core/openspec.ts`) is the one path to the binary. A handover, which does not
+go through `spawnOpenspec`, calls `assertOpenspecVersion` first.
+
 **Tests** — every command change lands with a contract or integration test.
 Contract tests run the real pinned binary; a false archive PASS is a release
 blocker. The oracle (`test/contract/support/upstream-oracle.ts`) and

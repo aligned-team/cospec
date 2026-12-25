@@ -201,7 +201,7 @@ export function resolveOpenspec(): OpenspecResolution {
  * bundle is extracted under the extraction root (`extraction-root.ts`) and run
  * via the compiled binary's own bun runtime.
  */
-function openspecBin(): string {
+export function openspecBin(): string {
   const resolved = resolveOpenspec()
   return resolved.source === 'project'
     ? join(resolved.packageDir, 'bin', 'openspec.js')

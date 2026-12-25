@@ -1,6 +1,6 @@
-// Where cospec writes the files the wrapped runtime reads: the embedded OpenSpec
-// bundle (`openspec-embedded.ts`), the preloads and the empty bunfig
-// (`preload-file.ts`). They go to cospec's cache. When the file system refuses them
+// Where cospec writes the files the wrapped runtime reads: the embedded OpenSpec's
+// bundle and built-in schemas (`openspec-embedded.ts`), the preloads and the empty
+// bunfig (`preload-file.ts`). They go to cospec's cache. When the file system refuses them
 // there, they go to a directory of this process's own under the temp dir. A new
 // file of this kind takes its directory from `withExtractionRoot` and is written
 // with `writeExtracted`, so it has the same fallback and the same check.
@@ -12,10 +12,11 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { errnoMessage } from './errno.ts'
 
@@ -43,13 +44,20 @@ function bytesAt(path: string): Buffer | undefined {
 /**
  * Makes `path` hold `bytes`. A file that already does is left alone and nothing is
  * written, so a read-only cache with a good copy is used as it is. Otherwise the
- * bytes are staged beside it and renamed into place, so no other cospec sees a
- * partial file, then read back.
+ * bytes are staged in `stageDir` and renamed into place, so no other cospec sees a
+ * partial file, then read back. `stageDir` is the target's folder or one above it.
+ * With `ownerWritable`, a file without the owner write bit is written again too.
  */
-export function writeExtracted(path: string, bytes: Uint8Array): void {
-  if (bytesAt(path)?.equals(bytes) === true) return
+export function writeExtracted(
+  path: string,
+  bytes: Uint8Array,
+  stageDir = dirname(path),
+  ownerWritable = false,
+): void {
+  if (bytesAt(path)?.equals(bytes) === true)
+    if (!ownerWritable || (statSync(path).mode & 0o200) !== 0) return
   mkdirSync(dirname(path), { recursive: true })
-  const staged = `${path}.${process.pid}.${Date.now()}.tmp`
+  const staged = join(stageDir, `${basename(path)}.${process.pid}.${Date.now()}.tmp`)
   try {
     writeFileSync(staged, bytes)
     renameSync(staged, path)
@@ -110,8 +118,13 @@ function privateRoot(temp: string): string {
  * refuses the cache for any reason. Everything one `write` lays out ends up under
  * one root. An errno failure from `write` means the root cannot be used, so `write`
  * must read nothing outside it that can fail that way. Any other error propagates.
+ * When neither place takes `write`, `lastResort` is run against the cache: it asks
+ * less of the files already there.
  */
-export function withExtractionRoot<T>(write: (root: string) => T): T {
+export function withExtractionRoot<T>(
+  write: (root: string) => T,
+  lastResort?: (cache: string) => T,
+): T {
   const cache = cacheRoot()
   let reason: string
   try {
@@ -126,6 +139,12 @@ export function withExtractionRoot<T>(write: (root: string) => T): T {
     return write(privateRoot(temp))
   } catch (error) {
     if (errnoMessage(error) === undefined) throw error
+    if (lastResort !== undefined)
+      try {
+        return lastResort(cache)
+      } catch (again) {
+        if (errnoMessage(again) === undefined) throw again
+      }
     const path = privateDirs.get(temp) ?? temp
     throw new ExtractionRootError({ path: cache, reason }, { path, error })
   }

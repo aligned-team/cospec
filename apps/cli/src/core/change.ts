@@ -2,6 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'no
 import { basename, join, resolve } from 'node:path'
 
 import {
+  hasPackageSchema,
   LEGACY_SCHEMA_VERSION_KEY,
   loadSchema,
   type MetadataReadOptions,
@@ -11,7 +12,7 @@ import {
   userSchemasDir,
 } from './change-metadata.ts'
 import { artifactOutputExists, resolveArtifactOutputs } from './glob.ts'
-import { openspecPackageDir, printOwnStderrLineOnce } from './openspec.ts'
+import { printOwnStderrLineOnce } from './openspec.ts'
 import { couldNotParseWarning, readConfigFile } from './project-config-read.ts'
 
 /**
@@ -309,13 +310,8 @@ export function resolveSchema(cwd: string, name: string): SchemaResolution {
   const userSchema = join(userSchemasDir(), name, 'schema.yaml')
   if (existsSync(userSchema)) return { name, kind: 'legacy', isCospecType: false, source: 'user' }
 
-  try {
-    const packageSchema = join(openspecPackageDir(), 'schemas', name, 'schema.yaml')
-    if (existsSync(packageSchema))
-      return { name, kind: 'legacy', isCospecType: false, source: 'package' }
-  } catch {
-    // package resolution failure falls through to unknown
-  }
+  if (hasPackageSchema(name))
+    return { name, kind: 'legacy', isCospecType: false, source: 'package' }
 
   return { name, kind: 'unknown', isCospecType: false }
 }

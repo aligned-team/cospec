@@ -60,12 +60,11 @@ import {
 } from '../core/forward-relay.ts'
 import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
-import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
   assertOpenspecVersion,
+  openspecBin,
   type OpenspecResult,
   passthroughOpenspec,
-  resolveOpenspec,
   type RunExpectation,
   threadedArgv,
   type WrappedCall,
@@ -355,20 +354,6 @@ function isRefusal(stderr: string): boolean {
   return stderr.split('\n').some((line) => line.startsWith('Error: '))
 }
 
-/**
- * Resolve the wrapped binary the way `core/openspec.ts`'s private
- * `openspecBin()` does, reusing only its exported primitives. The
- * `assertOpenspecVersion()` call is the version assertion every wrapped call
- * owes before the handover child takes the terminal — same as `workset open`.
- */
-function resolveHandoverBin(): string {
-  assertOpenspecVersion()
-  const resolved = resolveOpenspec()
-  return resolved.source === 'project'
-    ? join(resolved.packageDir, 'bin', 'openspec.js')
-    : extractEmbeddedOpenspec(resolved.version)
-}
-
 /** What a `config` handover leaf reads from the terminal it may hand over. */
 export interface ConfigTerminal {
   /** `config profile`'s own interactivity test: its stdout is a TTY. */
@@ -607,7 +592,9 @@ export async function runHandover(
   }
   if (call.sub === 'reset' && !(terminal.stdinIsTTY ?? process.stdin.isTTY === true))
     return resetPiped(ctx, call, terminal.input?.() ?? Bun.stdin.stream())
-  const bin = resolveHandoverBin()
+  // The version assertion every wrapped call owes, made before the child takes the terminal.
+  assertOpenspecVersion()
+  const bin = openspecBin()
   const start = (cwd: string, env: Record<string, string>) =>
     Bun.spawn(preloadedArgv(bin, call.argv), {
       cwd,

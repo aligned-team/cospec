@@ -573,8 +573,9 @@ cospec writes the files OpenSpec runs from into
 `${XDG_CACHE_HOME:-~/.cache}/cospec`. A relative `XDG_CACHE_HOME` is read from
 the directory you run cospec in. The directory holds:
 
-- the embedded copy of OpenSpec, in an `openspec-<version>-<hash>/` folder. Only
-  a standalone binary writes it, and only when no
+- the embedded copy of OpenSpec and its built-in schema files, in an
+  `openspec-<version>-<hash>/` folder. Only a standalone binary writes it, and
+  only when no
   [project install](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec)
   is found;
 - the small preload files OpenSpec runs behind;
@@ -582,14 +583,22 @@ the directory you run cospec in. The directory holds:
 
 cospec checks each file's content before it uses it. A file that is already
 right is not written again, so a read-only cache with a good copy is used as it
-is.
+is. A built-in schema file without owner write permission is written again,
+because `cospec schema fork` copies each file's permissions. In a read-only
+folder that means the private directory below. With no usable temp directory,
+cospec uses the read-only copy, and `schema fork` of a built-in schema then
+fails.
 
 When a file cannot be written there, cospec writes it to a private directory
 under the system temp directory (`TMPDIR`) instead. That directory has a fresh
 name for every process (mode `0700` on macOS and Linux) and is removed when
 cospec exits, so each such run writes its files again. A run that is killed
 leaves the directory behind. Commands otherwise behave as they do with a
-writable cache, and nothing is printed about the change.
+writable cache, and nothing is printed about the change. One difference shows
+with the standalone binary's embedded copy: the paths that `cospec schema which`
+and `cospec templates` print for a built-in schema are in that private
+directory, so they are gone once the command ends. `cospec schema fork` and
+`cospec instructions` are done with the files before then.
 
 When the temp directory cannot be written either, the command exits `1` with one
 line that names both paths and both errors:

@@ -307,6 +307,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/support-test-scope-dispatch.test.ts': {
     none: 'registry paths it resolves to compare',
   },
+  'test/unit/vendored-schemas.test.ts': { reads: ['apps/cli/src/vendor/openspec-schemas.json'] },
 }
 
 function resolveImport(from: string, specifier: string): string | undefined {

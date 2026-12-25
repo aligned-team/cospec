@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Regenerate (or drift-check) the vendored, self-contained bundle of the pinned
-# `@fission-ai/openspec` CLI that the compiled cospec binary embeds
+# Regenerate (or drift-check) everything the compiled cospec binary carries of the pinned
+# `@fission-ai/openspec`: the vendored, self-contained bundle of its CLI
 # (apps/cli/src/vendor/openspec.bundle.js.tpl — the `.tpl` suffix keeps it an
 # opaque asset, never resolved as a JS module by tsc/oxlint), plus the
 # THIRD-PARTY-LICENSES.md that reproduces the bundled packages' MIT/ISC notices
@@ -10,10 +10,13 @@
 # so the redistributed openspec code carries its required copyright/permission
 # notice).
 #
+# The binary also embeds openspec's built-in `schemas/`, as one JSON document
+# (apps/cli/src/vendor/openspec-schemas.json, written by openspec-schemas.ts beside this
+# script).
+#
 # It also regenerates the released-output fingerprint table the leftover cleanup judges
 # "unedited release output" by (apps/cli/src/harness/released-fingerprints.ts — the pinned
-# openspec's own arrays, vendored verbatim by released-fingerprints.ts beside this script),
-# and drift-checks it byte for byte.
+# openspec's own arrays, vendored verbatim by released-fingerprints.ts beside this script).
 #
 # The bundle is one platform-independent JS file produced with
 # `bun build --target=bun --minify` from the pinned openspec's bin entry (via
@@ -25,14 +28,13 @@
 # committed rather than built on the fly.
 #
 # Usage:
-#   scripts/mise-tasks/vendor/openspec            regenerate the vendored bundle
-#   scripts/mise-tasks/vendor/openspec --check    fail if the committed bundle, notices
-#                                                  or released-output table drift from a
+#   scripts/mise-tasks/vendor/openspec            regenerate every generated file
+#   scripts/mise-tasks/vendor/openspec --check    fail if any committed one drifts from a
 #                                                  fresh build
 #
-# The bundle is byte-deterministic for a given openspec version + bun version;
-# the `--check` mode rebuilds to a temp file and diffs, mirroring
-# `generate:check` for canon-composed managed files.
+# Every file is byte-deterministic for a given openspec version + bun version. Both modes
+# build into a temp dir; `--check` then compares, mirroring `generate:check` for
+# canon-composed managed files.
 
 set -euo pipefail
 
@@ -43,6 +45,8 @@ if [[ "${1:-}" == "--check" ]]; then CHECK=1; fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CLI_DIR="${ROOT}/apps/cli"
 OUT="${CLI_DIR}/src/vendor/openspec.bundle.js.tpl"
+SCHEMAS="${CLI_DIR}/src/vendor/openspec-schemas.json"
+SCHEMAS_GEN="${ROOT}/scripts/mise-tasks/vendor/openspec-schemas.ts"
 NOTICES="${CLI_DIR}/THIRD-PARTY-LICENSES.md"
 NOTICES_GEN="${ROOT}/scripts/mise-tasks/vendor/third-party-notices.ts"
 TABLE="${CLI_DIR}/src/harness/released-fingerprints.ts"
@@ -65,39 +69,44 @@ fi
 # openspec-build.ts). A lookup the bundle still makes at run time fails the build.
 BUNDLE_GEN="${ROOT}/scripts/mise-tasks/vendor/openspec-bundle.ts"
 
-build() {
-  local dest="$1"
-  bun run "${BUNDLE_GEN}" "${BIN_ENTRY}" "${dest}"
+# The committed files this task generates, and what a drift in each one means. `generate` writes
+# each of them under its own name into a temp dir. `--check` then compares every entry, and the
+# write mode copies every entry.
+FILES=("${OUT}" "${SCHEMAS}" "${NOTICES}" "${TABLE}")
+DRIFTS=(
+  "committed bundle drifts from a fresh build of the pinned openspec."
+  "committed openspec-schemas.json drifts from the pinned openspec's schemas/."
+  "committed THIRD-PARTY-LICENSES.md drifts from the bundled deps."
+  "committed released-fingerprints.ts drifts from the pinned openspec's table."
+)
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+generate() {
+  bun run "${BUNDLE_GEN}" "${BIN_ENTRY}" "${TMP}/${OUT##*/}"
+  bun run "${SCHEMAS_GEN}" "${PKG_DIR}" "${TMP}/${SCHEMAS##*/}"
+  bun run "${NOTICES_GEN}" > "${TMP}/${NOTICES##*/}"
+  bun run "${TABLE_GEN}" "${TMP}/${TABLE##*/}"
 }
 
+generate
+
+for i in "${!FILES[@]}"; do
+  file="${FILES[$i]}"
+  if [[ "${CHECK}" == 1 ]]; then
+    if ! cmp -s "${TMP}/${file##*/}" "${file}"; then
+      echo "vendor:openspec: ${DRIFTS[$i]}" >&2
+      echo "Run 'mise run vendor:openspec' and commit the result." >&2
+      exit 1
+    fi
+  else
+    mkdir -p "$(dirname "${file}")"
+    cp "${TMP}/${file##*/}" "${file}"
+    echo "vendor:openspec: wrote ${file} ($(wc -c < "${file}" | tr -d ' ') bytes)"
+  fi
+done
+
 if [[ "${CHECK}" == 1 ]]; then
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "${TMP}"' EXIT
-  build "${TMP}/openspec.bundle.js"
-  if ! cmp -s "${TMP}/openspec.bundle.js" "${OUT}"; then
-    echo "vendor:openspec: committed bundle drifts from a fresh build of the pinned openspec." >&2
-    echo "Run 'mise run vendor:openspec' and commit the result." >&2
-    exit 1
-  fi
-  bun run "${NOTICES_GEN}" > "${TMP}/THIRD-PARTY-LICENSES.md"
-  if ! cmp -s "${TMP}/THIRD-PARTY-LICENSES.md" "${NOTICES}"; then
-    echo "vendor:openspec: committed THIRD-PARTY-LICENSES.md drifts from the bundled deps." >&2
-    echo "Run 'mise run vendor:openspec' and commit the result." >&2
-    exit 1
-  fi
-  bun run "${TABLE_GEN}" "${TMP}/released-fingerprints.ts"
-  if ! cmp -s "${TMP}/released-fingerprints.ts" "${TABLE}"; then
-    echo "vendor:openspec: committed released-fingerprints.ts drifts from the pinned openspec's table." >&2
-    echo "Run 'mise run vendor:openspec' and commit the result." >&2
-    exit 1
-  fi
-  echo "vendor:openspec: bundle, third-party notices and released-output table up to date."
-else
-  mkdir -p "$(dirname "${OUT}")"
-  build "${OUT}"
-  bun run "${NOTICES_GEN}" > "${NOTICES}"
-  bun run "${TABLE_GEN}" "${TABLE}"
-  echo "vendor:openspec: wrote ${OUT} ($(wc -c < "${OUT}" | tr -d ' ') bytes)"
-  echo "vendor:openspec: wrote ${NOTICES} ($(grep -c '^## ' "${NOTICES}") packages)"
-  echo "vendor:openspec: wrote ${TABLE} ($(wc -l < "${TABLE}" | tr -d ' ') lines)"
+  echo "vendor:openspec: bundle, schemas, third-party notices and released-output table up to date."
 fi

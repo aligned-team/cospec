@@ -19,7 +19,8 @@ import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:pat
 import { parse as parseYaml } from 'yaml'
 
 import { sanitizeInline } from './inline-text.ts'
-import { openspecPackageDir } from './openspec.ts'
+import { embeddedSchemaNames, embeddedSchemaText } from './openspec-embedded.ts'
+import { PINNED_OPENSPEC_VERSION, resolveOpenspec } from './openspec.ts'
 import { realPathByName } from './real-path.ts'
 import { respellRemedies } from './remedies.ts'
 
@@ -376,16 +377,12 @@ export function userSchemasDir(
 }
 
 /**
- * The pinned package's built-in schemas. A package that cannot be located has
- * none to list, as `core/change.ts`'s `resolveSchema` treats it — and it never
- * holds a cospec type.
+ * The installed package's `schemas/`. Undefined when cospec runs the embedded
+ * copy, whose built-in schemas are read from the texts cospec carries.
  */
-function packageSchemasDir(): string | undefined {
-  try {
-    return join(openspecPackageDir(), 'schemas')
-  } catch {
-    return undefined
-  }
+function installedSchemasDir(): string | undefined {
+  const resolved = resolveOpenspec()
+  return resolved.source === 'project' ? join(resolved.packageDir, 'schemas') : undefined
 }
 
 /** openspec's `isOwnedTransientSchemaDir`. */
@@ -412,12 +409,9 @@ function isSchemaDir(parent: string, entry: Dirent): boolean {
 
 /** openspec's `listSchemas(projectRoot)`: package, user and project schema names, sorted. */
 export function listSchemas(projectRoot: string): string[] {
-  const names = new Set<string>()
-  for (const dir of [
-    packageSchemasDir(),
-    userSchemasDir(),
-    join(projectRoot, 'openspec', 'schemas'),
-  ]) {
+  const installed = installedSchemasDir()
+  const names = new Set<string>(installed === undefined ? embeddedSchemaNames() : [])
+  for (const dir of [installed, userSchemasDir(), join(projectRoot, 'openspec', 'schemas')]) {
     if (dir === undefined || !existsSync(dir)) continue
     for (const entry of readdirSync(dir, { withFileTypes: true }))
       if (isSchemaDir(dir, entry) && existsSync(join(dir, entry.name, 'schema.yaml')))
@@ -453,8 +447,45 @@ function schemaCandidateDir(schemasDir: string, name: string): string | undefine
   }
 }
 
+/** A schema's `schema.yaml`: the path a message names, and its text. */
+export interface SchemaFile {
+  path: string
+  read(): string
+}
+
+function schemaFileIn(dir: string): SchemaFile {
+  const path = join(dir, 'schema.yaml')
+  return { path, read: () => readFileSync(path, 'utf8') }
+}
+
+/**
+ * The built-in schema `name`. The embedded texts are the bytes the extracted
+ * copy holds, and reading them extracts nothing, so a command that asks the
+ * binary nothing still works where no cache or temp directory is usable.
+ */
+export function packageSchema(name: string): SchemaFile | undefined {
+  const installed = installedSchemasDir()
+  if (installed !== undefined) {
+    const dir = schemaCandidateDir(installed, name)
+    return dir === undefined ? undefined : schemaFileIn(dir)
+  }
+  const text = embeddedSchemaText(name, PINNED_OPENSPEC_VERSION)
+  return text === undefined ? undefined : { path: `${name}/schema.yaml`, read: () => text }
+}
+
+/**
+ * Whether `resolveSchema` finds `name` in the package tier. An installed copy is
+ * asked for the file alone, as this tier always was: the test that it stays in its
+ * folder belongs to `findSchema`.
+ */
+export function hasPackageSchema(name: string): boolean {
+  const installed = installedSchemasDir()
+  if (installed !== undefined) return existsSync(join(installed, name, 'schema.yaml'))
+  return packageSchema(name) !== undefined
+}
+
 /** openspec's `getSchemaDir(name, projectRoot)`: project, then user, then package. */
-export function schemaDir(name: string, projectRoot: string): string | undefined {
+export function findSchema(name: string, projectRoot: string): SchemaFile | undefined {
   if (
     name.length === 0 ||
     name === '.' ||
@@ -465,16 +496,11 @@ export function schemaDir(name: string, projectRoot: string): string | undefined
     win32.isAbsolute(name)
   )
     return undefined
-  for (const schemas of [
-    join(projectRoot, 'openspec', 'schemas'),
-    userSchemasDir(),
-    packageSchemasDir(),
-  ]) {
-    if (schemas === undefined) continue
+  for (const schemas of [join(projectRoot, 'openspec', 'schemas'), userSchemasDir()]) {
     const dir = schemaCandidateDir(schemas, name)
-    if (dir !== undefined) return dir
+    if (dir !== undefined) return schemaFileIn(dir)
   }
-  return undefined
+  return packageSchema(name)
 }
 
 /** One artifact of a schema `loadSchema` has validated. */
@@ -517,15 +543,15 @@ export function trackedTasksGenerates(name: string, projectRoot: string): string
 
 function loadSchemaRecord(name: string, projectRoot: string): Record<string, unknown> {
   const normalized = name.replace(/\.ya?ml$/, '')
-  const dir = schemaDir(normalized, projectRoot)
-  if (dir === undefined)
+  const found = findSchema(normalized, projectRoot)
+  if (found === undefined)
     throw new Error(
       `Schema '${normalized}' not found. Available schemas: ${listSchemas(projectRoot).join(', ')}`,
     )
-  const path = join(dir, 'schema.yaml')
+  const { path } = found
   let content: string
   try {
-    content = readFileSync(path, 'utf8')
+    content = found.read()
   } catch (err) {
     throw new Error(`Failed to read schema at '${path}': ${errorMessage(err)}`, { cause: err })
   }

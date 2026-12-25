@@ -102,6 +102,16 @@ describe('writeExtracted', () => {
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs])
   })
 
+  test.skipIf(!CAN_LOCK)('asked for the owner write bit, a read-only file is written again', () => {
+    const path = join(folder(), 'file')
+    writeFileSync(path, BYTES, { mode: 0o444 })
+    writeExtracted(path, BYTES)
+    expect(statSync(path).mode & 0o200).toBe(0)
+    writeExtracted(path, BYTES, dirname(path), true)
+    expect(statSync(path).mode & 0o200).toBe(0o200)
+    expect(readFileSync(path)).toEqual(BYTES)
+  })
+
   test('a file that holds other bytes is replaced', () => {
     const path = join(folder(), 'file')
     writeFileSync(path, 'stale bytes')
@@ -115,6 +125,25 @@ describe('writeExtracted', () => {
     chmodSync(path, 0o000)
     writeExtracted(path, BYTES)
     expect(readFileSync(path)).toEqual(BYTES)
+  })
+
+  test('with a staging folder, the file is staged there and renamed into its own', () => {
+    const dir = folder()
+    const path = join(dir, 'a', 'b', 'file')
+    writeExtracted(path, BYTES, dir)
+    expect(readFileSync(path)).toEqual(BYTES)
+    expect(readdirSync(dirname(path))).toEqual(['file'])
+    expect(readdirSync(dir)).toEqual(['a'])
+  })
+
+  // A killed or failed write must leave nothing in a folder that is copied whole.
+  test('a write that fails in the staging folder leaves the target’s folder empty', () => {
+    const dir = folder()
+    const path = join(dir, 'target', 'file')
+    expect(thrownBy(() => writeExtracted(path, BYTES, join(dir, 'missing')))).toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(readdirSync(dirname(path))).toEqual([])
   })
 
   test('a failed rename throws the errno and removes the staged file', () => {
@@ -204,6 +233,28 @@ describe('withExtractionRoot', () => {
         `(${enospc(join(private_, 'file')).message}). ` +
         'Set XDG_CACHE_HOME to a directory you can write to.',
     )
+  })
+
+  /** A `write` that fails with a full disk in both places. */
+  const full = (root: string): never => {
+    throw enospc(join(root, 'file'))
+  }
+
+  test('when both places fail, the last resort is given the cache', () => {
+    expect(withExtractionRoot(full, (cache) => cache)).toBe(cacheRoot())
+  })
+
+  test('a last resort that fails too leaves the one line for both places', () => {
+    const error = thrownBy(() => withExtractionRoot(full, full))
+    expect(error).toBeInstanceOf(ExtractionRootError)
+  })
+
+  test('an error that is not an errno failure from the last resort propagates', () => {
+    const bug = new Error('a bug')
+    const lastResort = (): never => {
+      throw bug
+    }
+    expect(thrownBy(() => withExtractionRoot(full, lastResort))).toBe(bug)
   })
 
   test('an error that is not an errno failure from the private root propagates', () => {

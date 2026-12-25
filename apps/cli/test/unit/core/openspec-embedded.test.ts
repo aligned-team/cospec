@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -9,14 +10,36 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import { withExtractionRoot } from '../../../src/core/extraction-root.ts'
 import {
+  type EmbeddedFile,
+  embeddedFiles,
+  embeddedSchemaNames,
+  embeddedSchemaText,
   extractEmbeddedOpenspec,
   extractEmbeddedOpenspecInto,
+  versionFolderName,
 } from '../../../src/core/openspec-embedded.ts'
 import { PINNED_OPENSPEC_VERSION } from '../../../src/core/openspec.ts'
+import { hashTree, openspecBinPath } from '../../fixtures/support.ts'
+
+/** Whether a mode can stop a write here: not for root, not on Windows. */
+const CAN_LOCK = process.platform !== 'win32' && process.getuid?.() !== 0
+
+/** The installed package's built-in schemas: what the embedded copy must hold. */
+const PACKAGE_SCHEMAS = join(dirname(dirname(openspecBinPath())), 'schemas')
+
+/** The version folder of an extracted bundle: `<version folder>/cli/vendor/bin/openspec.js`. */
+const versionFolder = (binPath: string): string => dirname(dirname(dirname(dirname(binPath))))
+
+/** Sets the mode of `dir` and every directory under it. */
+function chmodDirs(dir: string, mode: number): void {
+  chmodSync(dir, mode)
+  for (const entry of readdirSync(dir, { withFileTypes: true }))
+    if (entry.isDirectory()) chmodDirs(join(dir, entry.name), mode)
+}
 
 describe('extractEmbeddedOpenspec (memoized entry)', () => {
   // The module memoizes the extracted path per process, so this whole block
@@ -38,9 +61,9 @@ describe('extractEmbeddedOpenspec (memoized entry)', () => {
   test('extracts into a content-addressed, version-scoped layout with a synthesized manifest', () => {
     const binPath = extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
 
-    // <cache>/cospec/openspec-<version>-<hash>/vendor/bin/openspec.js
-    const verDir = dirname(dirname(dirname(binPath)))
-    expect(binPath).toBe(join(verDir, 'vendor', 'bin', 'openspec.js'))
+    // <cache>/cospec/openspec-<version>-<hash>/cli/vendor/bin/openspec.js
+    const verDir = versionFolder(binPath)
+    expect(binPath).toBe(join(verDir, 'cli', 'vendor', 'bin', 'openspec.js'))
     expect(verDir).toMatch(
       new RegExp(
         `${cache}/cospec/openspec-${PINNED_OPENSPEC_VERSION.replace(/\./g, '\\.')}-[0-9a-f]{16}$`,
@@ -51,7 +74,7 @@ describe('extractEmbeddedOpenspec (memoized entry)', () => {
 
     // The synthesized manifest is 2 levels up from the bundle (openspec's
     // `getInstallDir` tests that it exists) and carries the pin.
-    const manifest = JSON.parse(readFileSync(join(verDir, 'package.json'), 'utf8')) as {
+    const manifest = JSON.parse(readFileSync(join(verDir, 'cli', 'package.json'), 'utf8')) as {
       name: string
       version: string
     }
@@ -74,7 +97,7 @@ describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
       PINNED_OPENSPEC_VERSION,
     )
     expect(isAbsolute(binPath)).toBe(true)
-    expect(dirname(dirname(dirname(dirname(binPath))))).toBe(root)
+    expect(dirname(versionFolder(binPath))).toBe(root)
   })
 
   test('re-extracts when the cached bundle is corrupt but the same byte length', () => {
@@ -95,7 +118,7 @@ describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
   test('repairs a missing manifest on a warm (bin-present) cache', () => {
     const root = mkdtempSync(join(tmpdir(), 'cospec-embed-manifest-'))
     const binPath = extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
-    const manifestPath = join(dirname(dirname(dirname(binPath))), 'package.json')
+    const manifestPath = join(versionFolder(binPath), 'cli', 'package.json')
 
     rmSync(manifestPath)
     expect(extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)).toBe(binPath)
@@ -105,8 +128,115 @@ describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
   })
 })
 
-/** Whether a mode can stop a write here: not for root, not on Windows. */
-const CAN_LOCK = process.platform !== 'win32' && process.getuid?.() !== 0
+/** A fresh extraction, and the folder `../../../schemas` reaches from its bundle. */
+function extract() {
+  const root = mkdtempSync(join(tmpdir(), 'cospec-embed-schemas-'))
+  const binPath = extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
+  return { root, binPath, schemas: join(dirname(binPath), '..', '..', '..', 'schemas') }
+}
+
+describe('the built-in schema files', () => {
+  test('the extracted schemas/ equals the installed package’s, file for file', () => {
+    const { binPath, schemas } = extract()
+    expect(schemas).toBe(join(versionFolder(binPath), 'schemas'))
+    expect(Object.keys(hashTree(schemas))).toContain('spec-driven/schema.yaml')
+    expect(hashTree(schemas)).toEqual(hashTree(PACKAGE_SCHEMAS))
+  })
+
+  test.each([
+    ['missing', (path: string) => rmSync(path)],
+    ['corrupted', (path: string) => writeFileSync(path, 'x')],
+    [
+      'corrupted but the same byte length',
+      (path: string) => writeFileSync(path, Buffer.alloc(statSync(path).size, 0x58)),
+    ],
+  ])('a %s schema file is repaired', (_, damage) => {
+    const { root, schemas } = extract()
+    for (const file of Object.keys(hashTree(schemas))) damage(join(schemas, file))
+    expect(hashTree(schemas)).not.toEqual(hashTree(PACKAGE_SCHEMAS))
+
+    extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
+    expect(hashTree(schemas)).toEqual(hashTree(PACKAGE_SCHEMAS))
+  })
+
+  test('the folder is named after every file, so a change to any one file renames it', () => {
+    const files = embeddedFiles(PINNED_OPENSPEC_VERSION)
+    const name = versionFolderName(PINNED_OPENSPEC_VERSION, files)
+    expect(basename(versionFolder(extract().binPath))).toBe(name)
+
+    const renamed = (at: number, file: EmbeddedFile): string =>
+      versionFolderName(PINNED_OPENSPEC_VERSION, files.with(at, file))
+    for (const [at, [path, bytes]] of files.entries()) {
+      expect(renamed(at, [path, Buffer.concat([bytes, Buffer.from('x')])]), path).not.toBe(name)
+      expect(renamed(at, [`moved/${path}`, bytes]), path).not.toBe(name)
+    }
+  })
+
+  /** The embedded text for `name`, as the pinned version answers it. */
+  const textOf = (name: string): string | undefined =>
+    embeddedSchemaText(name, PINNED_OPENSPEC_VERSION)
+
+  /** What a file-system read of the installed package gives for `name`. */
+  const installedText = (name: string): string | undefined => {
+    const path = join(PACKAGE_SCHEMAS, name, 'schema.yaml')
+    return existsSync(path) ? readFileSync(path, 'utf8') : undefined
+  }
+
+  test('the embedded names and texts are the installed package’s', () => {
+    expect(embeddedSchemaNames()).toEqual(readdirSync(PACKAGE_SCHEMAS))
+    for (const name of embeddedSchemaNames()) expect(textOf(name)).toBe(installedText(name))
+    // Own keys only: `constructor/schema.yaml` is no key, and neither is an inherited name.
+    for (const name of ['feat', 'constructor', '__proto__', 'spec-driven/templates', ''])
+      expect(textOf(name), name).toBeUndefined()
+  })
+
+  // The oracle is the installed package on this volume: macOS and Windows fold case by default
+  // (`ſ` folds to `s` there too), Linux does not.
+  test.each([
+    './spec-driven',
+    'spec-driven/',
+    '/spec-driven',
+    'spec-driven/../spec-driven',
+    '../schemas/spec-driven',
+    '../Schemas/spec-driven',
+    '../spec-driven',
+    '../cli/spec-driven',
+    'Spec-Driven',
+    'SPEC-DRIVEN',
+    'ſpec-driven',
+    './Spec-Driven',
+    'spec-driven ',
+    'spec_driven',
+  ])('%p is read as the installed package reads it', (name) => {
+    expect(textOf(name)).toBe(installedText(name))
+  })
+
+  // OpenSpec's `schema fork` copies each file with its mode, then rewrites one.
+  test.skipIf(!CAN_LOCK)('a schema file without the owner write bit is written again', () => {
+    const { root, binPath, schemas } = extract()
+    const files = Object.keys(hashTree(schemas))
+    for (const file of files) chmodSync(join(schemas, file), 0o444)
+    chmodSync(binPath, 0o444)
+    const bundle = statSync(binPath).ino
+
+    extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
+
+    for (const file of files) expect(statSync(join(schemas, file)).mode & 0o200, file).toBe(0o200)
+    expect(hashTree(schemas)).toEqual(hashTree(PACKAGE_SCHEMAS))
+    // Nothing copies the bundle, so its mode is left as it is.
+    expect(statSync(binPath).ino).toBe(bundle)
+  })
+
+  test.skipIf(!CAN_LOCK)('asked to take the files as they are, a read-only one is kept', () => {
+    const { root, schemas } = extract()
+    const file = join(schemas, 'spec-driven', 'schema.yaml')
+    chmodSync(file, 0o444)
+    const before = statSync(file).ino
+    extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION, { asItIs: true })
+    expect(statSync(file).ino).toBe(before)
+    expect(statSync(file).mode & 0o777).toBe(0o444)
+  })
+})
 
 describe('the bundle and the extraction root', () => {
   test('a file where the cache directory belongs: the private folder holds the bundle', () => {
@@ -118,7 +248,7 @@ describe('the bundle and the extraction root', () => {
       const binPath = withExtractionRoot((root) =>
         extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION),
       )
-      expect(dirname(dirname(dirname(dirname(dirname(binPath)))))).toBe(tmpdir())
+      expect(dirname(dirname(versionFolder(binPath)))).toBe(tmpdir())
       expect(statSync(binPath).size).toBeGreaterThan(100_000)
     } finally {
       if (previous === undefined) delete process.env.XDG_CACHE_HOME
@@ -129,16 +259,14 @@ describe('the bundle and the extraction root', () => {
   test.skipIf(!CAN_LOCK)('a warm read-only root is used as it is', () => {
     const root = mkdtempSync(join(tmpdir(), 'cospec-embed-readonly-'))
     const binPath = extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
-    const verDir = dirname(dirname(dirname(binPath)))
-    const locked = [root, verDir, join(verDir, 'vendor'), dirname(binPath)]
-    for (const dir of locked) chmodSync(dir, 0o555)
+    chmodDirs(root, 0o555)
     try {
       const before = statSync(binPath).ino
       expect(extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)).toBe(binPath)
       expect(statSync(binPath).ino).toBe(before)
       expect(readdirSync(dirname(binPath))).toEqual(['openspec.js'])
     } finally {
-      for (const dir of locked) chmodSync(dir, 0o755)
+      chmodDirs(root, 0o755)
     }
   })
 })

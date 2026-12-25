@@ -11,10 +11,10 @@ import type { CommandContext } from '../cli.ts'
 import { parseBlockers } from '../core/blockers.ts'
 import {
   changeMetadataRefused,
+  findSchema,
   listSchemas,
   loadSchema,
   readUnknownChangeMetadataKeys,
-  schemaDir,
   unknownMetadataKeysMessage,
   UPSTREAM_UNKNOWN_KEYS_RE,
 } from '../core/change-metadata.ts'
@@ -465,14 +465,20 @@ function schemaArgs(override: string | undefined): string[] {
  */
 async function refuseUnknownSchema(
   root: ResolvedRoot,
+  name: string,
   args: string[],
   json: boolean,
 ): Promise<number> {
   const doc = await delegatedStatus(root, args)
-  if (json) process.stdout.write(`${JSON.stringify(respelledUpstream(doc), null, 2)}\n`)
-  else
-    for (const s of upstreamFailure(doc) ?? [])
-      process.stderr.write(`cospec status: ${s.message}\n`)
+  const failure = upstreamFailure(doc)
+  // cospec found no such schema and the binary did: refuse in cospec's words, never silently.
+  if (failure === undefined) {
+    const available = listSchemas(root.base).join(', ')
+    const message = `Schema '${name}' not found. Available schemas: ${available}`
+    if (!json) process.stderr.write(`cospec status: ${message}\n`)
+    else return changeErrorDocument(message, args[0] === '--all' ? BATCH_FAILURE_PAYLOAD : {})
+  } else if (json) process.stdout.write(`${JSON.stringify(respelledUpstream(doc), null, 2)}\n`)
+  else for (const s of failure) process.stderr.write(`cospec status: ${s.message}\n`)
   return EXIT.failure
 }
 
@@ -731,8 +737,8 @@ async function runAll(ctx: CommandContext, override: string | undefined): Promis
   if (root === undefined) return EXIT.failure
   const base = root.base
   // Checked before any change is enumerated, as the binary checks it.
-  if (override !== undefined && schemaDir(override, base) === undefined)
-    return refuseUnknownSchema(root, ['--all', ...schemaArgs(override)], flags.json)
+  if (override !== undefined && findSchema(override, base) === undefined)
+    return refuseUnknownSchema(root, override, ['--all', ...schemaArgs(override)], flags.json)
   const changes = listChanges(base)
     .toSorted((a, b) => a.id.localeCompare(b.id))
     .map((change) => gradedChange(base, change, override))
@@ -830,9 +836,9 @@ const BATCH_FAILURE_PAYLOAD = { changes: [], root: null } as const
  * `failWithError` shape (`{status: [{severity, code, message}]}`, code
  * `change_error`), exit 1, so a `--json` caller always gets something to parse.
  */
-function changeErrorDocument(message: string): number {
+function changeErrorDocument(message: string, payload: object = {}): number {
   const status = [{ severity: 'error', code: 'change_error', message }]
-  process.stdout.write(`${JSON.stringify({ status }, null, 2)}\n`)
+  process.stdout.write(`${JSON.stringify({ ...payload, status }, null, 2)}\n`)
   return EXIT.failure
 }
 
@@ -1053,9 +1059,14 @@ async function status(ctx: CommandContext): Promise<number> {
   if (
     override !== undefined &&
     flagValue(parsed, '--change') !== undefined &&
-    schemaDir(override, base) === undefined
+    findSchema(override, base) === undefined
   )
-    return refuseUnknownSchema(root, ['--change', found.id, ...schemaArgs(override)], flags.json)
+    return refuseUnknownSchema(
+      root,
+      override,
+      ['--change', found.id, ...schemaArgs(override)],
+      flags.json,
+    )
   const change = gradedChange(base, found, override)
 
   // A schema cospec doesn't type: the binary's own status answers it, in

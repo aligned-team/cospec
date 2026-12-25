@@ -9,7 +9,6 @@
 // spelled through cospec.
 
 import { statSync } from 'node:fs'
-import { join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import { commandRow, parseSubcommandArgs } from '../core/command-table.ts'
@@ -25,12 +24,11 @@ import {
 } from '../core/forward-relay.ts'
 import { preloadedArgv } from '../core/handover-preload.ts'
 import { isInteractive } from '../core/interactive.ts'
-import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
   assertOpenspecVersion,
   isTextFailure,
+  openspecBin,
   passthroughOpenspec,
-  resolveOpenspec,
 } from '../core/openspec.ts'
 import { respellLines } from '../core/remedies.ts'
 import { assertInvocationDirectory } from '../core/root.ts'
@@ -76,22 +74,6 @@ async function runWorksetPassthrough(
     )
   if (result.stderr.length > 0) process.stderr.write(result.stderr)
   return EXIT.success
-}
-
-/**
- * Resolve the wrapped `openspec` binary the same way `core/openspec.ts`'s
- * private `openspecBin()` does, reusing only its exported primitives (this
- * module must not edit `core/openspec.ts` — that file is WI-1's territory).
- * `assertOpenspecVersion()` is the version assertion every wrapped call owes
- * before `workset open` hands the terminal over — an inherited-stdio child that
- * never returns machine-readable output for this module to check.
- */
-function resolveWorksetOpenBin(): string {
-  assertOpenspecVersion()
-  const resolved = resolveOpenspec()
-  return resolved.source === 'project'
-    ? join(resolved.packageDir, 'bin', 'openspec.js')
-    : extractEmbeddedOpenspec(resolved.version)
 }
 
 /** What `workset open` reads from the terminal it may hand over. */
@@ -238,7 +220,9 @@ export async function runWorksetOpen(
   const name = parsed.ok ? parsed.parsed.positionals[0] : undefined
   if (name === undefined) throw new Error('cospec workset open: a parsed argv named no workset')
   if (await openIsRefused(ctx, name)) return openPiped(ctx, rest)
-  const bin = resolveWorksetOpenBin()
+  // The version assertion every wrapped call owes, made before the child takes the terminal.
+  assertOpenspecVersion()
+  const bin = openspecBin()
   const proc = Bun.spawn(preloadedArgv(bin, ['workset', 'open', ...rest]), {
     cwd: ctx.cwd,
     stdin: 'inherit',
