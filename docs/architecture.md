@@ -845,6 +845,14 @@ reviewable composed outputs are the golden snapshot files in the unit tests and
 this repo's own committed `openspec/schemas/**` and harness directories, both
 drift-gated by `generate:check`.
 
+Two tables are generated from published releases and committed, never
+hand-edited: `harness/released-fingerprints.ts` (OpenSpec's released output,
+from `mise run vendor:openspec`) and `harness/released-headers.ts` (the
+frontmatter headers cospec's releases wrote, and this tree's own, by the place
+each was written, from `mise run vendor:released-headers`, with its text fixture
+`test/fixtures/released-headers.json`;
+[harness-integration.md](harness-integration.md) has the rule).
+
 ## Workflow profiles and delivery
 
 The installed workflow set and delivery surface are read from the machine-global
@@ -887,7 +895,8 @@ apps/cli/src/
 │   ├── glob.ts             the binary's artifactOutputExists over fast-glob
 │   ├── upstream-keys.ts    the additive merge of the binary's --json keys
 │   ├── report.ts           the Issue model + text/JSON renderers (frozen interface)
-│   ├── managed-files.ts    generatedBy/contentHash protocol + manifest
+│   ├── managed-files.ts    generatedBy/contentHash protocol, the edited-file
+│   │                       judgement (body and header) + manifest
 │   ├── blockers.ts         blocking-changes.md parser, sync, lint
 │   ├── deltas.ts           delta parser + archive-precondition checks (one
 │   │                       parser for every reader — `show`, `list --specs`,

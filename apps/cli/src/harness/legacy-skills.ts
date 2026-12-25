@@ -9,8 +9,8 @@
 // Safety rules, in order of importance:
 //   - only files at exactly `<legacy root>/cospec-*/SKILL.md` are ever deleted;
 //     the roots are compile-time constants, never manifest keys;
-//   - a file is deleted only when it still hashes to its own stamped
-//     `contentHash` (i.e. the user never edited it) or `--force` was passed;
+//   - a file is deleted only when the user never edited it, body or header
+//     (`classifyManagedMarkdown`), or `--force` was passed;
 //   - a file cospec did not author is left alone and not even reported;
 //   - a legacy skill with no freshly rendered replacement is never deleted;
 //   - directories go away via `rmdir`-if-empty, never a recursive remove, so a
@@ -32,12 +32,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { IsolatedFailure } from '../core/errno.ts'
-import {
-  computeContentHash,
-  MANAGED_AUTHOR,
-  splitFrontmatter,
-  type WriteResult,
-} from '../core/managed-files.ts'
+import { classifyManagedMarkdown, type WriteResult } from '../core/managed-files.ts'
 import {
   listManaged,
   readEvidence,
@@ -167,10 +162,9 @@ export function migrateLegacySkills(
       if (opts.reads === undefined) throw read.cause
       continue
     }
-    const text = read.text
-    const meta = readManagedMeta(text)
+    const state = classifyManagedMarkdown(read.text, relpath)
     // Foreign: not ours to move, not ours to report.
-    if (meta.author !== MANAGED_AUTHOR || meta.contentHash === undefined) continue
+    if (state === 'foreign') continue
 
     // No replacement was rendered for this skill (a workflow this version
     // dropped). Never delete without a replacement; report it so the user is
@@ -181,8 +175,7 @@ export function migrateLegacySkills(
       continue
     }
 
-    const { body } = splitFrontmatter(text)
-    if (opts.force || computeContentHash(body) === meta.contentHash) {
+    if (opts.force || state === 'managed') {
       // A plan with nowhere to record a failure (one that only says what a held-back run would
       // have removed) attempts nothing, so checks nothing.
       const planOnly = opts.dryRun && opts.onFailure === undefined
@@ -230,22 +223,6 @@ function rmdirIfEmpty(abspath: string): void {
   if (readdirSync(abspath).length > 0) return
   if (lstatSync(abspath).isSymbolicLink()) return
   rmdirSync(abspath)
-}
-
-interface ManagedMeta {
-  author?: string
-  contentHash?: string
-}
-
-function readManagedMeta(text: string): ManagedMeta {
-  const { frontmatter } = splitFrontmatter(text)
-  const meta = frontmatter?.metadata
-  if (meta === null || typeof meta !== 'object') return {}
-  const record = meta as Record<string, unknown>
-  return {
-    author: typeof record.author === 'string' ? record.author : undefined,
-    contentHash: typeof record.contentHash === 'string' ? record.contentHash : undefined,
-  }
 }
 
 // --- legacy tool roots (upstream `LEGACY_TOOL_ROOTS`, design decision 9) ------------

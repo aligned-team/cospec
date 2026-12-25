@@ -29,6 +29,14 @@ const DELIM = '-'.repeat(3)
 
 const SKILL_BODY = '\nWorkflow body.\n'
 
+/** The descriptions 0.6.0 wrote for the two skills these rows plant as cospec's own. */
+const DESCRIPTIONS_0_6_0: Record<string, string> = {
+  'cospec-propose':
+    'Propose a new change and generate every artifact its type requires, in one guided pass.',
+  'cospec-apply-change':
+    "Run the apply gate for a change and implement its tasks, obeying the gate's exit code.",
+}
+
 /** Write a legacy `.codex/skills/<name>/SKILL.md` carrying cospec provenance. */
 function seedLegacy(
   dir: string,
@@ -37,9 +45,14 @@ function seedLegacy(
 ): string {
   const author = opts.author ?? 'cospec'
   const onDisk = opts.edited === true ? `${SKILL_BODY}user edit\n` : SKILL_BODY
+  // The header 0.6.0 wrote for the skill; a skill it did not write takes `cospec-propose`'s shape.
+  const description = DESCRIPTIONS_0_6_0[name] ?? DESCRIPTIONS_0_6_0['cospec-propose']!
   const frontmatter = [
     DELIM,
     `name: ${name}`,
+    `description: ${description}`,
+    'license: MIT',
+    'compatibility: Requires the cospec CLI (@aligned-team/cospec).',
     'metadata:',
     `  author: ${author}`,
     '  generatedBy: cospec@0.6.0',

@@ -4,7 +4,9 @@ import { join } from 'node:path'
 
 import type { CommandContext } from '../../../src/cli.ts'
 import { commandRow, parseCommandArgs } from '../../../src/core/command-table.ts'
-import { computeContentHash, CURRENT_GENERATED_BY } from '../../../src/core/managed-files.ts'
+import { computeContentHash } from '../../../src/core/managed-files.ts'
+import { TYPE_TABLE } from '../../../src/core/schema-compose.ts'
+import { renderHarnessFiles } from '../../../src/harness/render.ts'
 
 /** Create an isolated temp repo dir; caller cleans up via `cleanup`. */
 export function makeRepo(): string {
@@ -90,15 +92,19 @@ export async function captureAsync(
 }
 
 /**
- * A byte-valid cospec-managed markdown file whose `metadata.contentHash` matches
- * its body — i.e. an "unmodified managed file" the write/remove layer will treat
- * as safe to overwrite or delete.
+ * A cospec-managed skill cospec calls unedited: the header this version writes for the skill
+ * `name` over `body`, so the write and removal layer overwrites or deletes it. A `name` this
+ * version renders no skill for (a retired one) takes `cospec-propose`'s header.
  */
 export function managedMarkdown(name: string, body: string): string {
+  const skills = renderHarnessFiles({
+    harnesses: ['claude'],
+    typeTable: TYPE_TABLE,
+    delivery: 'skills',
+  })
+  const skill = (dir: string) => skills.find((f) => f.path.endsWith(`/${dir}/SKILL.md`))
+  const { content } = skill(name) ?? skill('cospec-propose')!
+  const header = content.slice(0, content.indexOf('\n---\n') + '\n---\n'.length)
   const bodySection = `\n${body}\n`
-  const hash = computeContentHash(bodySection)
-  return (
-    `---\nname: ${name}\nmetadata:\n  author: cospec\n` +
-    `  generatedBy: "${CURRENT_GENERATED_BY}"\n  contentHash: "${hash}"\n---\n${bodySection}`
-  )
+  return header.replace(/(contentHash: )\S+/, `$1${computeContentHash(bodySection)}`) + bodySection
 }

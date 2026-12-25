@@ -826,8 +826,6 @@ const CLEANUP =
   'an empty-folder cleanup after cospec removed or moved a file out of it, inside the attempt that hands a failure to `onFailure`'
 const R9 =
   '`openspec/config.yaml` (R9): absent when a directory hides it, as the binary’s `existsSync` answers (P, X, N); an unreadable file is the binary’s warning, or doctor’s one `config` ERROR'
-const UNREACHABLE =
-  'no caller in update, init or doctor: `generate()` writes through `update.ts`’s own writers'
 const DESIGN_U =
   'the leftover scan’s read: what it cannot read goes to `ScanReads` through `recordRead` by what the scan before edit-aware cleanup did with it (edit-aware-leftover-cleanup design U: a listed failure, a stop, kept as `unreadable`, or passed over), never a bare errno; what it cannot read in a home skills directory or the global prompts folder is never told as not measured'
 const DELETER =
@@ -1031,6 +1029,13 @@ const ROWS: readonly Row[] = [
     via: 'statManaged',
   },
   {
+    site: `${SRC}/commands/update.ts:putBeside`,
+    call: 'readManaged',
+    count: 1,
+    reads: 'the side file a new version would replace, to tell whether cospec wrote its text',
+    via: 'readManaged',
+  },
+  {
     site: `${SRC}/commands/update.ts:removeFrontmatterless`,
     call: 'readFileSync',
     count: 1,
@@ -1176,16 +1181,6 @@ const ROWS: readonly Row[] = [
     reads: 'the manifest (R8, D5)',
     via: 'readManaged',
   },
-  ...(['removeManagedFile', 'writeManaged', 'writeManagedManifestFile'] as const).flatMap(
-    (fn): Row[] =>
-      (['existsSync', 'readFileSync'] as const).map((call) => ({
-        site: `${SRC}/core/managed-files.ts:${fn}`,
-        call,
-        count: 1,
-        reads: 'a managed file',
-        via: { exempt: UNREACHABLE },
-      })),
-  ),
   // --- core/managed-read.ts: the measuring helpers themselves ---
   {
     site: `${SRC}/core/managed-read.ts:listManaged`,
