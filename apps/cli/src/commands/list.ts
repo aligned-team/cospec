@@ -27,7 +27,7 @@ import { join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
 import { parseBlockers } from '../core/blockers.ts'
-import { loadSchema, schemaDir } from '../core/change-metadata.ts'
+import { findSchema, loadSchema } from '../core/change-metadata.ts'
 import {
   archiveDir,
   changesDir,
@@ -253,7 +253,7 @@ function hasDeclaredArtifact(
   id: string,
   warnings: ReadWarning[],
 ): boolean {
-  if (schemaDir(schema, base) === undefined) return false
+  if (findSchema(schema, base) === undefined) return false
   let artifacts: { generates: string }[]
   try {
     artifacts = loadSchema(schema, base)

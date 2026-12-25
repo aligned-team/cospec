@@ -3,7 +3,7 @@
 // rows run the compiled binary on projects with no OpenSpec install of their own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { compiledCospec } from '../fixtures/compiled-binary.ts'
@@ -40,6 +40,19 @@ beforeAll(async () => {
 }, 180_000)
 
 afterAll(cleanupAll)
+
+/** A project on OpenSpec's built-in schema, with one change as OpenSpec leaves it. */
+function specDrivenProject(): string {
+  const dir = mkTempRepo({ git: true })
+  writeFiles(dir, {
+    'openspec/config.yaml': 'schema: spec-driven\n',
+    'openspec/specs/.gitkeep': '',
+    'openspec/changes/demo/.openspec.yaml': 'schema: spec-driven\ncreated: 2026-01-05\n',
+  })
+  return dir
+}
+
+const forked = (dir: string): Record<string, string> => hashTree(join(dir, 'openspec/schemas/mine'))
 
 /** One row's own HOME, temp dir and cache, and a usable cache to compare its answers with. */
 function machine() {
@@ -84,20 +97,31 @@ async function expectAsGood(
   return want
 }
 
-/** Sets the mode of `dir` and every directory under it. */
-function chmodDirs(dir: string, mode: number): void {
+/** Sets the mode of `dir` and every directory under it, and of every file with `file` given. */
+function chmodTree(dir: string, mode: number, file?: number): void {
   chmodSync(dir, mode)
   for (const entry of readdirSync(dir, { withFileTypes: true }))
-    if (entry.isDirectory()) chmodDirs(join(dir, entry.name), mode)
+    if (entry.isDirectory()) chmodTree(join(dir, entry.name), mode, file)
+    else if (file !== undefined) chmodSync(join(dir, entry.name), file)
 }
 
 /** Runs `body` with `dir` and the directories under it read-only, then makes them removable. */
 async function readOnly(dir: string, body: () => Promise<void>): Promise<void> {
-  chmodDirs(dir, 0o555)
+  chmodTree(dir, 0o555)
   try {
     await body()
   } finally {
-    chmodDirs(dir, 0o755)
+    chmodTree(dir, 0o755)
+  }
+}
+
+/** As `readOnly`, with the files read-only too: what `chmod -R a-w` leaves. */
+async function readOnlyFiles(dir: string, body: () => Promise<void>): Promise<void> {
+  chmodTree(dir, 0o555, 0o444)
+  try {
+    await body()
+  } finally {
+    chmodTree(dir, 0o755, 0o644)
   }
 }
 
@@ -167,17 +191,64 @@ describe('an unusable cache, a usable temp dir', () => {
     expect(warm.exitCode, warm.stderr).toBe(0)
     const root = join(box.cache, 'cospec')
     const version = readdirSync(root).find((name) => name.startsWith('openspec-'))!
-    const bin = join(root, version, 'vendor', 'bin')
+    const bin = join(root, version, 'cli', 'vendor', 'bin')
     rmSync(join(bin, 'openspec.js'))
     await readOnly(bin, async () => {
       await expectAsGood(['config', 'path'], box.good, box.env(box.cache))
       expect(readdirSync(bin)).toEqual([])
+      // The staged copy that could not be renamed into `bin/` is gone too.
+      expect(readdirSync(join(root, version)).toSorted()).toEqual(['cli', 'schemas'])
       expect(readdirSync(box.tmp)).toEqual([])
     })
   })
 
-  // A guard: no fallback and no write, since the temp dir is not there to fall back to.
-  test.skipIf(!CAN_LOCK)('a warm read-only cache is used as it is', async () => {
+  // The built-in schema files go to the private folder with the bundle.
+  test.skipIf(!CAN_LOCK)('a read-only cache: instructions on a spec-driven change', async () => {
+    const box = machine()
+    const cwd = specDrivenProject()
+    mkdirSync(box.cache)
+    await readOnly(box.cache, async () => {
+      const args = ['instructions', 'proposal', '--change', 'demo']
+      await expectAsGood(args, box.good, box.env(box.cache), { cwd })
+      expect(readdirSync(box.cache)).toEqual([])
+      expect(readdirSync(box.tmp)).toEqual([])
+    })
+  })
+
+  test.skipIf(!CAN_LOCK).each([
+    ['a read-only empty cache', false],
+    // OpenSpec's fork copies each file with its mode, then rewrites `schema.yaml`.
+    ['a warm cache whose files are read-only', true],
+  ])('%s: schema fork spec-driven is complete', async (_, warm) => {
+    const box = machine()
+    const cwd = specDrivenProject()
+    // The same fork with a usable cache, in a copy: a second fork of one name is refused.
+    const reference = mkTempRepo()
+    cpSync(cwd, reference, { recursive: true })
+    const args = ['schema', 'fork', 'spec-driven', 'mine']
+    const want = await run(args, box.good, reference)
+    expect(want.exitCode, want.stderr).toBe(0)
+    mkdirSync(box.cache)
+    if (warm) expect((await run(['config', 'path'], box.env(box.cache))).exitCode).toBe(0)
+    await (warm ? readOnlyFiles : readOnly)(box.cache, async () => {
+      const before = hashTree(box.cache)
+      const got = await run(args, box.env(box.cache), cwd)
+      expect(got.exitCode, got.stderr).toBe(0)
+      expect(Object.keys(forked(cwd))).toContain('templates/proposal.md')
+      expect(forked(cwd)).toEqual(forked(reference))
+      // The fork is the user's to edit.
+      for (const file of Object.keys(forked(cwd)))
+        expect(statSync(join(cwd, 'openspec/schemas/mine', file)).mode & 0o200, file).toBe(0o200)
+      expect(hashTree(box.cache)).toEqual(before)
+      expect(readdirSync(box.tmp)).toEqual([])
+    })
+  })
+
+  // No fallback and no write, since the temp dir is not there to fall back to.
+  test.skipIf(!CAN_LOCK).each([
+    ['folders', readOnly],
+    ['folders and files', readOnlyFiles],
+  ])('a warm cache of read-only %s is used as it is', async (_, locked) => {
     const box = machine()
     const commands = [
       ['config', 'path'],
@@ -188,7 +259,7 @@ describe('an unusable cache, a usable temp dir', () => {
       const warm = await run(args, box.env(box.cache))
       expect(warm.exitCode, warm.stderr).toBe(0)
     }
-    await readOnly(box.cache, async () => {
+    await locked(box.cache, async () => {
       const before = hashTree(box.cache)
       const broken = box.env(box.cache, join(box.root, 'missing'))
       for (const args of commands) await expectAsGood(args, box.good, broken)
@@ -231,6 +302,15 @@ describe('neither the cache nor the temp dir is usable', () => {
     expect(statusOf(await run(['status', '--change', 'x', '--json'], env))).toMatchObject([
       { severity: 'error', code: 'change_error', message },
     ])
+  })
+
+  // A guard: cospec reads typed changes itself, so it has no file to write.
+  test.each([
+    ['status', ['status']],
+    ['status --change', ['status', '--change', 'x']],
+  ])('%s on typed changes needs neither place', async (_, args) => {
+    const box = machine()
+    await expectAsGood(args, box.good, nowhere(box).env)
   })
 
   // These two make a temp dir of their own for a wrapped run, and reach it with no wrapped call

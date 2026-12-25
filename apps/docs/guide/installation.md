@@ -223,6 +223,9 @@ your own OpenSpec version, while the standalone binary still works with zero
 setup. See [How it relates to OpenSpec](/concepts/how-it-relates-to-openspec)
 for the exact version pin and accepted range.
 
+The embedded copy includes OpenSpec's built-in `spec-driven` schema, so changes
+started with OpenSpec can be finished with the standalone binary.
+
 ## Scaffolding a project
 
 `cospec init` sets up a repo to use cospec:

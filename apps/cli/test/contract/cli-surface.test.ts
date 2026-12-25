@@ -1152,6 +1152,40 @@ describe('5. schemas cospec does not type', () => {
     await refusal(['status', '--all', '--schema', 'nope', '--json'], empty)
     await refusal(['status', '--schema', 'nope', '--json'], empty)
   })
+
+  // A relative `XDG_DATA_HOME` with `--cwd` is one way to have cospec find no schema where the
+  // binary, which runs in the `--cwd` directory, finds one: its answer then holds no refusal.
+  test('5.6 a schema only the binary finds is refused out loud', async () => {
+    const root = listFixture()
+    writeFiles(root, {
+      'reldata/openspec/schemas/mine/schema.yaml':
+        'name: mine\nversion: 1\nartifacts:\n  - id: proposal\n    generates: proposal.md\n' +
+        '    template: proposal.md\n    description: d\n    requires: []\n',
+      'sub/.gitkeep': '',
+    })
+    const run = (argv: string[]) =>
+      ours([...argv, '--schema', 'mine', '--cwd', root], root, join(root, 'sub'), {
+        XDG_DATA_HOME: 'reldata',
+      })
+    for (const argv of [
+      ['status', '--change', 'alpha'],
+      ['status', '--all'],
+    ]) {
+      const text = await run(argv)
+      expect({ argv, exit: text.exitCode, stdout: text.stdout }).toEqual({
+        argv,
+        exit: 1,
+        stdout: '',
+      })
+      expect(text.stderr).toStartWith("cospec status: Schema 'mine' not found.")
+      const json = await run([...argv, '--json'])
+      expect(json.exitCode).toBe(1)
+      const doc = JSON.parse(json.stdout) as { status: Row[]; changes?: unknown[] }
+      expect(doc.status).toMatchObject([{ severity: 'error', code: 'change_error' }])
+      expect(doc.status[0]!.message as string).toStartWith("Schema 'mine' not found.")
+      expect(doc.changes).toEqual(argv.includes('--all') ? [] : undefined)
+    }
+  })
 })
 
 // --- 6. list sorts and survives read failures -----------------------------------------------

@@ -70,7 +70,7 @@ const { stripReleasedBlock } = await import('../../../src/harness/leftover-remov
 const { moveLegacyToolRoots } = await import('../../../src/harness/legacy-skills.ts')
 const glob = await import('../../../src/core/glob.ts')
 const specPaths = await import('../../../src/core/spec-paths.ts')
-const { schemaDir } = await import('../../../src/core/change-metadata.ts')
+const { findSchema } = await import('../../../src/core/change-metadata.ts')
 const { cospecSchemaInstalled } = await import('../../../src/commands/new.ts')
 const { scanLinks } = await import('../../../src/core/scratch-root.ts')
 const { installCompletion } = await import('../../../src/core/completions/install.ts')
@@ -863,9 +863,9 @@ describe.skipIf(!POSIX)('schemas, the archive scratch tree and completion', () =
     return dir
   }
 
-  test('schemaDir: a project schema whose schema.yaml is hard-linked elsewhere is the project’s', () => {
+  test('findSchema: a project schema whose schema.yaml is hard-linked elsewhere is the project’s', () => {
     const dir = schemaAnsweredOutside()
-    expect(schemaDir('mine', cwd)).toBe(dir)
+    expect(findSchema('mine', cwd)?.path).toBe(join(dir, 'schema.yaml'))
   })
 
   test('cospecSchemaInstalled: the same schema is installed', () => {

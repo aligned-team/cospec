@@ -1016,16 +1016,19 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     reason: 'the vendor task’s bundle generator script: not cospec’s entry',
   },
   {
-    files: { 'scripts/mise-tasks/vendor/openspec': 2 },
-    head: 'bun run ${NOTICES_GEN}',
-    reason:
-      'the vendor task’s third-party notices generator script, once to check for drift and once to write: not cospec’s entry',
+    files: { 'scripts/mise-tasks/vendor/openspec': 1 },
+    head: 'bun run ${SCHEMAS_GEN}',
+    reason: 'the vendor task’s schema document generator script: not cospec’s entry',
   },
   {
-    files: { 'scripts/mise-tasks/vendor/openspec': 2 },
+    files: { 'scripts/mise-tasks/vendor/openspec': 1 },
+    head: 'bun run ${NOTICES_GEN}',
+    reason: 'the vendor task’s third-party notices generator script: not cospec’s entry',
+  },
+  {
+    files: { 'scripts/mise-tasks/vendor/openspec': 1 },
     head: 'bun run ${TABLE_GEN}',
-    reason:
-      'the vendor task’s fingerprint table generator script, once to check for drift and once to write: not cospec’s entry',
+    reason: 'the vendor task’s fingerprint table generator script: not cospec’s entry',
   },
 ]
 

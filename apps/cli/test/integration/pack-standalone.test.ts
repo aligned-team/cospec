@@ -326,7 +326,7 @@ describe('standalone pack smoke (bun-less)', () => {
     // stray node_modules copy.
     const extracted = readdirSync(join(cache, 'cospec')).find((d) => d.startsWith('openspec-'))
     expect(extracted, 'embedded openspec bundle was not extracted').toBeDefined()
-    const bundle = join(cache, 'cospec', extracted!, 'vendor', 'bin', 'openspec.js')
+    const bundle = join(cache, 'cospec', extracted!, 'cli', 'vendor', 'bin', 'openspec.js')
     expect(existsSync(bundle)).toBe(true)
 
     // Exactly one JSON document per `--json` call through the embedded bundle.

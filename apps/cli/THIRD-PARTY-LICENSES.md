@@ -10,10 +10,12 @@ never edit it by hand.
 57 packages are covered (the full declared production closure of the
 pinned openspec; a superset of what the minified bundle retains).
 
-The binaries also carry openspec's released-output fingerprint table
+The binaries also carry openspec's built-in schema files (its `schemas/`,
+vendored as `apps/cli/src/vendor/openspec-schemas.json`) and its
+released-output fingerprint table
 (`apps/cli/src/harness/released-fingerprints.ts`, generated from the pinned
-openspec's own table); it is part of `@fission-ai/openspec` and covered by that
-package's notice below.
+openspec's own table); both are part of `@fission-ai/openspec` and covered by
+that package's notice below.
 
 
 ## @fission-ai/openspec@1.17.0 — MIT

@@ -51,9 +51,9 @@ const ROOTS: readonly string[] = [
  */
 const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   'apps/cli/src/core/change.ts':
-    'update and init use only `openspecDir`, a path join; doctor lists the change folders (`listChanges`, written by `cospec new`, never by generation) and names a change’s schema source by `existsSync` alone (`resolveSchema`); its other reads serve status, validate and archive',
+    'update and init use only `openspecDir`, a path join; doctor lists the change folders (`listChanges`, written by `cospec new`, never by generation) and names a change’s schema source by `existsSync`, or `hasPackageSchema` for a built-in one (`resolveSchema`); its other reads serve status, validate and archive',
   'apps/cli/src/core/change-metadata.ts':
-    'reached only through `core/change.ts`, for change metadata and schema loading that no update, init or doctor path calls (`userSchemasDir`, which `resolveSchema` uses, is a path)',
+    'reached through `core/change.ts`, for change metadata and schema loading that no update, init or doctor path calls; `resolveSchema`, which doctor calls, uses `userSchemasDir` (a path) and `hasPackageSchema` (the built-in schemas: the installed package’s folder, or texts cospec carries), never a project file',
   'apps/cli/src/core/git-hooks.ts':
     'doctor’s `gate-hooks` probe: the executable bit of a git hook, a file git owns and generation never writes',
   'apps/cli/src/core/extraction-root.ts':
@@ -65,7 +65,7 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   'apps/cli/src/core/interactive.ts':
     'reads the terminal (`readSync` of the standard input) for a prompt’s answer, never a file',
   'apps/cli/src/core/openspec-embedded.ts':
-    'the wrapped binary: reads the OpenSpec bundle embedded in cospec, never a project file',
+    'the wrapped binary: reads the OpenSpec bundle embedded in cospec (the built-in schema texts are an import, not a read) and, for a schema name in another case, asks whether the extracted copy holds that file, never a project file',
   'apps/cli/src/core/root.ts':
     'root selection: the binary’s own resolver ported byte for byte (`RawSelectionError` relays its message), over the invocation directory, the pointer file and the global config, never a managed file',
   'apps/cli/src/canon/yaml.ts': "cospec's own embedded canon, never a project file",

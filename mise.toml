@@ -208,11 +208,11 @@ description = "Fail if mise.lock is not what the min_version mise release writes
 run = "bash scripts/mise-tasks/lock --check"
 
 [tasks."vendor:openspec"]
-description = "Regenerate the vendored self-contained openspec bundle the compiled binary embeds"
+description = "Regenerate the vendored openspec bundle, schemas and notices the compiled binary carries"
 run = "bash scripts/mise-tasks/vendor/openspec"
 
 [tasks."vendor:openspec:check"]
-description = "Fail if the committed openspec bundle drifts from a fresh build of the pin"
+description = "Fail if any vendored openspec file drifts from a fresh build of the pin"
 run = "bash scripts/mise-tasks/vendor/openspec --check"
 
 [tasks."vendor:released-headers"]
