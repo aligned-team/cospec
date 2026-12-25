@@ -266,10 +266,11 @@ See [SECURITY.md](SECURITY.md).
 ## Benchmark: cospec vs openspec
 
 - commit:
-  [`8dde1aa88c8a`](https://github.com/aligned-team/cospec/commit/8dde1aa88c8a2f23452a1ab96976529d93324e0a)
+  [`ae733601a18a`](https://github.com/aligned-team/cospec/commit/ae733601a18ae843f4abe2ab4f5115defb2875bf)
   on `main`
-- published: 2026-12-24T08:23:39.723Z
-- claude code: 2.1.357
+- cells run at: `8dde1aa88c8a` (384), `ae733601a18a` (288)
+- published: 2026-12-25T02:24:19.147Z
+- claude code: 2.1.354
 - codex: codex-cli 0.172.0
 - arms: cospec, openspec
 - models: claude-haiku-5-5/high, claude-opus-5-6/medium, claude-sonnet-5-6/high,
@@ -279,16 +280,16 @@ See [SECURITY.md](SECURITY.md).
 
 | arm      | model             | n   | escaped‡ | review§ | plant¶ | cost($)†† | $/task‡‡ | dur(ms) |
 | -------- | ----------------- | --- | -------- | ------- | ------ | --------- | -------- | ------- |
-| cospec   | claude-haiku-5-5  | 48  | 0.1/6.1  | 0.2     | 0%     | 0.0222    | 0.0227   | 77253   |
-| cospec   | claude-opus-5-6   | 48  | 0.0/6.1  | 0.1     | 0%     | 0.3113    | 0.3113   | 35940   |
-| cospec   | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2215    | 0.2215   | 49532   |
+| cospec   | claude-haiku-5-5  | 48  | 0.8/6.1  | 0.1     | 0%     | 0.0273    | 0.0328   | 83889   |
+| cospec   | claude-opus-5-6   | 48  | 0.0/6.1  | 0.0     | 0%     | 0.3611    | 0.3611   | 34708   |
+| cospec   | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2565    | 0.2565   | 51352   |
 | cospec   | gpt-6-luna        | 48  | 1.9/6.1  | 0.6     | 0%     | 0.0085    | 0.0136   | 128211  |
 | cospec   | gpt-6.1-terra     | 48  | 0.2/6.1  | 0.3     | 0%     | 0.0551    | 0.0563   | 80781   |
 | cospec   | gpt-6.2-sol       | 48  | 0.0/6.1  | 0.2     | 0%     | 0.1472    | 0.1472   | 100556  |
 | cospec   | gpt-6.3-astra     | 48  | 0.0/6.1  | 0.2     | 0%     | 0.3458    | 0.3458   | 67229   |
-| openspec | claude-haiku-5-5  | 48  | 1.2/6.1  | 0.2     | 0%     | 0.0212    | 0.0319   | 68113   |
-| openspec | claude-opus-5-6   | 48  | 0.0/6.1  | 0.1     | 0%     | 0.3841    | 0.3841   | 38173   |
-| openspec | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2546    | 0.2546   | 51731   |
+| openspec | claude-haiku-5-5  | 48  | 0.2/6.1  | 0.2     | 0%     | 0.0288    | 0.0314   | 75686   |
+| openspec | claude-opus-5-6   | 48  | 0.0/6.1  | 0.0     | 0%     | 0.4063    | 0.4063   | 31496   |
+| openspec | claude-sonnet-5-6 | 48  | 0.0/6.1  | 0.2     | 0%     | 0.2860    | 0.2860   | 47034   |
 | openspec | gpt-6-luna        | 48  | 0.5/6.1  | 0.6     | 0%     | 0.0086    | 0.0092   | 98991   |
 | openspec | gpt-6.1-terra     | 48  | 0.0/6.1  | 0.3     | 0%     | 0.0546    | 0.0546   | 69489   |
 | openspec | gpt-6.2-sol       | 48  | 0.0/6.1  | 0.1     | 0%     | 0.1529    | 0.1529   | 110015  |
