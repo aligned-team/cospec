@@ -41,7 +41,16 @@ import '../../src/commands/status.ts'
 import '../../src/commands/sync-specs.ts'
 import '../../src/commands/validate.ts'
 
-afterAll(cleanupAll)
+// Two hundred and more temp projects: removing them can outlast Bun's 5 s hook default.
+afterAll(cleanupAll, { timeout: 60_000 })
+
+/**
+ * One row. It builds projects of its own and waits on the two tools, so the rows run side by side.
+ * A check over what the rows recorded (38.0, the sweep) is a plain `test`, which runs after them.
+ */
+function it(name: string, run: () => Promise<void>): void {
+  test.concurrent(name, run, 240_000)
+}
 
 // --- fixture builders --------------------------------------------------------
 
@@ -659,7 +668,7 @@ const NAMELESS_FRAGMENT = 'is missing a requirement name'
 // --- 1. each lane keeps its own severities -----------------------------------------
 
 describe('1. each lane keeps its own severities', () => {
-  test('1.1 the legacy lane relays every binary finding at the binary level', async () => {
+  it('1.1 the legacy lane relays every binary finding at the binary level', async () => {
     const root = mkTempRepo({ git: true })
     buildSpecDriven(root, 'legacy-oracle', ORACLE_SPECS, TASKS_MISNUMBERED)
     const bin = await binaryIssues(root, 'legacy-oracle')
@@ -696,7 +705,7 @@ describe('1. each lane keeps its own severities', () => {
     ])
   })
 
-  test('1.2 native: a header-only SHALL/MUST is one ERROR with the move hint', async () => {
+  it('1.2 native: a header-only SHALL/MUST is one ERROR with the move hint', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'header-only', { 'widgets/spec.md': HEADER_ONLY_SHALL })
     const { report } = await cospecValidate(root, 'header-only')
@@ -711,7 +720,7 @@ describe('1. each lane keeps its own severities', () => {
     )
   })
 
-  test('1.2 twin: the delegated header-only SHALL/MUST WARNING is not relayed', async () => {
+  it('1.2 twin: the delegated header-only SHALL/MUST WARNING is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'header-only', { 'widgets/spec.md': HEADER_ONLY_SHALL })
     const delegated = binaryOne(
@@ -728,7 +737,7 @@ describe('1. each lane keeps its own severities', () => {
 // --- 2. task numbering warns --------------------------------------------------------
 
 describe('2. task numbering', () => {
-  test('2.1 a cospec-typed change warns on a mismatched and a duplicate task id', async () => {
+  it('2.1 a cospec-typed change warns on a mismatched and a duplicate task id', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(
       root,
@@ -764,7 +773,7 @@ describe('2. task numbering', () => {
     expect(exitCode).toBe(1)
   })
 
-  test('2.3 the legacy lane carries the binary numbering WARNINGs and no tasks/id-*', async () => {
+  it('2.3 the legacy lane carries the binary numbering WARNINGs and no tasks/id-*', async () => {
     const root = mkTempRepo({ git: true })
     buildSpecDriven(
       root,
@@ -798,7 +807,7 @@ const buildLivingPair = (root: string): void =>
   buildFeat(root, 'living-pair', { 'widgets/spec.md': LIVING_ADDED_IDENTICAL_AND_MODIFIED })
 
 describe('3. cross-section conflicts appear in the validate preview', () => {
-  test('3.1 native: REMOVED+ADDED of one name is refused, as the binary archive does', async () => {
+  it('3.1 native: REMOVED+ADDED of one name is refused, as the binary archive does', async () => {
     const root = mkTempRepo({ git: true })
     buildRemovedAndAdded(root)
     const { report, exitCode } = await cospecValidate(root, 'remove-and-add')
@@ -814,7 +823,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(archived.moved).toBe(false)
   })
 
-  test('3.1 twin: the delegated ADDED/REMOVED conflict is not relayed', async () => {
+  it('3.1 twin: the delegated ADDED/REMOVED conflict is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildRemovedAndAdded(root)
     const delegated = binaryOne(
@@ -825,7 +834,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('3.2 native: a fresh capability both ADDing and MODIFYing a name is refused', async () => {
+  it('3.2 native: a fresh capability both ADDing and MODIFYing a name is refused', async () => {
     const root = mkTempRepo({ git: true })
     buildGadgets(root)
     const { report } = await cospecValidate(root, 'gadgets-pair')
@@ -844,7 +853,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(archived.moved).toBe(false)
   })
 
-  test('3.2 twin: the delegated MODIFIED/ADDED conflict is not relayed', async () => {
+  it('3.2 twin: the delegated MODIFIED/ADDED conflict is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildGadgets(root)
     const delegated = binaryOne(
@@ -855,7 +864,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('3.3 native: a living ADDED-identical plus MODIFIED is no longer a false PASS', async () => {
+  it('3.3 native: a living ADDED-identical plus MODIFIED is no longer a false PASS', async () => {
     const root = mkTempRepo({ git: true })
     buildLivingPair(root)
     const { report, exitCode } = await cospecValidate(root, 'living-pair')
@@ -873,7 +882,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(archived.moved).toBe(false)
   })
 
-  test('3.3 twin: the delegated MODIFIED/ADDED conflict is not relayed', async () => {
+  it('3.3 twin: the delegated MODIFIED/ADDED conflict is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildLivingPair(root)
     const delegated = binaryOne(
@@ -884,7 +893,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('3.4 a fold-variant REMOVED+ADDED is not a conflict, and the binary archives it', async () => {
+  it('3.4 a fold-variant REMOVED+ADDED is not a conflict, and the binary archives it', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'fold-pair', { 'widgets/spec.md': REMOVED_AND_ADDED_FOLD })
     const root = mkTempRepo({ git: true })
@@ -904,7 +913,7 @@ describe('3. cross-section conflicts appear in the validate preview', () => {
 // --- 4. skipped headers get a rule id ---------------------------------------------------
 
 describe('4. skipped headers', () => {
-  test('4.1 native: a divider above the first requirement is an INFO; in-block headers are refused', async () => {
+  it('4.1 native: a divider above the first requirement is an INFO; in-block headers are refused', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'skipped', { 'widgets/spec.md': SKIPPED_HEADERS })
     const root = mkTempRepo({ git: true })
@@ -939,7 +948,7 @@ describe('4. skipped headers', () => {
     expect(depth[0]?.line).toBe(lineOf(SKIPPED_HEADERS, '### Scenario: Shallow'))
   })
 
-  test('4.1 twin: none of the delegated skipped-header INFOs is relayed', async () => {
+  it('4.1 twin: none of the delegated skipped-header INFOs is relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'skipped', { 'widgets/spec.md': SKIPPED_HEADERS })
     const bin = await binaryIssues(root, 'skipped')
@@ -949,7 +958,7 @@ describe('4. skipped headers', () => {
     for (const d of delegated) expect(messages(report)).not.toContain(d.message)
   })
 
-  test('4.2 a never-delegated change still reports its skipped headers', async () => {
+  it('4.2 a never-delegated change still reports its skipped headers', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'skipped-local', { 'widgets/spec.md': SKIPPED_HEADERS }, { proposal: false })
     const { report } = await cospecValidate(root, 'skipped-local')
@@ -970,7 +979,7 @@ const buildEmptySection = (root: string): void =>
   buildFeat(root, 'empty-section', { 'widgets/spec.md': EMPTY_SECTION })
 
 describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
-  test('entry 1: empty delta sections pair with archive/no-ops', async () => {
+  it('entry 1: empty delta sections pair with archive/no-ops', async () => {
     const root = mkTempRepo({ git: true })
     buildEmptySection(root)
     const delegated = binaryOne(
@@ -983,7 +992,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(byRule(report, 'archive/no-ops')).toHaveLength(1)
   })
 
-  test('entry 2: no deltas at all pairs with archive/no-ops', async () => {
+  it('entry 2: no deltas at all pairs with archive/no-ops', async () => {
     const root = mkTempRepo({ git: true })
     buildEmptySection(root)
     const delegated = binaryOne(
@@ -996,7 +1005,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(byRule(report, 'archive/no-ops')).toHaveLength(1)
   })
 
-  test('entry 3: a non-requirement header pairs with deltas/skipped-header', async () => {
+  it('entry 3: a non-requirement header pairs with deltas/skipped-header', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'harmless', { 'widgets/spec.md': HARMLESS_SKIPPED })
     const delegated = binaryFind(await binaryIssues(root, 'harmless'), SKIPPED_FRAGMENT)
@@ -1010,7 +1019,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     }
   })
 
-  test('entry 4: a nameless requirement header pairs with deltas/skipped-header', async () => {
+  it('entry 4: a nameless requirement header pairs with deltas/skipped-header', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'nameless', { 'widgets/spec.md': NAMELESS_BEFORE_FIRST })
     const delegated = binaryOne(await binaryIssues(root, 'nameless'), NAMELESS_FRAGMENT)
@@ -1022,7 +1031,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(native[0]?.message).toContain('is missing a requirement name')
   })
 
-  test('entry 5: a skipped ### Scenario: pairs with deltas/scenario-depth', async () => {
+  it('entry 5: a skipped ### Scenario: pairs with deltas/scenario-depth', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'skipped', { 'widgets/spec.md': SKIPPED_HEADERS })
     const delegated = binaryFind(await binaryIssues(root, 'skipped'), SKIPPED_FRAGMENT).filter(
@@ -1054,7 +1063,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     ],
     ['no keyword anywhere', 'should contain SHALL or MUST (RFC 2119', 'WARNING', 'Plain thing'],
   ] as const)
-    test(`entry 6: the ${shape} SHALL/MUST finding pairs with deltas/requirement-shape`, async () => {
+    it(`entry 6: the ${shape} SHALL/MUST finding pairs with deltas/requirement-shape`, async () => {
       const root = mkTempRepo({ git: true })
       buildFeat(root, 'shall-shapes', { 'widgets/spec.md': SHALL_SHAPES })
       const delegated = binaryFind(await binaryIssues(root, 'shall-shapes'), fragment).filter((i) =>
@@ -1071,7 +1080,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
 
   // Round 6: SHALL/MUST counts only in the body the binary reads, so a SHALL
   // in a scenario step is none — cospec's ERROR pairs with the binary WARNING.
-  test('entry 6: a SHALL only in a scenario step pairs with deltas/requirement-shape', async () => {
+  it('entry 6: a SHALL only in a scenario step pairs with deltas/requirement-shape', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'shall-in-scenario', { 'widgets/spec.md': SHALL_IN_SCENARIO_ONLY })
     const delegated = binaryOne(
@@ -1086,7 +1095,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('entry 7: missing requirement text pairs with deltas/requirement-shape', async () => {
+  it('entry 7: missing requirement text pairs with deltas/requirement-shape', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'shall-shapes', { 'widgets/spec.md': SHALL_SHAPES })
     const delegated = binaryOne(
@@ -1106,7 +1115,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
 
   // Round 5: the binary refuses an empty statement however many scenario
   // steps say SHALL, so cospec does too, and the pair is one finding.
-  test('entry 7: an empty body with a SHALL only in a scenario pairs with deltas/requirement-shape', async () => {
+  it('entry 7: an empty body with a SHALL only in a scenario pairs with deltas/requirement-shape', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'buffing', { 'widgets/spec.md': EMPTY_BODY_SHALL_IN_SCENARIO })
     const delegated = binaryOne(await binaryIssues(root, 'buffing'), 'is missing requirement text')
@@ -1123,7 +1132,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(native[0]?.message).toContain('"Widget buffing"')
   })
 
-  test('entry 8: the ADDED/REMOVED conflict pairs with archive/added-exists', async () => {
+  it('entry 8: the ADDED/REMOVED conflict pairs with archive/added-exists', async () => {
     const root = mkTempRepo({ git: true })
     buildRemovedAndAdded(root)
     const delegated = binaryOne(
@@ -1136,7 +1145,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
     expect(byRule(report, 'archive/added-exists')).toHaveLength(1)
   })
 
-  test('entry 9: the MODIFIED/ADDED conflict pairs with archive/added-exists', async () => {
+  it('entry 9: the MODIFIED/ADDED conflict pairs with archive/added-exists', async () => {
     const root = mkTempRepo({ git: true })
     buildLivingPair(root)
     const delegated = binaryOne(
@@ -1151,7 +1160,7 @@ describe('5.1 one pinned-message test per DUPLICATE_CLASSES entry', () => {
 })
 
 describe('5.2 a delegated finding survives where its cospec twin is silent', () => {
-  test('entries 1 and 2: under --fast the empty-section and no-deltas ERRORs are kept', async () => {
+  it('entries 1 and 2: under --fast the empty-section and no-deltas ERRORs are kept', async () => {
     const root = mkTempRepo({ git: true })
     buildEmptySection(root)
     const bin = await binaryIssues(root, 'empty-section')
@@ -1165,7 +1174,7 @@ describe('5.2 a delegated finding survives where its cospec twin is silent', () 
     for (const d of delegated) expect(messages(report)).toContain(respellRemedies(d.message))
   })
 
-  test('entries 8 and 9: under --fast both cross-section ERRORs are kept', async () => {
+  it('entries 8 and 9: under --fast both cross-section ERRORs are kept', async () => {
     const pairs: [(root: string) => void, string, string][] = [
       [buildRemovedAndAdded, 'remove-and-add', 'Requirement present in both ADDED and REMOVED'],
       [buildGadgets, 'gadgets-pair', 'Requirement present in both MODIFIED and ADDED'],
@@ -1180,7 +1189,7 @@ describe('5.2 a delegated finding survives where its cospec twin is silent', () 
     }
   })
 
-  test('entries 3 and 4: two skipped headers in one file are each suppressed by their own twin', async () => {
+  it('entries 3 and 4: two skipped headers in one file are each suppressed by their own twin', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'two-skipped', { 'widgets/spec.md': TWO_SKIPPED })
     const delegated = binaryFind(await binaryIssues(root, 'two-skipped'), SKIPPED_FRAGMENT)
@@ -1192,7 +1201,7 @@ describe('5.2 a delegated finding survives where its cospec twin is silent', () 
     expect(linesOf(native)).toEqual(linesOf(delegated))
   })
 
-  test('entries 3 and 5: headers inside an HTML comment keep their delegated INFOs', async () => {
+  it('entries 3 and 5: headers inside an HTML comment keep their delegated INFOs', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'commented', { 'widgets/spec.md': COMMENTED_HEADERS })
     const delegated = binaryFind(await binaryIssues(root, 'commented'), SKIPPED_FRAGMENT)
@@ -1212,7 +1221,7 @@ describe('5.2 a delegated finding survives where its cospec twin is silent', () 
 })
 
 describe('5.3 an empty section is one finding', () => {
-  test('5.3 exactly archive/no-ops, with neither delegated twin', async () => {
+  it('5.3 exactly archive/no-ops, with neither delegated twin', async () => {
     const root = mkTempRepo({ git: true })
     buildEmptySection(root)
     const { report } = await cospecValidate(root, 'empty-section')
@@ -1333,7 +1342,7 @@ The system SHALL do a widget thing.
 `
 
 describe('10. the archive family reads what the binary archive reads', () => {
-  test('10.1 REMOVED X plus ADDED "X <!-- note -->" is accepted, as the binary archives it', async () => {
+  it('10.1 REMOVED X plus ADDED "X <!-- note -->" is accepted, as the binary archives it', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'comment-name', { 'widgets/spec.md': REMOVED_AND_ADDED_COMMENT_NAME })
     const root = mkTempRepo({ git: true })
@@ -1349,7 +1358,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(exitCode).toBe(0)
   })
 
-  test('10.2 native: an ADDED inside a comment that collides is refused', async () => {
+  it('10.2 native: an ADDED inside a comment that collides is refused', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'commented-add', { 'widgets/spec.md': COMMENTED_ADDED_COLLISION })
     const root = mkTempRepo({ git: true })
@@ -1367,7 +1376,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(exitCode).toBe(1)
   })
 
-  test('10.2 twin: the delegated already-exists dry-run INFO is not relayed', async () => {
+  it('10.2 twin: the delegated already-exists dry-run INFO is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'commented-add', { 'widgets/spec.md': COMMENTED_ADDED_COLLISION })
     const delegated = binaryOne(
@@ -1379,7 +1388,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('10.3 native: a MODIFIED inside a comment whose target is missing is refused', async () => {
+  it('10.3 native: a MODIFIED inside a comment whose target is missing is refused', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'commented-mod', { 'widgets/spec.md': COMMENTED_MODIFIED_MISSING })
     const root = mkTempRepo({ git: true })
@@ -1397,7 +1406,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(exitCode).toBe(1)
   })
 
-  test('10.3 twin: the delegated not-found dry-run INFO is not relayed', async () => {
+  it('10.3 twin: the delegated not-found dry-run INFO is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'commented-mod', { 'widgets/spec.md': COMMENTED_MODIFIED_MISSING })
     const delegated = binaryOne(
@@ -1409,7 +1418,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('10.4 a comment-bearing header missing SHALL/MUST is reported once, by its binary name', async () => {
+  it('10.4 a comment-bearing header missing SHALL/MUST is reported once, by its binary name', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'comment-shall', { 'widgets/spec.md': COMMENT_NAMED_NO_SHALL })
     const root = mkTempRepo({ git: true })
@@ -1433,7 +1442,7 @@ describe('10. the archive family reads what the binary archive reads', () => {
     expect(shape[0]?.message).toContain('"Widget polishing <!-- restated -->"')
   })
 
-  test('10.5 a commented ### Scenario: keeps its delegated INFO beside a real one', async () => {
+  it('10.5 a commented ### Scenario: keeps its delegated INFO beside a real one', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'two-shallow', { 'widgets/spec.md': SHALLOW_AND_COMMENTED_SCENARIO })
     const root = mkTempRepo({ git: true })
@@ -1547,7 +1556,7 @@ describe('11. a header that splits a requirement is refused at pre-flight', () =
   ] as const) {
     const build = (root: string): void => buildFeat(root, name, { 'widgets/spec.md': text })
 
-    test(`${row} native: "${header}" inside a block is an archive/split-requirement ERROR, as the binary archive refuses`, async () => {
+    it(`${row} native: "${header}" inside a block is an archive/split-requirement ERROR, as the binary archive refuses`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -1564,7 +1573,7 @@ describe('11. a header that splits a requirement is refused at pre-flight', () =
       expect(exitCode).toBe(1)
     })
 
-    test(`${row} twin: the delegated skipped-header INFO for "${header}" is not relayed`, async () => {
+    it(`${row} twin: the delegated skipped-header INFO for "${header}" is not relayed`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const delegated = binaryFind(await binaryIssues(root, name), `Header "${header}"`)
@@ -1576,7 +1585,7 @@ describe('11. a header that splits a requirement is refused at pre-flight', () =
     })
   }
 
-  test('11.5 an in-block header carrying its own scenario stays an INFO, as the binary archives it', async () => {
+  it('11.5 an in-block header carrying its own scenario stays an INFO, as the binary archives it', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'harmless', { 'widgets/spec.md': HARMLESS_SKIPPED })
     const root = mkTempRepo({ git: true })
@@ -1596,7 +1605,7 @@ describe('11. a header that splits a requirement is refused at pre-flight', () =
 
   // Re-pointed in round 3 (verification 16.1): with the split unchecked, the
   // header is cospec's own INFO again, and the binary's INFO is its twin.
-  test('11.6 under --fast the split is not checked: the header keeps its INFO, once', async () => {
+  it('11.6 under --fast the split is not checked: the header keeps its INFO, once', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'split-before', { 'widgets/spec.md': SPLIT_BEFORE_SCENARIO })
     const delegated = binaryOne(
@@ -1668,7 +1677,7 @@ describe('12. a structurally invalid living spec is refused at pre-flight', () =
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living })
 
-    test(`${row} native: a living spec whose requirement ${fragment} is an archive/target-invalid ERROR`, async () => {
+    it(`${row} native: a living spec whose requirement ${fragment} is an archive/target-invalid ERROR`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -1682,7 +1691,7 @@ describe('12. a structurally invalid living spec is refused at pre-flight', () =
       expect(exitCode).toBe(1)
     })
 
-    test(`${row} twin: the delegated structurally-invalid dry-run INFO is not relayed`, async () => {
+    it(`${row} twin: the delegated structurally-invalid dry-run INFO is not relayed`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const delegated = binaryOne(
@@ -1698,7 +1707,7 @@ describe('12. a structurally invalid living spec is refused at pre-flight', () =
 
   // cli-surface-parity row 11.1: the per-line dedupe reads a header holding
   // `"`, which the narrowed `[^"\n]*` pattern missed, reporting one defect twice.
-  test('12.5 a duplicated quoted requirement header is reported once, by cospec', async () => {
+  it('12.5 a duplicated quoted requirement header is reported once, by cospec', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(
       root,
@@ -1721,7 +1730,7 @@ describe('12. a structurally invalid living spec is refused at pre-flight', () =
     expect(exitCode).toBe(1)
   })
 
-  test('12.4 a fenced requirement header outside ## Requirements is not a defect', async () => {
+  it('12.4 a fenced requirement header outside ## Requirements is not a defect', async () => {
     const build = (root: string): void =>
       buildFeat(
         root,
@@ -1761,7 +1770,7 @@ describe('13. the legacy lane relays each round-2 shape at the binary level', ()
     ['legacy-living-stray', MODIFIED_CACHING, LIVING_STRAY],
     ['legacy-living-stray-comment', MODIFIED_CACHING, LIVING_STRAY_COMMENTED],
   ] as const)
-    test(`13.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
+    it(`13.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, { 'widgets/spec.md': text }, TASKS_DONE, living)
       const bin = await binaryIssues(root, name)
@@ -1856,7 +1865,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
   const buildFenced = (root: string): void =>
     buildFeat(root, 'fenced-opener', { 'widgets/spec.md': FENCED_COMMENT_OPENER })
 
-  test('14.1 a "<!--" inside a fenced example hides no scenario, as the binary archives it', async () => {
+  it('14.1 a "<!--" inside a fenced example hides no scenario, as the binary archives it', async () => {
     const root = mkTempRepo({ git: true })
     buildFenced(root)
     const bin = await binaryIssues(root, 'fenced-opener')
@@ -1869,7 +1878,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
     expect(exitCode).toBe(0)
   })
 
-  test('14.2 cospec archive archives the same change: its hard gate reads the same scan', async () => {
+  it('14.2 cospec archive archives the same change: its hard gate reads the same scan', async () => {
     const root = mkTempRepo({ git: true })
     buildFenced(root)
     const res = await cospec(['archive', 'fenced-opener'], { cwd: root })
@@ -1885,7 +1894,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
       { living: LIVING_COMMENTED_SCENARIO },
     )
 
-  test('14.3 native: a living scenario inside a comment that the MODIFIED omits is archive/scenario-preservation', async () => {
+  it('14.3 native: a living scenario inside a comment that the MODIFIED omits is archive/scenario-preservation', async () => {
     const root = mkTempRepo({ git: true })
     buildHiddenLiving(root)
     const archived = await binaryArchive(buildHiddenLiving, 'hidden-living')
@@ -1899,7 +1908,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
     expect(exitCode).toBe(1)
   })
 
-  test('14.3 twin: the delegated omits-scenario ERROR is not relayed', async () => {
+  it('14.3 twin: the delegated omits-scenario ERROR is not relayed', async () => {
     const root = mkTempRepo({ git: true })
     buildHiddenLiving(root)
     const delegated = binaryOne(await binaryIssues(root, 'hidden-living'), 'omits scenario(s)')
@@ -1908,7 +1917,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('14.4 a comment-bearing MODIFIED header dropping a scenario is one finding, by its binary name', async () => {
+  it('14.4 a comment-bearing MODIFIED header dropping a scenario is one finding, by its binary name', async () => {
     const build = (root: string): void =>
       buildFeat(
         root,
@@ -1930,7 +1939,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
     expect(messages(report)).not.toContain(delegated.message)
   })
 
-  test('14.5 a MODIFIED keeping a living scenario only inside a comment is clean, as the binary archives it', async () => {
+  it('14.5 a MODIFIED keeping a living scenario only inside a comment is clean, as the binary archives it', async () => {
     const build = (root: string): void =>
       buildFeat(
         root,
@@ -1958,7 +1967,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living })
 
-    test(`${row} native: the living spec's ${fragment} is an archive/target-invalid ERROR, as the binary archive refuses`, async () => {
+    it(`${row} native: the living spec's ${fragment} is an archive/target-invalid ERROR, as the binary archive refuses`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -1972,7 +1981,7 @@ describe('14. one view model: the scan is fence-aware and the archive family rea
       expect(exitCode).toBe(1)
     })
 
-    test(`${row} twin: the delegated structurally-invalid dry-run INFO is not relayed`, async () => {
+    it(`${row} twin: the delegated structurally-invalid dry-run INFO is not relayed`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const delegated = binaryOne(
@@ -2038,7 +2047,7 @@ describe('15. a skipped header inside a surviving living requirement is refused 
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': delta }, { living })
 
-    test(`${row} ${what} splitting a living requirement the delta keeps is archive/rebuilt-spec-invalid`, async () => {
+    it(`${row} ${what} splitting a living requirement the delta keeps is archive/rebuilt-spec-invalid`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       // The binary's validate never sees it: its dry run stops before the
@@ -2081,7 +2090,7 @@ describe('15. a skipped header inside a surviving living requirement is refused 
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': delta }, { living })
 
-    test(`${row} ${what} is clean, as the binary archives it`, async () => {
+    it(`${row} ${what} is clean, as the binary archives it`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -2099,7 +2108,7 @@ describe('15. a skipped header inside a surviving living requirement is refused 
 // --- 16. --fast keeps the skipped-header INFO wherever the split is not checked -----------
 
 describe('16. under --fast a splitting header keeps its deltas/skipped-header INFO', () => {
-  test('16.2 a never-delegated change under --fast still reports the header', async () => {
+  it('16.2 a never-delegated change under --fast still reports the header', async () => {
     const build = (root: string): void =>
       buildFeat(
         root,
@@ -2268,7 +2277,7 @@ describe('17. one pinned-message test per round-3 DUPLICATE_CLASSES entry', () =
   for (const [entry, name, delta, fragment, rule, nativeFragment] of ROUND3_ENTRIES) {
     const build = (root: string): void => buildFeat(root, name, { 'widgets/spec.md': delta })
 
-    test(`entry ${entry} (${name}): "${fragment}" pairs with ${rule}`, async () => {
+    it(`entry ${entry} (${name}): "${fragment}" pairs with ${rule}`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -2282,7 +2291,7 @@ describe('17. one pinned-message test per round-3 DUPLICATE_CLASSES entry', () =
     })
   }
 
-  test('entries 14-18: under --fast every archive/* twin is unchecked and the delegated ERROR is kept', async () => {
+  it('entries 14-18: under --fast every archive/* twin is unchecked and the delegated ERROR is kept', async () => {
     for (const [, name, delta, fragment, rule] of ROUND3_ENTRIES) {
       if (!rule.startsWith('archive/')) continue
       const root = mkTempRepo({ git: true })
@@ -2312,7 +2321,7 @@ describe('18. the legacy lane relays each round-3 shape at the binary level', ()
       ([, entryName, delta]) => [`legacy-${entryName}`, delta, LIVING] as const,
     ),
   ] as const)
-    test(`18.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
+    it(`18.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, { 'widgets/spec.md': text }, TASKS_DONE, living)
       const bin = await binaryIssues(root, name)
@@ -2627,7 +2636,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
   for (const r of REBUILT_REFUSED) {
     const build = (root: string): void => buildRebuilt(root, r)
 
-    test(`${r.row} ${r.name}: the binary archive refuses the rebuilt spec, and so does cospec`, async () => {
+    it(`${r.row} ${r.name}: the binary archive refuses the rebuilt spec, and so does cospec`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       // The binary's validate never sees it: its dry run stops before the
@@ -2650,7 +2659,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
   for (const r of REBUILT_ARCHIVED) {
     const build = (root: string): void => buildRebuilt(root, r)
 
-    test(`${r.row} ${r.name}: the binary archives it, and cospec is clean`, async () => {
+    it(`${r.row} ${r.name}: the binary archives it, and cospec is clean`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       await binaryIssues(root, r.name)
@@ -2664,7 +2673,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
     })
   }
 
-  test('20.15 a level-1 header inside a delta block re-parents its scenario: refused on the delta line', async () => {
+  it('20.15 a level-1 header inside a delta block re-parents its scenario: refused on the delta line', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'rb-delta-h1', { 'widgets/spec.md': ADDED_H1_BEFORE_SCENARIO })
     const root = mkTempRepo({ git: true })
@@ -2684,7 +2693,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
     expect(exitCode).toBe(1)
   })
 
-  test('20.16 a nameless ### between two scenarios is a split leaving a requirement with no text', async () => {
+  it('20.16 a nameless ### between two scenarios is a split leaving a requirement with no text', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'rb-blank-header', { 'widgets/spec.md': ADDED_BLANK_HEADER })
     const root = mkTempRepo({ git: true })
@@ -2706,7 +2715,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
     expect(exitCode).toBe(1)
   })
 
-  test('20.30 cospec archive refuses a rebuilt-spec defect before delegating', async () => {
+  it('20.30 cospec archive refuses a rebuilt-spec defect before delegating', async () => {
     const r = REBUILT_REFUSED.find((x) => x.name === 'rb-preamble-notes')!
     const root = mkTempRepo({ git: true })
     buildRebuilt(root, r)
@@ -2716,7 +2725,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
     expect(existsSync(join(root, `openspec/changes/${r.name}`))).toBe(true)
   })
 
-  test('20.31 cospec archive archives a living spec with no ## Requirements, as the binary does', async () => {
+  it('20.31 cospec archive archives a living spec with no ## Requirements, as the binary does', async () => {
     const r = REBUILT_ARCHIVED.find((x) => x.name === 'rb-no-requirements-section')!
     const root = mkTempRepo({ git: true })
     buildRebuilt(root, r)
@@ -2725,7 +2734,7 @@ describe('20. the rebuilt spec is validated as the archive validates it', () => 
     expect(existsSync(join(root, `openspec/changes/${r.name}`))).toBe(false)
   })
 
-  test('20.32 a never-delegated change reports the same rebuilt-spec defect', async () => {
+  it('20.32 a never-delegated change reports the same rebuilt-spec defect', async () => {
     const r = REBUILT_REFUSED.find((x) => x.name === 'rb-preamble-notes')!
     const root = mkTempRepo({ git: true })
     buildRebuilt(root, { ...r, name: 'rb-preamble-notes-bare' }, false)
@@ -2774,7 +2783,7 @@ describe('20.40 the rebuilt spec the port builds is the spec the binary archive 
     ['bb-new-purpose', LIVING, 'gadgets', { 'gadgets/spec.md': GADGETS_WITH_PURPOSE }],
   ]
   for (const [name, living, capability, specs] of shapes)
-    test(`20.40 ${name}`, async () => {
+    it(`20.40 ${name}`, async () => {
       const root = mkTempRepo({ git: true })
       buildFeat(root, `bb-${name}`, specs, { living })
       const livingPath = join(root, `openspec/specs/${capability}/spec.md`)
@@ -2931,7 +2940,7 @@ describe('21. one pinned-message test per round-4 DUPLICATE_CLASSES entry', () =
   for (const [entry, name, specs, fragment, level, rule, nativeFragment] of ROUND4_ENTRIES) {
     const build = (root: string): void => buildFeat(root, name, { ...specs })
 
-    test(`entry ${entry} (${name}): "${fragment}" pairs with ${rule}`, async () => {
+    it(`entry ${entry} (${name}): "${fragment}" pairs with ${rule}`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const delegated = binaryOne(await binaryIssues(root, name), fragment)
@@ -2942,7 +2951,7 @@ describe('21. one pinned-message test per round-4 DUPLICATE_CLASSES entry', () =
     })
   }
 
-  test('entries 21-24 under --fast: the deltas/* twins still fire, so the binary twin is dropped', async () => {
+  it('entries 21-24 under --fast: the deltas/* twins still fire, so the binary twin is dropped', async () => {
     for (const [, name, specs, fragment, , rule] of ROUND4_ENTRIES) {
       if (rule.startsWith('archive/') && rule !== 'archive/split-requirement') continue
       const root = mkTempRepo({ git: true })
@@ -2953,7 +2962,7 @@ describe('21. one pinned-message test per round-4 DUPLICATE_CLASSES entry', () =
     }
   })
 
-  test('entries 19-20 under --fast: the archive/* twin is unchecked and the binary finding is kept', async () => {
+  it('entries 19-20 under --fast: the archive/* twin is unchecked and the binary finding is kept', async () => {
     for (const [, name, specs, fragment, , rule] of ROUND4_ENTRIES) {
       if (!rule.startsWith('archive/') || rule === 'archive/split-requirement') continue
       const root = mkTempRepo({ git: true })
@@ -3089,7 +3098,7 @@ describe('22. a never-delegated change is refused natively on every conflict sha
   for (const [name, delta, fragment, rule, requirement] of CONFLICT_SHAPES) {
     const bare = `bare-${name}`
 
-    test(`22.1 ${name}: no relay, and ${rule} names "${requirement}"`, async () => {
+    it(`22.1 ${name}: no relay, and ${rule} names "${requirement}"`, async () => {
       const root = mkTempRepo({ git: true })
       buildFeat(root, bare, { 'widgets/spec.md': delta }, { proposal: false })
       expect(binaryOne(await binaryIssues(root, bare), fragment).level).toBe('ERROR')
@@ -3113,7 +3122,7 @@ describe('22. a never-delegated change is refused natively on every conflict sha
   for (const [name, delta, fragment] of CONFLICT_SHAPES.filter(
     ([, , , rule]) => rule === 'archive/op-conflict',
   )) {
-    test(`22.2 entry 25 (${name}): the delegated "${fragment}" pairs with archive/op-conflict`, async () => {
+    it(`22.2 entry 25 (${name}): the delegated "${fragment}" pairs with archive/op-conflict`, async () => {
       const root = mkTempRepo({ git: true })
       buildFeat(root, name, { 'widgets/spec.md': delta })
       const delegated = binaryOne(await binaryIssues(root, name), fragment)
@@ -3148,7 +3157,7 @@ describe('23. the legacy lane relays each round-4 shape at the binary level', ()
     ),
   ]
   for (const [name, specs, living] of legacyRows)
-    test(`23.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
+    it(`23.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, specs, TASKS_DONE, living)
       const bin = await binaryIssues(root, name)
@@ -3285,7 +3294,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
       const name = `rt-${shape}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void =>
         buildRetire(root, name, living, REMOVED_BOTH, lane.proposal)
-      test(`${id} ${shape}${lane.label}: the archive refuses the retirement, naming the content, and so does cospec`, async () => {
+      it(`${id} ${shape}${lane.label}: the archive refuses the retirement, naming the content, and so does cospec`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         expect((await binaryIssues(root, name)).filter((i) => i.level !== 'INFO')).toEqual([])
@@ -3312,7 +3321,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
       const id = `26.${k + 21}${lane.suffix}`
       const name = `rt-${shape}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void => buildRetire(root, name, living, delta, lane.proposal)
-      test(`${id} ${shape}${lane.label}: nothing is removed, so the archive writes the empty spec and refuses it, and so does cospec`, async () => {
+      it(`${id} ${shape}${lane.label}: nothing is removed, so the archive writes the empty spec and refuses it, and so does cospec`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         expect((await binaryIssues(root, name)).filter((i) => i.level !== 'INFO')).toEqual([])
@@ -3337,7 +3346,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
       const name = `rt-${shape}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void =>
         buildRetire(root, name, living, REMOVED_BOTH, lane.proposal)
-      test(`${id} ${shape}${lane.label}: the archive retires the capability, and cospec is clean`, async () => {
+      it(`${id} ${shape}${lane.label}: the archive retires the capability, and cospec is clean`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         expect((await binaryIssues(root, name)).filter((i) => i.level !== 'INFO')).toEqual([])
@@ -3355,7 +3364,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
     }
   })
 
-  test('26.40 cospec archive refuses a blocked retirement before delegating', async () => {
+  it('26.40 cospec archive refuses a blocked retirement before delegating', async () => {
     const root = mkTempRepo({ git: true })
     buildRetire(root, 'rt-cospec-blocked', inPreamble('Intro prose.\n\n'), REMOVED_BOTH, true)
     const res = await cospec(['archive', 'rt-cospec-blocked'], { cwd: root })
@@ -3365,7 +3374,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
     expect(existsSync(join(root, 'openspec/specs/widgets/spec.md'))).toBe(true)
   })
 
-  test('26.41 cospec archive retires a capability whose Purpose holds a ### Requirements heading', async () => {
+  it('26.41 cospec archive retires a capability whose Purpose holds a ### Requirements heading', async () => {
     const root = mkTempRepo({ git: true })
     buildRetire(root, 'rt-cospec-h3', LIVING_REQUIREMENTS_IN_PURPOSE, REMOVED_BOTH, true)
     const res = await cospec(['archive', 'rt-cospec-h3'], { cwd: root })
@@ -3376,7 +3385,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
 
   // The port's audit against the pinned binary's own merge builder, imported
   // from its dist: the same slices, the same removal count, the same lines.
-  test('26.50 the retirement inputs rebuildSpec reports equal the binary buildUpdatedSpec', async () => {
+  it('26.50 the retirement inputs rebuildSpec reports equal the binary buildUpdatedSpec', async () => {
     const specsApply = (await import(
       join(dirname(openspecBinPath()), '../dist/core/specs-apply.js')
     )) as {
@@ -3447,7 +3456,7 @@ describe('26. retire_capabilities retires only what the archive retires', () => 
     }
   })
 
-  test('26.42 without the marker the refusal names the content, not the marker it would not help', async () => {
+  it('26.42 without the marker the refusal names the content, not the marker it would not help', async () => {
     const name = 'rt-unmarked-prose'
     const living = inPreamble('Intro prose.\n\n')
     const build = (root: string): void =>
@@ -3540,7 +3549,7 @@ describe('27. a commented requirement in a delta is checked as a visible one is'
     // Round 6: `deltas/requirement-shape` reads the delta as the binary's
     // validator does, comments kept, so the commented block is its finding —
     // on the commented header's line — and the rebuilt spec leaves it alone.
-    test(`27.1 ${name} (never delegated): the binary refuses it, and deltas/requirement-shape reports it on the commented header`, async () => {
+    it(`27.1 ${name} (never delegated): the binary refuses it, and deltas/requirement-shape reports it on the commented header`, async () => {
       const root = mkTempRepo({ git: true })
       build(root, false)
       const bin = binaryOne(await binaryIssues(root, `${name}-bare`), fragment)
@@ -3555,7 +3564,7 @@ describe('27. a commented requirement in a delta is checked as a visible one is'
       expect(byRule(report, REBUILT)).toEqual([])
     })
 
-    test(`27.2 entry ${entry} (${name}): "${fragment}" pairs with deltas/requirement-shape`, async () => {
+    it(`27.2 entry ${entry} (${name}): "${fragment}" pairs with deltas/requirement-shape`, async () => {
       const root = mkTempRepo({ git: true })
       build(root, true)
       const delegated = binaryOne(await binaryIssues(root, name), fragment)
@@ -3571,7 +3580,7 @@ describe('27. a commented requirement in a delta is checked as a visible one is'
     })
   }
 
-  test("27.3 under --fast the commented block is still deltas/requirement-shape's, and the binary twin is dropped", async () => {
+  it("27.3 under --fast the commented block is still deltas/requirement-shape's, and the binary twin is dropped", async () => {
     for (const [, name, delta, fragment] of ROUND5_ENTRIES) {
       const root = mkTempRepo({ git: true })
       buildFeat(root, `${name}-fast`, { 'widgets/spec.md': delta })
@@ -3583,7 +3592,7 @@ describe('27. a commented requirement in a delta is checked as a visible one is'
     }
   })
 
-  test("27.4 a visible block with no scenario is still deltas/requirement-shape's alone", async () => {
+  it("27.4 a visible block with no scenario is still deltas/requirement-shape's alone", async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(
       root,
@@ -3621,7 +3630,7 @@ describe('28. a split piece counts every child the rebuilt spec counts', () => {
       const change = `${name}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void =>
         buildFeat(root, change, { 'widgets/spec.md': delta }, { proposal: lane.proposal })
-      test(`${id}${lane.suffix} ${name}${lane.label}: the binary INFOs the header and archives, and cospec does not refuse it`, async () => {
+      it(`${id}${lane.suffix} ${name}${lane.label}: the binary INFOs the header and archives, and cospec does not refuse it`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         const delegated = binaryOne(await binaryIssues(root, change), 'Header "### Notes"')
@@ -3640,7 +3649,7 @@ describe('28. a split piece counts every child the rebuilt spec counts', () => {
       })
     }
 
-  test('28.3 a ##### with no body is no scenario: the split is still refused, as the binary refuses it', async () => {
+  it('28.3 a ##### with no body is no scenario: the split is still refused, as the binary refuses it', async () => {
     const build = (root: string): void =>
       buildFeat(root, 'h5-no-body', { 'widgets/spec.md': H5_NO_BODY })
     const root = mkTempRepo({ git: true })
@@ -3681,7 +3690,7 @@ describe('29. a requirement with no statement is refused natively', () => {
         { proposal },
       )
 
-    test(`${id} ${name} (never delegated): the binary validate and archive refuse it, and so does cospec`, async () => {
+    it(`${id} ${name} (never delegated): the binary validate and archive refuse it, and so does cospec`, async () => {
       const root = mkTempRepo({ git: true })
       build(root, false)
       const bin = await binaryIssues(root, `${name}-bare`)
@@ -3695,7 +3704,7 @@ describe('29. a requirement with no statement is refused natively', () => {
       expect(byRule(report, REBUILT)).toEqual([])
     })
 
-    test(`${id} ${name}: the delegated ERROR pairs with the native one`, async () => {
+    it(`${id} ${name}: the delegated ERROR pairs with the native one`, async () => {
       const root = mkTempRepo({ git: true })
       build(root, true)
       const delegated = (await binaryIssues(root, name)).filter((i) => i.level === 'ERROR')
@@ -3736,7 +3745,7 @@ describe('30. the legacy lane relays each round-5 shape at the binary level', ()
     ['legacy-buffing', { 'widgets/spec.md': EMPTY_BODY_SHALL_IN_SCENARIO }, LIVING, false],
   ]
   for (const [name, specs, living, retire] of legacyRows)
-    test(`30.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
+    it(`30.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, specs, TASKS_DONE, living)
       if (retire)
@@ -3821,7 +3830,7 @@ describe('32. a requirement statement is read off the body the binary reads', ()
       const change = `${name}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void =>
         buildFeat(root, change, { 'widgets/spec.md': delta }, { proposal: lane.proposal })
-      test(`${id} ${name}${lane.label}: the binary validates and archives it, and cospec is clean`, async () => {
+      it(`${id} ${name}${lane.label}: the binary validates and archives it, and cospec is clean`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         expect((await binaryIssues(root, change)).filter((i) => i.level !== 'INFO')).toEqual([])
@@ -3843,7 +3852,7 @@ describe('32. a requirement statement is read off the body the binary reads', ()
       const change = `${name}${lane.proposal ? '' : '-bare'}`
       const build = (root: string): void =>
         buildFeat(root, change, { 'widgets/spec.md': delta }, { proposal: lane.proposal })
-      test(`${id} ${name}${lane.label}: the binary warns that the body has no SHALL/MUST, and cospec says so`, async () => {
+      it(`${id} ${name}${lane.label}: the binary warns that the body has no SHALL/MUST, and cospec says so`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         const delegated = binaryOne(
@@ -3909,7 +3918,7 @@ describe('33. retire_capabilities counts only when the binary would honour it', 
         writeFiles(root, { [`openspec/changes/${name}/.openspec.yaml`]: yaml })
         after?.(root)
       }
-      test(`${id} ${shape}${lane.label}: the archive cannot honour the marker and refuses, and so does cospec, quoting its reason`, async () => {
+      it(`${id} ${shape}${lane.label}: the archive cannot honour the marker and refuses, and so does cospec, quoting its reason`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         const archived = await binaryArchiveJson(build, name)
@@ -3929,7 +3938,7 @@ describe('33. retire_capabilities counts only when the binary would honour it', 
       })
     }
 
-  test('33.5 cospec archive refuses the unhonourable marker before delegating', async () => {
+  it('33.5 cospec archive refuses the unhonourable marker before delegating', async () => {
     const root = mkTempRepo({ git: true })
     buildFeat(root, 'rtm-cospec', { 'widgets/spec.md': REMOVED_BOTH })
     writeFiles(root, { 'openspec/changes/rtm-cospec/.openspec.yaml': RETIRE_METADATA[0]![2] })
@@ -3943,7 +3952,7 @@ describe('33. retire_capabilities counts only when the binary would honour it', 
   // The port's audit against the pinned dist's own marker read, imported from
   // it: the same verdict and the same reason over every metadata and schema
   // shape below.
-  test('33.50 the marker read equals the binary readRetireCapabilitiesMarker', async () => {
+  it('33.50 the marker read equals the binary readRetireCapabilitiesMarker', async () => {
     const dist = (await import(
       join(dirname(openspecBinPath()), '../dist/utils/change-metadata.js')
     )) as { readRetireCapabilitiesMarker: (changeDir: string) => MarkerRead }
@@ -4031,7 +4040,7 @@ describe('33. retire_capabilities counts only when the binary would honour it', 
     const name = `rtm-valid${lane.proposal ? '' : '-bare'}`
     const build = (root: string): void =>
       buildRetire(root, name, LIVING, REMOVED_BOTH, lane.proposal)
-    test(`33.6${lane.suffix} valid metadata${lane.label}: the archive retires the capability, and cospec is clean`, async () => {
+    it(`33.6${lane.suffix} valid metadata${lane.label}: the archive retires the capability, and cospec is clean`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchiveJson(build, name)
@@ -4217,7 +4226,7 @@ describe('34. differential table: cospec accepts exactly what the binary accepts
   for (const [id, name, delta, living, extra] of DIFFERENTIAL) {
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': delta, ...extra }, { living })
-    test(`${id} ${name}: validate --strict and archive agree with the binary's`, async () => {
+    it(`${id} ${name}: validate --strict and archive agree with the binary's`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const binValidate = (await binaryIssues(root, name)).every((i) => i.level === 'INFO')
@@ -4243,7 +4252,7 @@ describe('34. differential table: cospec accepts exactly what the binary accepts
     const bare = `${name}-bare`
     const buildBare = (root: string): void =>
       buildFeat(root, bare, { 'widgets/spec.md': delta, ...extra }, { living, proposal: false })
-    test(`${id}n ${name} (never delegated): cospec's spec rules refuse exactly what the binary refuses`, async () => {
+    it(`${id}n ${name} (never delegated): cospec's spec rules refuse exactly what the binary refuses`, async () => {
       const root = mkTempRepo({ git: true })
       buildBare(root)
       // Read without recording it for the sweep (section 19): nothing is
@@ -4279,7 +4288,7 @@ describe('35. the legacy lane relays each round-6 shape at the binary level', ()
     ),
   ]
   for (const [name, delta, yaml] of legacyRows)
-    test(`35.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
+    it(`35.1 ${name}: every binary finding is relayed at its level, and no cospec rule runs`, async () => {
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, { 'widgets/spec.md': delta })
       if (yaml !== undefined)
@@ -4367,7 +4376,7 @@ describe('36. the scenario-depth masked-view exception', () => {
   const build = (root: string): void =>
     buildFeat(root, 'commented-misdepth', { 'widgets/spec.md': COMMENTED_MISDEPTH_SCENARIO })
 
-  test('36.1 commented mis-depth scenario: the binary archives it and cospec raises no deltas/scenario-depth', async () => {
+  it('36.1 commented mis-depth scenario: the binary archives it and cospec raises no deltas/scenario-depth', async () => {
     const archived = await binaryArchive(build, 'commented-misdepth')
     expect(archived.exitCode).toBe(0)
     expect(archived.moved).toBe(true)
@@ -4565,14 +4574,14 @@ describe('37. a scenario missing its trigger or outcome step is a relayed WARNIN
   }
 
   for (const [id, shape, body, missing] of STEP_SHAPES) {
-    test(`${id} ${shape}: an ADDED requirement's scenario, in a typed change`, async () => {
+    it(`${id} ${shape}: an ADDED requirement's scenario, in a typed change`, async () => {
       const name = `steps-added-${shape}`
       const root = mkTempRepo({ git: true })
       buildFeat(root, name, { 'widgets/spec.md': ADDED_SIZING(body) })
       await expectRelayed(root, name, missing, [], await binaryIssues(root, name))
     })
 
-    test(`${id}s ${shape}: a main spec's scenario`, async () => {
+    it(`${id}s ${shape}: a main spec's scenario`, async () => {
       const root = mkTempRepo({ git: true })
       writeLivingSpec(root, 'widgets', LIVING_SIZING(body))
       const res = await openspec(
@@ -4588,7 +4597,7 @@ describe('37. a scenario missing its trigger or outcome step is a relayed WARNIN
 
   const SUBSET = new Set(['well-formed', 'neither', 'no-outcome'])
   for (const [id, shape, body, missing] of STEP_SHAPES.filter(([, s]) => SUBSET.has(s))) {
-    test(`${id}m ${shape}: a MODIFIED requirement's scenario, in a typed change`, async () => {
+    it(`${id}m ${shape}: a MODIFIED requirement's scenario, in a typed change`, async () => {
       const name = `steps-modified-${shape}`
       const root = mkTempRepo({ git: true })
       buildFeat(
@@ -4600,7 +4609,7 @@ describe('37. a scenario missing its trigger or outcome step is a relayed WARNIN
       await expectRelayed(root, name, missing, [], await binaryIssues(root, name))
     })
 
-    test(`${id}l ${shape}: an ADDED requirement's scenario, in a legacy spec-driven change`, async () => {
+    it(`${id}l ${shape}: an ADDED requirement's scenario, in a legacy spec-driven change`, async () => {
       const name = `steps-legacy-${shape}`
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, name, { 'widgets/spec.md': ADDED_SIZING(body) })
@@ -4608,7 +4617,7 @@ describe('37. a scenario missing its trigger or outcome step is a relayed WARNIN
     })
   }
 
-  test('37.16 an unlabeled level-4 child is not a scenario the check reads', async () => {
+  it('37.16 an unlabeled level-4 child is not a scenario the check reads', async () => {
     const name = 'steps-unlabeled'
     const root = mkTempRepo({ git: true })
     const delta = `${ADDED_SIZING('- **WHEN** a caller sizes a widget\n- **THEN** the widget is sized')}
@@ -4625,7 +4634,7 @@ The sizing is advisory prose.
     expect(exitCode).toBe(0)
   })
 
-  test('37.17 CRLF line endings read the same: one warning for the step-less scenario', async () => {
+  it('37.17 CRLF line endings read the same: one warning for the step-less scenario', async () => {
     const name = 'steps-crlf'
     const root = mkTempRepo({ git: true })
     buildFeat(root, name, {
@@ -4637,7 +4646,7 @@ The sizing is advisory prose.
   // The `--specs` lane is a different delegation from `<name> --type spec`: the binary validates
   // every main spec at once and cospec layers its own checks over that answer.
   for (const [, shape, body, missing] of STEP_SHAPES.filter(([, s]) => SUBSET.has(s))) {
-    test(`37.18 ${shape}: a main spec's scenario through --specs --strict`, async () => {
+    it(`37.18 ${shape}: a main spec's scenario through --specs --strict`, async () => {
       const root = mkTempRepo({ git: true })
       writeLivingSpec(root, 'widgets', LIVING_SIZING(body))
       const theirs = await openspec(['validate', '--specs', '--strict', '--json'], root)
@@ -4682,7 +4691,7 @@ describe('38. deltas/orphaned-requirement reports exactly what the binary report
   }
   const found: Record<string, number> = {}
   for (const [id, name, delta, living] of DIFFERENTIAL.filter(([row]) => ORPHAN_ROWS.has(row))) {
-    test(`38.${id.slice(3)} ${name}: the same orphans as the binary's`, async () => {
+    it(`38.${id.slice(3)} ${name}: the same orphans as the binary's`, async () => {
       const root = mkTempRepo({ git: true })
       const change = `${name}-orphans`
       buildFeat(root, change, { 'widgets/spec.md': delta }, { living })
@@ -5010,7 +5019,7 @@ describe('39. the 1.16 parser facts: cospec reads a spec or delta as the binary 
       buildFeat(root, name, { [`${cap}/spec.md`]: delta }, { living })
     const label = row.guard === true ? ' (already matches)' : ''
 
-    test(`${id} ${name}${label}: validate plain and --strict, archive and the merged specs agree with the binary's`, async () => {
+    it(`${id} ${name}${label}: validate plain and --strict, archive and the merged specs agree with the binary's`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const bin = await binaryVerdicts(root, name)
@@ -5034,7 +5043,7 @@ describe('39. the 1.16 parser facts: cospec reads a spec or delta as the binary 
     const bare = `${name}-bare`
     const buildBare = (root: string): void =>
       buildFeat(root, bare, { [`${cap}/spec.md`]: delta }, { living, proposal: false })
-    test(`${id}n ${name} (never delegated)${label}: cospec's own rules reach the binary's verdict, plain and --strict`, async () => {
+    it(`${id}n ${name} (never delegated)${label}: cospec's own rules reach the binary's verdict, plain and --strict`, async () => {
       const root = mkTempRepo({ git: true })
       buildBare(root)
       const bin = await binaryVerdicts(root, bare)
@@ -5052,7 +5061,7 @@ describe('39. the 1.16 parser facts: cospec reads a spec or delta as the binary 
       })
     })
 
-    test(`${id}l ${name} (legacy lane)${label}: every binary finding is relayed at its level`, async () => {
+    it(`${id}l ${name} (legacy lane)${label}: every binary finding is relayed at its level`, async () => {
       const legacy = `${name}-legacy`
       const root = mkTempRepo({ git: true })
       buildSpecDriven(root, legacy, { [`${cap}/spec.md`]: delta }, TASKS_DONE, living ?? LIVING)
@@ -5079,7 +5088,7 @@ describe('39. the 1.16 parser facts: cospec reads a spec or delta as the binary 
     })
 
     if (row.merges === true || row.refusesMerge === true)
-      test(`${id}r ${name}${label}: the rebuilt spec is what the binary's archive ${row.merges === true ? 'writes' : 'refuses to write'}`, async () => {
+      it(`${id}r ${name}${label}: the rebuilt spec is what the binary's archive ${row.merges === true ? 'writes' : 'refuses to write'}`, async () => {
         const root = mkTempRepo({ git: true })
         build(root)
         const livingPath = join(root, `openspec/specs/${cap}/spec.md`)
@@ -5120,7 +5129,7 @@ describe('39.30 a living spec the binary refuses is an archive/target-invalid ER
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living })
 
-    test(`${id} native: ${name} is one archive/target-invalid ERROR naming ${JSON.stringify(fragment)}`, async () => {
+    it(`${id} native: ${name} is one archive/target-invalid ERROR naming ${JSON.stringify(fragment)}`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const archived = await binaryArchive(build, name)
@@ -5134,7 +5143,7 @@ describe('39.30 a living spec the binary refuses is an archive/target-invalid ER
       expect(exitCode).toBe(1)
     })
 
-    test(`${id} twin: ${name}'s delegated dry-run INFO is not relayed beside it`, async () => {
+    it(`${id} twin: ${name}'s delegated dry-run INFO is not relayed beside it`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const delegated = binaryOne(
@@ -5147,7 +5156,7 @@ describe('39.30 a living spec the binary refuses is an archive/target-invalid ER
     })
   }
 
-  test('39.16 a closed `## Purpose ##` and `## Requirements ##` is a structurally valid living spec', async () => {
+  it('39.16 a closed `## Purpose ##` and `## Requirements ##` is a structurally valid living spec', async () => {
     const name = 'p-living-closed'
     const build = (root: string): void =>
       buildFeat(root, name, { 'widgets/spec.md': MODIFIED_CACHING }, { living: LIVING_CLOSED })
@@ -5165,7 +5174,7 @@ describe('39.30 a living spec the binary refuses is an archive/target-invalid ER
 describe('39.31 a living spec is read as the binary reads it: validate --strict agrees on every spec shape', () => {
   const specRows = PARSER_ROWS.filter((r) => r.living !== undefined)
   for (const { id, name, living } of specRows)
-    test(`${id}s ${name}: validate widgets --type spec --strict agrees with the binary's`, async () => {
+    it(`${id}s ${name}: validate widgets --type spec --strict agrees with the binary's`, async () => {
       const root = mkTempRepo({ git: true })
       writeLivingSpec(root, 'widgets', living!)
       const argv = ['validate', 'widgets', '--type', 'spec', '--strict', '--json']
@@ -5186,7 +5195,7 @@ describe('39.41 a delta whose only section is named for an inherited property ha
   for (const row of PARSER_ROWS.filter((r) =>
     /^p-section-(?:constructor|proto|tostring)-only$/.test(r.name),
   )) {
-    test(`39.41 ${row.name}: deltas/header-present is the one ERROR the binary's "No delta sections found" is, never twice`, async () => {
+    it(`39.41 ${row.name}: deltas/header-present is the one ERROR the binary's "No delta sections found" is, never twice`, async () => {
       const root = mkTempRepo({ git: true })
       buildFeat(root, row.name, { 'widgets/spec.md': row.delta })
       const delegated = binaryOne(await binaryIssues(root, row.name), 'No delta sections found')
@@ -5212,7 +5221,7 @@ describe('39.40 a requirement under an unrecognized `## … Requirements` sectio
   for (const row of PARSER_ROWS.filter((r) =>
     /orphan|deprecated|unrecognized|notes|above/.test(r.name),
   )) {
-    test(`39.40 ${row.name}: the same orphans, at the same levels and places, as the binary's, never twice`, async () => {
+    it(`39.40 ${row.name}: the same orphans, at the same levels and places, as the binary's, never twice`, async () => {
       const root = mkTempRepo({ git: true })
       const change = `${row.name}-orphans`
       buildFeat(root, change, { 'widgets/spec.md': row.delta }, { living: row.living })
@@ -5276,7 +5285,7 @@ describe('40. archive/scenario-preservation at validate time, as the binary grad
     const name = `sp-drop-name${lane.proposal ? '' : '-bare'}`
     const build = buildDrop(name, DROP_A_NAME, lane.proposal)
 
-    test(`40.1${lane.suffix} a dropped scenario name${lane.label}: plain validate is the one ERROR the binary's is, exit 1`, async () => {
+    it(`40.1${lane.suffix} a dropped scenario name${lane.label}: plain validate is the one ERROR the binary's is, exit 1`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const plainBin = await openspec(['validate', name, '--json'], root)
@@ -5297,7 +5306,7 @@ describe('40. archive/scenario-preservation at validate time, as the binary grad
       }
     })
 
-    test(`40.2${lane.suffix} a dropped scenario name${lane.label}: archive and sync-specs still refuse at the hard gate, under the binary archive's code`, async () => {
+    it(`40.2${lane.suffix} a dropped scenario name${lane.label}: archive and sync-specs still refuse at the hard gate, under the binary archive's code`, async () => {
       const bin = await binaryArchiveJson(build, name)
       expect({ exit: bin.exitCode, moved: bin.moved, code: bin.code }).toEqual({
         exit: 1,
@@ -5327,7 +5336,7 @@ describe('40. archive/scenario-preservation at validate time, as the binary grad
     const name = `sp-drop-body${lane.proposal ? '' : '-bare'}`
     const build = buildDrop(name, DROP_A_BODY, lane.proposal)
 
-    test(`40.3${lane.suffix} a header left with no body${lane.label}: validate passes as the binary's does, as a WARNING (ERROR under --strict)`, async () => {
+    it(`40.3${lane.suffix} a header left with no body${lane.label}: validate passes as the binary's does, as a WARNING (ERROR under --strict)`, async () => {
       const root = mkTempRepo({ git: true })
       build(root)
       const plainBin = await openspec(['validate', name, '--json'], root)
@@ -5345,7 +5354,7 @@ describe('40. archive/scenario-preservation at validate time, as the binary grad
       expect(byRule(report, 'archive/scenario-preservation').map((i) => i.level)).toEqual(['ERROR'])
     })
 
-    test(`40.4${lane.suffix} a header left with no body${lane.label}: the binary archives it; cospec refuses at the hard gate in its own words, under the same code`, async () => {
+    it(`40.4${lane.suffix} a header left with no body${lane.label}: the binary archives it; cospec refuses at the hard gate in its own words, under the same code`, async () => {
       const copy = mkTempRepo({ git: true })
       build(copy)
       const up = await openspec(['archive', name, '-y'], copy)
@@ -5380,7 +5389,7 @@ describe('40.5 the scenario baseline is the first ## Requirements section', () =
     { name: 'sp-notes-copy', proposal: true, label: '' },
     { name: 'sp-notes-copy-bare', proposal: false, label: ' (never delegated)' },
   ])
-    test(`40.5 a same-named requirement under ## Notes${lane.label}: refused once as a structure defect, with no phantom scenario drop`, async () => {
+    it(`40.5 a same-named requirement under ## Notes${lane.label}: refused once as a structure defect, with no phantom scenario drop`, async () => {
       const root = mkTempRepo({ git: true })
       build(lane.name, lane.proposal)(root)
       const bin = await openspec(['validate', lane.name, '--strict', '--json'], root)
@@ -5404,7 +5413,7 @@ describe('40.6 closing # runs in cospec own artifact grammars', () => {
   const CLOSED_PROPOSAL = FEAT_PROPOSAL.replace(/^## (.+)$/gm, '## $1 ##')
   const rulesOf = (report: JsonReport): string[] => Object.keys(report.summary.byRule).toSorted()
 
-  test('40.6 a proposal whose ## headings are closed validates as the unclosed one does, and as the binary validates it', async () => {
+  it('40.6 a proposal whose ## headings are closed validates as the unclosed one does, and as the binary validates it', async () => {
     const open = mkTempRepo({ git: true })
     buildFeat(open, 'sp-open', { 'widgets/spec.md': MODIFIED_CACHING })
     const closedRoot = mkTempRepo({ git: true })
@@ -5430,7 +5439,7 @@ describe('40.6 closing # runs in cospec own artifact grammars', () => {
     expect(apply.exitCode).toBe(0)
   })
 
-  test('40.7 a blocked-by heading with a closing run still blocks: status and list report the gate', async () => {
+  it('40.7 a blocked-by heading with a closing run still blocks: status and list report the gate', async () => {
     const entries = '- [ ] `other-change`\n'
     const heading = (run: string) =>
       `# Dependencies\n\n## Blocked by${run}\n\n${entries}\n## Soft-blocked by${run}\n\nNone.\n`
@@ -5456,7 +5465,7 @@ describe('40.6 closing # runs in cospec own artifact grammars', () => {
     expect(gates[1]).toEqual(gates[0])
   })
 
-  test('40.8 a [critical] verification group with a closing run keeps its marker: validate refuses the @unit-only row', async () => {
+  it('40.8 a [critical] verification group with a closing run keeps its marker: validate refuses the @unit-only row', async () => {
     const verification = (run: string) =>
       `# Verification\n\n## 1. Widgets behave [critical]${run}\n\n- [x] 1.1 @unit (agent) render a widget -> rendered\n`
     const rules: string[][] = []
