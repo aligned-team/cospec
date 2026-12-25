@@ -112,11 +112,11 @@ itself.
 
 `cospec config edit`, `config profile` with no preset, and `config reset --all`
 without `-y`/`--yes` SHALL be terminal-handover execs: the embedded copy is
-spawned with inherited stdio, `shell: false`, and `BUN_BE_BUN=1`,
-`OPENSPEC_TELEMETRY=0`, `OPENSPEC_NO_COMPLETIONS=1`, and the child's exit code,
-including `130` for a cancelled prompt, SHALL propagate unchanged. They SHALL
-declare no `RunExpectation` (the handover exception). Each SHALL pre-validate
-before handing over.
+spawned with inherited stdio, `shell: false`, `OPENSPEC_TELEMETRY=0` and
+`OPENSPEC_NO_COMPLETIONS=1`, and the child's exit code, including `130` for a
+cancelled prompt, SHALL propagate unchanged. They SHALL declare no
+`RunExpectation` (the handover exception). Each SHALL pre-validate before
+handing over.
 
 #### Scenario: Editing hands the terminal to the editor
 
@@ -209,6 +209,11 @@ before handing over.
 - **WHEN** the picker runs with a relative `XDG_CONFIG_HOME`
 - **THEN** the selection is written to the file that path names from the
   invocation directory
+
+#### Scenario: A cospec started by the editor is a normal cospec
+
+- **WHEN** the editor that `cospec config edit` starts runs `cospec version`
+- **THEN** it prints cospec's version report
 
 ### Requirement: Every config subcommand honours the one-JSON-document invariant
 
