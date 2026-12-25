@@ -68,6 +68,7 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
     'the wrapped binary: cospec’s own preload files in its cache, never a project file',
   'apps/cli/src/core/root.ts':
     'root selection: the binary’s own resolver ported byte for byte (`RawSelectionError` relays its message), over the invocation directory, the pointer file and the global config, never a managed file',
+  'apps/cli/src/canon/yaml.ts': "cospec's own embedded canon, never a project file",
   'apps/cli/src/core/schema-compose.ts': "cospec's own embedded canon, never a project file",
   'apps/cli/src/core/spec-paths.ts':
     '`init --language` contains its config write through `assertPathWithin` (PR 6’s refusal); its other reads discover spec files for validate and archive',

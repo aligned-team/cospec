@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { parse } from 'yaml'
 
-import { canonFile } from '../canon/embedded.ts'
+import { canonYaml } from '../canon/yaml.ts'
 
 /**
  * Canon → openspec `schema.yaml` composer (DESIGN §3). The 11 `canon/types/<type>.yaml` files plus
@@ -174,8 +174,8 @@ interface SimpleArtifactMeta {
  * inside `bun build --compile` output.
  */
 function readYaml<T>(rel: string, canonDir?: string): T {
-  const path = canonDir === undefined ? canonFile(rel) : join(canonDir, rel)
-  return parse(readFileSync(path, 'utf8')) as T
+  if (canonDir === undefined) return canonYaml<T>(rel)
+  return parse(readFileSync(join(canonDir, rel), 'utf8')) as T
 }
 
 interface CanonBundle {
