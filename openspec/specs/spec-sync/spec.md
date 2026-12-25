@@ -14,11 +14,11 @@ the same change is the binary's early-sync no-op.
 ### Requirement: Sync-specs merges a change's delta specs without archiving it
 
 `cospec sync-specs <change>` SHALL, in order, stopping at the first refusal with
-nothing written to the real tree: resolve the root and change as archive does;
-run archive's pre-merge checks; run the binary's `archive <change> -y` on a
-scratch copy of the root; copy back only what that run changed; verify on disk.
-The change SHALL stay active and byte-identical, nothing SHALL be written under
-`openspec/changes/archive/`, and the tasks gate and
+the real tree untouched: resolve as archive does; run archive's revalidation and
+scenario-preservation gate; run the binary's `archive <change> -y` on a scratch
+copy; copy back only what that run changed; verify on disk. The change SHALL
+stay active and byte-identical, nothing written under
+`openspec/changes/archive/`. The required-artifacts gate, the tasks gate and
 `archive/verification-incomplete` SHALL NOT run.
 
 #### Scenario: A MODIFIED delta is synced and the change stays active
@@ -51,6 +51,13 @@ The change SHALL stay active and byte-identical, nothing SHALL be written under
   command verifies on disk that every copied file's bytes equal the scratch
   file's, every deleted file is absent, and no other file under
   `openspec/specs/` changed
+
+#### Scenario: A change archive refuses as unwritten is still synced
+
+- **WHEN** `cospec sync-specs` runs on a stamped `feat` change that has a valid
+  delta but no `proposal.md` and no `tasks.md`
+- **THEN** it merges the delta and exits 0, the change stays active, and
+  `cospec archive` still refuses it, naming both files
 
 ### Requirement: The synced main specs are byte-identical to archive's
 
