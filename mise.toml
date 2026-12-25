@@ -211,6 +211,10 @@ run = "bash scripts/mise-tasks/vendor/openspec"
 description = "Fail if the committed openspec bundle drifts from a fresh build of the pin"
 run = "bash scripts/mise-tasks/vendor/openspec --check"
 
+[tasks."vendor:released-headers"]
+description = "Regenerate the frontmatter headers every published release wrote (--all re-reads each)"
+run = "bun --no-env-file --config=bunfig.empty.toml --no-install scripts/mise-tasks/vendor/released-headers.ts"
+
 [tasks."openspec:schema:validate"]
 description = "Structurally validate each composed schema with the raw openspec CLI"
 run = """

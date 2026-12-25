@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 import pkg from '../../package.json'
+import { SKILL_FILE } from '../harness/adapters.ts'
+import {
+  CANON_HEADERS,
+  RELEASED_HEADERS,
+  type SurfaceHeaders,
+} from '../harness/released-headers.ts'
 import { assertInsideProject } from '../harness/scan-walk.ts'
 import { errnoCodeOf, type ReadFailures, readManaged } from './managed-read.ts'
 
@@ -60,8 +66,13 @@ export type WriteOutcome =
 export interface WriteResult {
   path: string
   outcome: WriteOutcome
-  /** Sidecar path written for `preserved-*` outcomes (`<path>.cospec-new`). */
+  /** The side file of a `preserved-*` outcome (`<path>.cospec-new`). */
   sidecar?: string
+  /**
+   * The file at `sidecar` holds text that is not known to be cospec's, so it was left as it is and
+   * the new version was not written. Present only then.
+   */
+  sidecarKept?: true
   /** `home` when `path` is an absolute path under the user's home directory, not the project. */
   scope?: 'home'
   /**
@@ -124,20 +135,111 @@ function readMeta(frontmatter: Record<string, unknown> | undefined): ManagedMeta
   }
 }
 
+/**
+ * The frontmatter a generated file is compared with cospec's releases by: the text inside the
+ * fences, equivalence-normalised, with the values of `generatedBy` and `contentHash` blanked.
+ * cospec writes those two itself, and the body rule checks the hash. `undefined` with no
+ * frontmatter.
+ */
+export function blankedHeader(text: string): string | undefined {
+  const header = FRONTMATTER.exec(normalizeEquivalent(text))?.[1]
+  return header?.replace(/^( {2}(?:generatedBy|contentHash): )\S+$/gm, '$1')
+}
+
+/** sha256 of the {@link blankedHeader}, first sixteen hex digits, as `released-headers.ts` lists it. */
+export function headerFingerprint(text: string): string | undefined {
+  const header = blankedHeader(text)
+  if (header === undefined) return undefined
+  return createHash('sha256').update(header, 'utf8').digest('hex').slice(0, 16)
+}
+
 export type ManagedState = 'managed' | 'modified' | 'foreign'
 
 /**
- * Classify existing markdown by its own provenance, without writing: `managed` when the
- * `metadata` block names cospec and its `contentHash` still matches the body, `modified`
- * when it names cospec but the body changed since, `foreign` when it carries no provenance.
+ * The place the header table files a generated file under: `skill` for a skill, whichever skills
+ * root holds it (every root is given the same headers), else the folder the file stands in. A
+ * header counts only where cospec wrote it: one tool's command header is often another's with a
+ * line or two taken out.
  */
-export function classifyManagedMarkdown(text: string): ManagedState {
+export function headerSurface(path: string): string {
+  return basename(path) === SKILL_FILE ? 'skill' : dirname(path)
+}
+
+/** Surface to the header fingerprints written there. */
+function bySurface(sets: readonly SurfaceHeaders[]): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map(
+    sets.flatMap(({ surfaces, headers }) => {
+      const set = new Set(headers)
+      return surfaces.map((surface) => [surface, set] as const)
+    }),
+  )
+}
+
+const CANON = bySurface(CANON_HEADERS)
+
+/** Release (`x.y.z`) to what it wrote. */
+const RELEASED: ReadonlyMap<string, ReturnType<typeof bySurface>> = new Map(
+  RELEASED_HEADERS.flatMap((group) => {
+    const written = bySurface(group.surfaces)
+    return group.releases.map((release) => [release, written] as const)
+  }),
+)
+
+/**
+ * Whether the file asked about is also, through a link or a hard link, the file at some other path
+ * cospec writes a generated file to, and `wrote` accepts that path. Two tools whose command
+ * folders are one folder both write there, so what cospec wrote at either name is its own at both.
+ */
+export type AlsoAt = (wrote: (path: string) => boolean) => boolean
+
+/**
+ * Whether the header of `text`, a file at `path` (and at any path `alsoAt` adds), is one cospec
+ * wrote there: that of `current` (the text a run would write at `path`), one this version writes,
+ * or one the release named in `generatedBy` wrote. The releases are asked one by one because later
+ * releases appended to descriptions, so a user who cuts that text back writes an older release's
+ * header.
+ */
+function isCospecHeader(
+  text: string,
+  path: string,
+  generatedBy: string | undefined,
+  current?: string,
+  alsoAt?: AlsoAt,
+): boolean {
+  const header = headerFingerprint(text)
+  if (header === undefined) return false
+  if (current !== undefined && header === headerFingerprint(current)) return true
+  const release = generatedBy?.replace(/^cospec@/, '') ?? ''
+  const wroteAt = (place: string): boolean => {
+    const surface = headerSurface(place)
+    return (
+      CANON.get(surface)?.has(header) === true ||
+      RELEASED.get(release)?.get(surface)?.has(header) === true
+    )
+  }
+  return wroteAt(path) || alsoAt?.(wroteAt) === true
+}
+
+/**
+ * Classify the markdown at `path` by its own provenance, without writing: `managed` when the
+ * `metadata` block names cospec, its `contentHash` matches the body and the header is one cospec
+ * wrote there ({@link isCospecHeader}), `modified` when it names cospec but either was changed
+ * since, `foreign` when it carries no provenance. A side file is asked about under the path of the
+ * file it stands beside.
+ */
+export function classifyManagedMarkdown(
+  text: string,
+  path: string,
+  current?: string,
+  alsoAt?: AlsoAt,
+): ManagedState {
   const { frontmatter, body } = splitFrontmatter(text)
   const meta = readMeta(frontmatter)
   if (meta === undefined || meta.author !== MANAGED_AUTHOR || meta.contentHash === undefined) {
     return 'foreign'
   }
-  return meta.contentHash === computeContentHash(body) ? 'managed' : 'modified'
+  if (meta.contentHash !== computeContentHash(body)) return 'modified'
+  return isCospecHeader(text, path, meta.generatedBy, current, alsoAt) ? 'managed' : 'modified'
 }
 
 /**
@@ -186,102 +288,6 @@ function atomicWrite(path: string, content: string): void {
   }
 }
 
-export interface WriteManagedOptions {
-  generatedBy?: string
-  /** Treat a user-modified managed file as unmodified (explicit clobber). */
-  force?: boolean
-}
-
-/**
- * The 6-outcome managed-write for a markdown-with-frontmatter file (DESIGN §6.5).
- * A version bump alone (same body, newer `generatedBy`) yields `updated` so the
- * one frontmatter line is refreshed.
- */
-export function writeManaged(
-  path: string,
-  fm: ManagedFrontmatter,
-  opts: WriteManagedOptions = {},
-): WriteResult {
-  const generatedBy = opts.generatedBy ?? CURRENT_GENERATED_BY
-  const full = renderManaged(fm, generatedBy)
-  const sidecar = `${path}.cospec-new`
-
-  if (!existsSync(path)) {
-    atomicWrite(path, full)
-    return { path, outcome: 'created' }
-  }
-
-  const existing = readFileSync(path, 'utf8')
-  const { frontmatter, body } = splitFrontmatter(existing)
-  const meta = readMeta(frontmatter)
-
-  if (meta === undefined || meta.author !== MANAGED_AUTHOR || meta.contentHash === undefined) {
-    atomicWrite(sidecar, full)
-    return { path, outcome: 'preserved-foreign', sidecar }
-  }
-
-  if (meta.contentHash === computeContentHash(body)) {
-    // Unmodified managed file.
-    if (normalizeEquivalent(body) === fm.body && meta.generatedBy === generatedBy) {
-      return { path, outcome: 'unchanged' }
-    }
-    atomicWrite(path, full)
-    return { path, outcome: 'updated' }
-  }
-
-  // User modified a managed file.
-  if (opts.force) {
-    atomicWrite(path, full)
-    return { path, outcome: 'forced' }
-  }
-  atomicWrite(sidecar, full)
-  return { path, outcome: 'preserved-modified', sidecar }
-}
-
-export interface WriteManifestOptions {
-  /** The last generated hash for this path from the manifest, if tracked. */
-  priorHash?: string
-  force?: boolean
-}
-
-/**
- * The same 6-outcome protocol for a frontmatter-less file (schema.yaml,
- * templates) tracked by the manifest instead of an in-file metadata block.
- */
-export function writeManagedManifestFile(
-  path: string,
-  content: string,
-  opts: WriteManifestOptions = {},
-): WriteResult {
-  const sidecar = `${path}.cospec-new`
-
-  if (!existsSync(path)) {
-    atomicWrite(path, content)
-    return { path, outcome: 'created' }
-  }
-
-  const existing = readFileSync(path, 'utf8')
-
-  if (opts.priorHash === undefined) {
-    // Exists but never tracked by us — foreign; never clobber.
-    atomicWrite(sidecar, content)
-    return { path, outcome: 'preserved-foreign', sidecar }
-  }
-
-  if (computeContentHash(existing) === opts.priorHash) {
-    if (normalizeEquivalent(existing) === content) return { path, outcome: 'unchanged' }
-    atomicWrite(path, content)
-    return { path, outcome: 'updated' }
-  }
-
-  if (opts.force) {
-    atomicWrite(path, content)
-    return { path, outcome: 'forced' }
-  }
-  atomicWrite(sidecar, content)
-  return { path, outcome: 'preserved-modified', sidecar }
-}
-
 /**
  * Resolve a manifest-supplied relative path to an absolute one, but only if it
  * stays strictly inside one of `roots` (each a directory cospec owns, expressed
@@ -317,36 +323,6 @@ export function resolveContainedPath(
     if (abs !== rootAbs && abs.startsWith(rootAbs + sep)) return abs
   }
   return undefined
-}
-
-/**
- * Delete a managed file that the current version no longer emits — only when it
- * is unmodified (hash matches the manifest) or `force`; otherwise leave it and
- * report `preserved-modified`. An already-absent file reports `removed`.
- *
- * `relpath` is a manifest key and therefore untrusted: it is run through
- * {@link resolveContainedPath} against `roots` before any filesystem access, so
- * a poisoned manifest cannot make this delete outside the dirs cospec owns.
- * Returns `undefined` (no-op) when the path escapes containment.
- */
-export function removeManagedFile(
-  cwd: string,
-  relpath: string,
-  roots: readonly string[],
-  priorHash: string | undefined,
-  force = false,
-): WriteResult | undefined {
-  const path = resolveContainedPath(cwd, relpath, roots)
-  if (path === undefined) return undefined
-  if (!existsSync(path)) return { path: relpath, outcome: 'removed' }
-  const existing = readFileSync(path, 'utf8')
-  if (force || (priorHash !== undefined && computeContentHash(existing) === priorHash)) {
-    // The lexical check above cannot see a link: re-check by realpath right before the delete.
-    assertInsideProject(cwd, path)
-    rmSync(path)
-    return { path: relpath, outcome: 'removed' }
-  }
-  return { path: relpath, outcome: 'preserved-modified' }
 }
 
 export interface Manifest {

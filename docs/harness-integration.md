@@ -157,8 +157,8 @@ Consent comes from `needsConsent`, not from the row's name. `init` moves a
 selected tool's root without asking, because selecting it is the consent;
 `update` asks only on an interactive terminal without `--json` or `--force`, and
 a "no" leaves the root and reports it. A cospec-authored skill in a legacy root
-follows the managed-file rule: it is removed only while its body still matches
-its stamped `contentHash`.
+follows the managed-file rule: it is removed only while it is unedited, body and
+header (`classifyManagedMarkdown`).
 
 Failures are isolated per file. `generate()` catches only the errno codes
 `EACCES`, `EPERM`, `EROFS`, `ENOTDIR` and `EISDIR` on a write, sidecar or
@@ -498,38 +498,95 @@ metadata:
 ```
 
 `contentHash` covers only the body, so a version bump alone changes one
-frontmatter line. `cospec update` re-composes every managed file and reports a
-per-file outcome:
+frontmatter line. The header is judged separately (below). `cospec update`
+re-composes every managed file and reports a per-file outcome:
 
 ```
-writeManaged(path, newBody):
-  not exists                          → CREATED (write frontmatter + body)
-  author ≠ cospec or no contentHash   → PRESERVED_FOREIGN (write path.cospec-new)
-  sha256(normalize(body)) == contentHash:   # unmodified managed file
-    normalize(body) == newBody and version match → UNCHANGED (no write)
-    else                                         → UPDATED (rewrite)
-  else:                               # user modified a managed file
-    --force                           → FORCED (rewrite)
-    else                              → PRESERVED_MODIFIED (write path.cospec-new)
+writeMarkdown(path, content):                          # commands/update.ts
+  not exists                                → CREATED
+  classifyManagedMarkdown(existing, path, content):
+    foreign    (no author: cospec or no contentHash)
+                                            → PRESERVED_FOREIGN (write beside)
+    managed    (body hashes to contentHash, header is one cospec wrote)
+      normalize(existing) == content        → UNCHANGED (no write)
+      else                                  → UPDATED (rewrite)
+    modified   (body or header edited)
+      --force                               → FORCED (rewrite)
+      else                                  → PRESERVED_MODIFIED (write beside)
+
+write beside (putBeside):
+  <path>.cospec-new absent, or its text is cospec's → write it
+  other text, or unreadable for a permission        → leave it, sidecarKept: true
 ```
 
-Schema files (YAML, no frontmatter) use hashes in
-`openspec/.cospec-manifest.json` with the same outcomes. `normalize` is
-`normalizeEquivalent`: a leading BOM and CRLF line endings are dropped before
-hashing and comparing, nothing else, so a CRLF checkout of an unedited file is
-unchanged and is not rewritten, and LF text keeps every hash ever stamped. All
-writes are atomic (tmp + rename). Files the current version no longer emits are
-deleted only when unmodified; an edited one is kept and reported as kept, with
-no `.cospec-new`. **Idempotence is a tested property**: a second consecutive
-`init`/`update` returns UNCHANGED for every file and leaves `git status` clean.
+Files with no frontmatter (schemas, templates, TOML and plain commands, rules)
+use hashes in `openspec/.cospec-manifest.json` with the same outcomes. A side
+file with a header is cospec's when `classifyManagedMarkdown` calls it managed;
+one without is cospec's when it hashes to the text to write or to the hash the
+manifest held for the path. A directory at the side path holds no text, so the
+write is tried and fails. `normalize` is `normalizeEquivalent`: a leading BOM
+and CRLF line endings are dropped before hashing and comparing, nothing else, so
+a CRLF checkout of an unedited file is unchanged and is not rewritten, and LF
+text keeps every hash ever stamped. All writes are atomic (tmp + rename). Files
+the current version no longer emits are deleted only when unmodified; an edited
+one is kept and reported as kept, with no `.cospec-new`. **Idempotence is a
+tested property**: a second consecutive `init`/`update` returns UNCHANGED for
+every file and leaves `git status` clean.
+
+### The header rule
+
+Every path that replaces or removes a generated Markdown file asks
+`classifyManagedMarkdown` (`core/managed-files.ts`). `headerFingerprint` is the
+sha256, cut to 16 hex digits, of the normalised frontmatter block with the
+values of `generatedBy` and `contentHash` blanked. A header is one cospec wrote
+when its fingerprint is that of the text to write (where the caller has it), or
+is listed for the file's place in `CANON_HEADERS` (what this tree writes) or in
+`RELEASED_HEADERS` under the release the file's `generatedBy` names. The
+releases are asked one by one: later releases appended to descriptions, so a
+user who cuts that text back writes an older release's header.
+
+The place (`headerSurface`) is `skill` for every `SKILL.md`, since every skills
+root is given the same headers, and otherwise the folder the file stands in.
+Another folder's header does not count: Claude's command without `category` and
+`tags` is Trae's, and Auggie's without `argument-hint` is OpenCode's. A side
+file is judged at the place of the file beside it. A test takes each line, each
+key and each pair of neighbouring keys out of every generated header and fails
+if the rest is read as cospec's.
+
+One file can stand under two tools' paths: a command folder linked to another
+tool's, or a linked or hard-linked file. It carries the header of whichever tool
+wrote last, so the judge takes an `alsoAt` question beside the path, and
+`update.ts` answers it from every command and skill path of every row that is
+the same file (`fileIdentity`). The side file is asked about the same way, and a
+side file with no header is also cospec's when it hashes to the manifest's or
+this run's text at one of those paths.
+
+Both lists live in `apps/cli/src/harness/released-headers.ts`, generated and
+committed. `mise run vendor:released-headers` reads each published release the
+table lacks (`--all`: every one) from its platform package on npm, checks the
+sha512 integrity, runs its `init` in a throwaway project with an environment
+built from nothing, and collects the headers with the place each was written. It
+also writes `apps/cli/test/fixtures/released-headers.json`, one blanked header
+per released fingerprint. `released-headers.test.ts` fails when `CANON_HEADERS`
+differs from what the tree renders. CI does not run the task.
+
+After every header edit, and before the next one, run `mise run generate`, then
+the task: the files on disk may carry a header that no release wrote and only
+the committed `CANON_HEADERS` knows. If a header changed again before the task
+ran, `generate` reports its own files as `preserved-modified`, and running the
+task afterwards does not help, since it records the newest header only. Run
+`mise run generate -- --force`, delete the `.cospec-new` files (git ignores
+them), then run the task.
 
 ### Reconciling `.cospec-new`
 
 When you have hand-edited a managed file and `update` wants to change it, cospec
 writes its version to `<file>.cospec-new` rather than clobbering yours. Diff the
 two, fold in what you want, delete the `.cospec-new`. `cospec doctor` nags about
-stale `.cospec-new` files. If you meant to discard your edits,
-`cospec update --force` overwrites (it prints a diff summary first).
+stale `.cospec-new` files. A side file whose text is not cospec's is left and
+named (`sidecarKept`; dry-run note `cospec_sidecar_kept`). If you meant to
+discard your edits, `cospec update --force` overwrites. It prints
+`forced <path>`, no diff.
 
 ## Claude settings merge
 
@@ -672,13 +729,13 @@ merged entry. If it does not parse, cospec prints the snippet and skips.
   roots: `.codex/skills` (Codex), `.kimi` (Kimi Code), `.windsurf` (Devin) and
   `.agent` (Antigravity). Each row's `legacyToolRoots` names its legacy roots,
   with `needsConsent` and `timing`. `legacy-skills.ts` moves OpenSpec's files
-  from them and cospec's own legacy Codex skills follow the managed-file rule: a
-  copy whose body still hashes to its stamped `contentHash` is removed once the
-  replacement exists under `.agents/skills`, and a hand-edited copy is left in
-  place and reported until `--force`. Empty directories are pruned with `rmdir`,
-  never `rm -r`, and `.codex/` itself is never removed (the rules file lives
-  there). While a legacy file or a pending move remains, `doctor` reports a
-  `legacy-layout` warning and `cospec update --check` exits `1`. The site's
+  from them and cospec's own legacy Codex skills follow the managed-file rule:
+  an unedited copy (body and header) is removed once the replacement exists
+  under `.agents/skills`, and a hand-edited copy is left in place and reported
+  until `--force`. Empty directories are pruned with `rmdir`, never `rm -r`, and
+  `.codex/` itself is never removed (the rules file lives there). While a legacy
+  file or a pending move remains, `doctor` reports a `legacy-layout` warning and
+  `cospec update --check` exits `1`. The site's
   [Harness setup](https://cospec.aligned.team/guide/harness-setup#legacy-tool-roots)
   page lists each root and its consent rule.
 - **Setup notes** — init ends by printing each selected row's `setupNote` in

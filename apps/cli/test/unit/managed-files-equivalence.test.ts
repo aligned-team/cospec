@@ -16,11 +16,9 @@ import {
   computeContentHash,
   manifestUpToDate,
   readManifest,
-  renderManaged,
-  writeManaged,
-  writeManagedManifestFile,
 } from '../../src/core/managed-files.ts'
 import { openspecPackageDir } from '../../src/core/openspec.ts'
+import { COPILOT_CLOUD_FILES, copilotAgentContent } from '../../src/harness/copilot-cloud.ts'
 
 const { normalizeCommandContent } = (await import(
   join(openspecPackageDir(), 'dist/core/shared/tool-detection.js')
@@ -220,16 +218,16 @@ describe('a file cospec never wrote is never treated as its own, whatever its by
   })
 })
 
-describe('the managed-file primitives agree', () => {
-  const fm = { fields: { name: 'x', description: 'y' }, body: 'line one\nline two\n' }
+const classifyAgent = (copy: string) => classifyManagedMarkdown(copy, COPILOT_CLOUD_FILES.agent)
 
+describe('the managed-file primitives agree', () => {
   test('a CRLF or BOM copy of a managed markdown file classifies as managed', () => {
-    const text = renderManaged(fm)
-    expect(classifyManagedMarkdown(text)).toBe('managed')
-    expect(classifyManagedMarkdown(crlf(text))).toBe('managed')
-    expect(classifyManagedMarkdown(`${BOM}${text}`)).toBe('managed')
-    expect(classifyManagedMarkdown(`${BOM}${crlf(text)}`)).toBe('managed')
-    expect(classifyManagedMarkdown(`${crlf(text)}extra\r\n`)).toBe('modified')
+    const text = copilotAgentContent()
+    expect(classifyAgent(text)).toBe('managed')
+    expect(classifyAgent(crlf(text))).toBe('managed')
+    expect(classifyAgent(`${BOM}${text}`)).toBe('managed')
+    expect(classifyAgent(`${BOM}${crlf(text)}`)).toBe('managed')
+    expect(classifyAgent(`${crlf(text)}extra\r\n`)).toBe('modified')
   })
 
   test('a CRLF or BOM copy of a manifest-tracked file classifies as managed', () => {
@@ -238,25 +236,6 @@ describe('the managed-file primitives agree', () => {
     expect(classifyManifestFile(crlf(text), hash)).toBe('managed')
     expect(classifyManifestFile(`${BOM}${text}`, hash)).toBe('managed')
     expect(classifyManifestFile(`${crlf(text)}extra\r\n`, hash)).toBe('modified')
-  })
-
-  test('writeManaged and writeManagedManifestFile keep a CRLF or BOM file out of preserved-modified', () => {
-    const path = join(dir, 'managed.md')
-    expect(writeManaged(path, fm).outcome).toBe('created')
-    writeFileSync(path, `${BOM}${crlf(readFileSync(path, 'utf8'))}`)
-    const markdown = writeManaged(path, fm)
-    expect(markdown.outcome).not.toBe('preserved-modified')
-    expect(existsSync(`${path}.cospec-new`)).toBe(false)
-
-    const tracked = join(dir, 'tracked.toml')
-    const content = 'name = "x"\n'
-    expect(writeManagedManifestFile(tracked, content).outcome).toBe('created')
-    writeFileSync(tracked, crlf(content))
-    const manifest = writeManagedManifestFile(tracked, content, {
-      priorHash: computeContentHash(content),
-    })
-    expect(manifest.outcome).not.toBe('preserved-modified')
-    expect(existsSync(`${tracked}.cospec-new`)).toBe(false)
   })
 })
 

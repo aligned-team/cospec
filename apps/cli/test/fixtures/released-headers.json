@@ -1,0 +1,742 @@
+[
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/apply.md",
+    "header": "name: \"COSPEC: Apply\"\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/archive.md",
+    "header": "name: \"COSPEC: Archive\"\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/continue.md",
+    "header": "name: \"COSPEC: Continue\"\ndescription: Resume a partially-built change and finish its remaining artifacts.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/explore.md",
+    "header": "name: \"COSPEC: Explore\"\ndescription: Investigate the codebase or a spec question without writing implementation code.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/propose.md",
+    "header": "name: \"COSPEC: Propose\"\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/commands/cospec/sync-specs.md",
+    "header": "name: \"COSPEC: Sync specs\"\ndescription: Explain how spec sync works (it runs inside archive) and preview what would merge.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-apply-change/SKILL.md",
+    "header": "name: cospec-apply-change\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-archive-change/SKILL.md",
+    "header": "name: cospec-archive-change\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-continue-change/SKILL.md",
+    "header": "name: cospec-continue-change\ndescription: Resume a partially-built change and finish its remaining artifacts.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-explore/SKILL.md",
+    "header": "name: cospec-explore\ndescription: Investigate the codebase or a spec question without writing implementation code.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-propose/SKILL.md",
+    "header": "name: cospec-propose\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".claude/skills/cospec-sync-specs/SKILL.md",
+    "header": "name: cospec-sync-specs\ndescription: Explain how spec sync works (it runs inside archive) and preview what would merge.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-apply.md",
+    "header": "description: Run the apply gate for a change and implement its tasks, obeying the gate's exit code.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-archive.md",
+    "header": "description: Archive a completed change — validate, merge specs, verify, and fan blockers out.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-continue.md",
+    "header": "description: Resume a partially-built change and finish its remaining artifacts.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-explore.md",
+    "header": "description: Investigate the codebase or a spec question without writing implementation code.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-propose.md",
+    "header": "description: Propose a new change and generate every artifact its type requires, in one guided pass.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.1.1",
+    "path": ".opencode/commands/cospec-sync-specs.md",
+    "header": "description: Explain how spec sync works (it runs inside archive) and preview what would merge.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/commands/cospec/bulk-archive.md",
+    "header": "name: \"COSPEC: Bulk archive\"\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/commands/cospec/ff.md",
+    "header": "name: \"COSPEC: Fast-forward\"\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/commands/cospec/new.md",
+    "header": "name: \"COSPEC: New\"\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/commands/cospec/onboard.md",
+    "header": "name: \"COSPEC: Onboard\"\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/commands/cospec/verify.md",
+    "header": "name: \"COSPEC: Verify\"\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/skills/cospec-bulk-archive-change/SKILL.md",
+    "header": "name: cospec-bulk-archive-change\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/skills/cospec-ff-change/SKILL.md",
+    "header": "name: cospec-ff-change\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/skills/cospec-new-change/SKILL.md",
+    "header": "name: cospec-new-change\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/skills/cospec-onboard/SKILL.md",
+    "header": "name: cospec-onboard\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".claude/skills/cospec-verify-change/SKILL.md",
+    "header": "name: cospec-verify-change\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".opencode/commands/cospec-bulk-archive.md",
+    "header": "description: Archive a batch of completed changes in dependency order, one cospec archive call at a time.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".opencode/commands/cospec-ff.md",
+    "header": "description: Author every remaining artifact on an already-scaffolded change in one pass, then validate.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".opencode/commands/cospec-new.md",
+    "header": "description: Scaffold a new change and show its typed artifact plan, then stop before authoring anything.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".opencode/commands/cospec-onboard.md",
+    "header": "description: Walk a first-time user through one real cospec change end to end, narrating each step.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.5.0",
+    "path": ".opencode/commands/cospec-verify.md",
+    "header": "description: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.6.0",
+    "path": ".claude/commands/cospec/update.md",
+    "header": "name: \"COSPEC: Update\"\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.6.0",
+    "path": ".claude/skills/cospec-update-change/SKILL.md",
+    "header": "name: cospec-update-change\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.6.0",
+    "path": ".opencode/commands/cospec-update.md",
+    "header": "description: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-apply-change/SKILL.md",
+    "header": "name: cospec-apply-change\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-archive-change/SKILL.md",
+    "header": "name: cospec-archive-change\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-bulk-archive-change/SKILL.md",
+    "header": "name: cospec-bulk-archive-change\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-continue-change/SKILL.md",
+    "header": "name: cospec-continue-change\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-explore/SKILL.md",
+    "header": "name: cospec-explore\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-ff-change/SKILL.md",
+    "header": "name: cospec-ff-change\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-new-change/SKILL.md",
+    "header": "name: cospec-new-change\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-onboard/SKILL.md",
+    "header": "name: cospec-onboard\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-propose/SKILL.md",
+    "header": "name: cospec-propose\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-sync-specs/SKILL.md",
+    "header": "name: cospec-sync-specs\ndescription: Explain how spec sync works (it runs inside archive) and preview what would merge. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-update-change/SKILL.md",
+    "header": "name: cospec-update-change\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".agents/skills/cospec-verify-change/SKILL.md",
+    "header": "name: cospec-verify-change\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/apply.md",
+    "header": "name: \"COSPEC: Apply\"\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/archive.md",
+    "header": "name: \"COSPEC: Archive\"\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/bulk-archive.md",
+    "header": "name: \"COSPEC: Bulk archive\"\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/continue.md",
+    "header": "name: \"COSPEC: Continue\"\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/explore.md",
+    "header": "name: \"COSPEC: Explore\"\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/ff.md",
+    "header": "name: \"COSPEC: Fast-forward\"\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/new.md",
+    "header": "name: \"COSPEC: New\"\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/onboard.md",
+    "header": "name: \"COSPEC: Onboard\"\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/propose.md",
+    "header": "name: \"COSPEC: Propose\"\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/sync-specs.md",
+    "header": "name: \"COSPEC: Sync specs\"\ndescription: Explain how spec sync works (it runs inside archive) and preview what would merge. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/update.md",
+    "header": "name: \"COSPEC: Update\"\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".claude/commands/cospec/verify.md",
+    "header": "name: \"COSPEC: Verify\"\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-apply.md",
+    "header": "description: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-archive.md",
+    "header": "description: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-bulk-archive.md",
+    "header": "description: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-continue.md",
+    "header": "description: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-explore.md",
+    "header": "description: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-ff.md",
+    "header": "description: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-new.md",
+    "header": "description: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-onboard.md",
+    "header": "description: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-propose.md",
+    "header": "description: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-sync-specs.md",
+    "header": "description: Explain how spec sync works (it runs inside archive) and preview what would merge. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-update.md",
+    "header": "description: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.8.0",
+    "path": ".opencode/commands/cospec-verify.md",
+    "header": "description: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.9.0",
+    "path": ".agents/skills/cospec-sync-specs/SKILL.md",
+    "header": "name: cospec-sync-specs\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nlicense: MIT\ncompatibility: Requires the cospec CLI (@aligned-team/cospec).\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.9.0",
+    "path": ".claude/commands/cospec/sync-specs.md",
+    "header": "name: \"COSPEC: Sync specs\"\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\ncategory: Workflow\ntags:\n  - cospec\n  - workflow\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.9.0",
+    "path": ".opencode/commands/cospec-sync-specs.md",
+    "header": "description: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-apply.md",
+    "header": "description: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-archive.md",
+    "header": "description: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-bulk-archive.md",
+    "header": "description: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-continue.md",
+    "header": "description: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-explore.md",
+    "header": "description: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-ff.md",
+    "header": "description: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-new.md",
+    "header": "description: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-onboard.md",
+    "header": "description: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-propose.md",
+    "header": "description: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-sync-specs.md",
+    "header": "description: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-update.md",
+    "header": "description: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".augment/commands/cospec-verify.md",
+    "header": "description: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nargument-hint: command arguments\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/apply.md",
+    "header": "name: \"COSPEC: Apply\"\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/archive.md",
+    "header": "name: \"COSPEC: Archive\"\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/bulk-archive.md",
+    "header": "name: \"COSPEC: Bulk archive\"\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/continue.md",
+    "header": "name: \"COSPEC: Continue\"\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/explore.md",
+    "header": "name: \"COSPEC: Explore\"\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/ff.md",
+    "header": "name: \"COSPEC: Fast-forward\"\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/new.md",
+    "header": "name: \"COSPEC: New\"\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/onboard.md",
+    "header": "name: \"COSPEC: Onboard\"\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/propose.md",
+    "header": "name: \"COSPEC: Propose\"\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/sync-specs.md",
+    "header": "name: \"COSPEC: Sync specs\"\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/update.md",
+    "header": "name: \"COSPEC: Update\"\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".codebuddy/commands/cospec/verify.md",
+    "header": "name: \"COSPEC: Verify\"\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nargument-hint: \"[command arguments]\"\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-apply.prompt",
+    "header": "name: cospec-apply\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-archive.prompt",
+    "header": "name: cospec-archive\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-bulk-archive.prompt",
+    "header": "name: cospec-bulk-archive\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-continue.prompt",
+    "header": "name: cospec-continue\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-explore.prompt",
+    "header": "name: cospec-explore\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-ff.prompt",
+    "header": "name: cospec-ff\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-new.prompt",
+    "header": "name: cospec-new\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-onboard.prompt",
+    "header": "name: cospec-onboard\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-propose.prompt",
+    "header": "name: cospec-propose\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-sync-specs.prompt",
+    "header": "name: cospec-sync-specs\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-update.prompt",
+    "header": "name: cospec-update\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".continue/prompts/cospec-verify.prompt",
+    "header": "name: cospec-verify\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\ninvokable: true\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-apply.md",
+    "header": "name: /cospec-apply\nid: cospec-apply\ncategory: Workflow\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-archive.md",
+    "header": "name: /cospec-archive\nid: cospec-archive\ncategory: Workflow\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-bulk-archive.md",
+    "header": "name: /cospec-bulk-archive\nid: cospec-bulk-archive\ncategory: Workflow\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-continue.md",
+    "header": "name: /cospec-continue\nid: cospec-continue\ncategory: Workflow\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-explore.md",
+    "header": "name: /cospec-explore\nid: cospec-explore\ncategory: Workflow\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-ff.md",
+    "header": "name: /cospec-ff\nid: cospec-ff\ncategory: Workflow\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-new.md",
+    "header": "name: /cospec-new\nid: cospec-new\ncategory: Workflow\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-onboard.md",
+    "header": "name: /cospec-onboard\nid: cospec-onboard\ncategory: Workflow\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-propose.md",
+    "header": "name: /cospec-propose\nid: cospec-propose\ncategory: Workflow\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-sync-specs.md",
+    "header": "name: /cospec-sync-specs\nid: cospec-sync-specs\ncategory: Workflow\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-update.md",
+    "header": "name: /cospec-update\nid: cospec-update\ncategory: Workflow\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".cursor/commands/cospec-verify.md",
+    "header": "name: /cospec-verify\nid: cospec-verify\ncategory: Workflow\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".github/agents/cospec.agent.md",
+    "header": "name: cospec\ndescription: Manages cospec changes, specs, and workflows using the cospec CLI. Use this agent for proposing changes, exploring ideas, validating artifacts, checking status, applying through the gate, and archiving completed work.\ntools:\n  - execute\n  - read\n  - search\n  - edit\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-apply.md",
+    "header": "name: \"COSPEC: Apply\"\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-archive.md",
+    "header": "name: \"COSPEC: Archive\"\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-bulk-archive.md",
+    "header": "name: \"COSPEC: Bulk archive\"\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-continue.md",
+    "header": "name: \"COSPEC: Continue\"\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-explore.md",
+    "header": "name: \"COSPEC: Explore\"\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-ff.md",
+    "header": "name: \"COSPEC: Fast-forward\"\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-new.md",
+    "header": "name: \"COSPEC: New\"\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-onboard.md",
+    "header": "name: \"COSPEC: Onboard\"\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-propose.md",
+    "header": "name: \"COSPEC: Propose\"\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-sync-specs.md",
+    "header": "name: \"COSPEC: Sync specs\"\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-update.md",
+    "header": "name: \"COSPEC: Update\"\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.10.0",
+    "path": ".trae/commands/cospec-verify.md",
+    "header": "name: \"COSPEC: Verify\"\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-apply.md",
+    "header": "name: cospec-apply\ndescription: Run the apply gate for a change and implement its tasks, obeying the gate's exit code. Also use when the user says \"cospec apply\" or \"openspec apply\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-archive.md",
+    "header": "name: cospec-archive\ndescription: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says \"cospec archive\" or \"openspec archive\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-bulk-archive.md",
+    "header": "name: cospec-bulk-archive\ndescription: Archive a batch of completed changes in dependency order, one cospec archive call at a time. Also use for a plural archive request — \"cospec bulk-archive\", \"openspec bulk-archive\", \"archive all these changes\", or \"archive everything\".\nargs: none\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-continue.md",
+    "header": "name: cospec-continue\ndescription: Resume a partially-built change and finish its remaining artifacts. Also use when the user says \"cospec continue\" or \"openspec continue\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-explore.md",
+    "header": "name: cospec-explore\ndescription: Investigate the codebase or a spec question without writing implementation code. Also use when the user says \"cospec explore\" or \"openspec explore\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-ff.md",
+    "header": "name: cospec-ff\ndescription: Author every remaining artifact on an already-scaffolded change in one pass, then validate. Also use when the user says \"cospec ff\", \"cospec fast-forward\", or \"openspec ff\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-new.md",
+    "header": "name: cospec-new\ndescription: Scaffold a new change and show its typed artifact plan, then stop before authoring anything. Also use when the user says \"cospec new\" or \"openspec new\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-onboard.md",
+    "header": "name: cospec-onboard\ndescription: Walk a first-time user through one real cospec change end to end, narrating each step. Also use when the user says \"cospec onboard\" or \"openspec onboard\".\nargs: none\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-propose.md",
+    "header": "name: cospec-propose\ndescription: Propose a new change and generate every artifact its type requires, in one guided pass. Also use when the user says \"cospec propose\" or \"openspec propose\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-sync-specs.md",
+    "header": "name: cospec-sync-specs\ndescription: Merge a change's delta specs into the main specs without archiving it, exactly as archive would. Also use when the user says \"cospec sync specs\", \"sync the specs\", or \"openspec sync\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-update.md",
+    "header": "name: cospec-update\ndescription: Revise an existing change's already-written artifacts and keep them coherent, without creating new artifacts or editing code. Also use when the user says \"cospec update change\", \"update the change\", or \"openspec update change\" — never for the unrelated `cospec update` CLI command, which regenerates this repo's managed harness and schema files, not a change's artifacts.\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  },
+  {
+    "release": "0.12.0",
+    "path": ".atomcode/commands/cospec-verify.md",
+    "header": "name: cospec-verify\ndescription: Dress-rehearse a change before archiving — validate strictly, walk the verification ledger, and name the hard archive gates. Also use when the user says \"cospec verify\" or \"openspec verify\".\nargs: optional\nmetadata:\n  author: cospec\n  generatedBy: \n  contentHash: "
+  }
+]

@@ -88,6 +88,7 @@ All operations run through mise tasks — never raw tool invocations:
 | Pin Nix flake          | `mise run release:flake-pin -- <v>`                              |
 | Regenerate managed     | `mise run generate`                                              |
 | Drift check            | `mise run generate:check`                                        |
+| Released headers       | `mise run vendor:released-headers [--all]`                       |
 | Regenerate mise.lock   | `mise run lock`                                                  |
 | mise.lock drift        | `mise run lock:check`                                            |
 | Schema validate        | `mise run openspec:schema:validate`                              |
@@ -663,28 +664,49 @@ lists the failure a permission would cause, and every write and removal goes
 through `attemptPlanned`, so a plan still names the change a refused or
 unwritable file needs and `--check` never passes where `main` failed; a new
 write or removal goes through it too. An up-to-date file is never written or
-probed. Every hash and equivalence compare of a generated file goes through
-`normalizeEquivalent` (BOM and CRLF only), a removal that left an edited file in
-place is `isKeptEdited` (kept and reported, never drift, no sidecar), a removal
-of a path cospec no longer generates (the orphan sweep, a manifest record, the
-`.codex/skills` migration) never takes a file that is, through a link or a hard
-link, one the run generated (`isGenerated` in `generate()`, `sameFile` and
-`fileIdentity` in `legacy-skills.ts`), so a new removal step asks the same, a
-prune of an emptied folder leaves a link to a folder in its place
-(`rmdirIfEmpty`, `pruneLeftoverDirs`), a receipt that says `--remove-opsx`
-deletes a kept copy asks the leftover classification itself
-(`removableProjectFiles`), a skipped move's note names a loop as one
-(`placementOf`, `loopSentence`), and the pre-opsx `openspec/AGENTS.md` is one
-directly probed path (`OPSX_AGENTS_FILE`), recognised by the released template's
-opening and reached only through `reachesWithoutLink`, never by a scan of
-`openspec/`. It detects a real OpenCode opsx command leftover
-(`.opencode/commands/`) only by the combination of one of the 12 workflow ids
-the pinned dist ever generates, its description-only frontmatter shape, and the
-`PROJECT_ROOT_GUARD` template's literal lead sentence plus its command reference
-— never a bare `opsx-*` path or a bare command substring. Each row's expected
-output is the pinned OpenSpec binary's own `init --tools <id>` capture in
-`apps/cli/test/fixtures/upstream-init/<id>.json`, never cospec's output. After a
-pin bump, re-take the captures with
+probed. A generated Markdown file is unedited only when its body matches its
+`contentHash` and its header is one cospec wrote. `classifyManagedMarkdown`
+(`core/managed-files.ts`) is the one judge: every path that replaces or removes
+such a file asks it, with the file's path, never the body hash alone. A header
+cospec wrote is that of the text to write, or one this version or the release
+named in `generatedBy` wrote in the same place (`headerSurface`: every skill
+file is one place, each command or agent folder its own). Never pool the places:
+one tool's command header is often another's with lines taken out. A file that
+is, through a link or a hard link, also another path cospec writes is judged at
+every such path (`alsoAt`, from `sameFiles` in `commands/update.ts`), its side
+file included; a new caller of the judge passes it. What this version and each
+release wrote is listed in `harness/released-headers.ts`, which
+`vendor:released-headers` writes and is never hand-edited. After every change to
+a generated header, and before the next one, run `mise run generate`, then
+`mise run vendor:released-headers`: the files on disk may carry a header no
+release wrote, which only the committed `CANON_HEADERS` knows
+(`released-headers.test.ts` fails until the task runs). If a header changed
+again before the task ran, `generate` reports its own files as
+`preserved-modified`: run `mise run generate -- --force`, delete the
+`.cospec-new` files (git ignores them), then run the task. A `.cospec-new` file
+is replaced only when its text is cospec's, judged from the text and never the
+name; write one only through `putBeside` (`commands/update.ts`). Every hash and
+equivalence compare of a generated file goes through `normalizeEquivalent` (BOM
+and CRLF only), a removal that left an edited file in place is `isKeptEdited`
+(kept and reported, never drift, no sidecar), a removal of a path cospec no
+longer generates (the orphan sweep, a manifest record, the `.codex/skills`
+migration) never takes a file that is, through a link or a hard link, one the
+run generated (`isGenerated` in `generate()`, `sameFile` and `fileIdentity` in
+`legacy-skills.ts`), so a new removal step asks the same, a prune of an emptied
+folder leaves a link to a folder in its place (`rmdirIfEmpty`,
+`pruneLeftoverDirs`), a receipt that says `--remove-opsx` deletes a kept copy
+asks the leftover classification itself (`removableProjectFiles`), a skipped
+move's note names a loop as one (`placementOf`, `loopSentence`), and the
+pre-opsx `openspec/AGENTS.md` is one directly probed path (`OPSX_AGENTS_FILE`),
+recognised by the released template's opening and reached only through
+`reachesWithoutLink`, never by a scan of `openspec/`. It detects a real OpenCode
+opsx command leftover (`.opencode/commands/`) only by the combination of one of
+the 12 workflow ids the pinned dist ever generates, its description-only
+frontmatter shape, and the `PROJECT_ROOT_GUARD` template's literal lead sentence
+plus its command reference — never a bare `opsx-*` path or a bare command
+substring. Each row's expected output is the pinned OpenSpec binary's own
+`init --tools <id>` capture in `apps/cli/test/fixtures/upstream-init/<id>.json`,
+never cospec's output. After a pin bump, re-take the captures with
 `COSPEC_FIXTURE_WRITE=1 bun test test/contract/upstream-init-fixtures.test.ts`
 (run in `apps/cli`), then `mise run format:fix`; the regenerator is
 `apps/cli/test/contract/support/upstream-init-capture.ts`. Edit the canon or the

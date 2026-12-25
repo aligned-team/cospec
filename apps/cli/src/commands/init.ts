@@ -120,6 +120,7 @@ import {
   movesAnything,
   notMeasuredLines,
   setupReadsBlocked,
+  sidecarKeptLines,
   withUnmeasured,
 } from './update.ts'
 
@@ -1207,9 +1208,12 @@ interface ReceiptData {
 function printReceipt(target: string, d: ReceiptData): void {
   const lines: string[] = []
   const created = d.results.filter((r) => r.outcome === 'created').length
+  // Files whose new version was written beside them; a side file left alone is told apart.
   const preserved = d.results.filter(
     (r) =>
-      (r.outcome === 'preserved-modified' && !isKeptEdited(r)) || r.outcome === 'preserved-foreign',
+      ((r.outcome === 'preserved-modified' && !isKeptEdited(r)) ||
+        r.outcome === 'preserved-foreign') &&
+      r.sidecarKept !== true,
   )
 
   lines.push(`cospec initialized in ${target}  (state ${d.state})`)
@@ -1227,6 +1231,7 @@ function printReceipt(target: string, d: ReceiptData): void {
   if (preserved.length > 0) {
     lines.push(`Preserved: ${preserved.length} edited file(s) — new versions in .cospec-new`)
   }
+  lines.push(...sidecarKeptLines(d.results, false))
   lines.push(...keptLines(d.results))
 
   const workflowsNote = workflowsLine(d.workflows)

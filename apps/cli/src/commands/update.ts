@@ -49,6 +49,8 @@ import {
 } from '../core/installation.ts'
 import { isInteractive } from '../core/interactive.ts'
 import {
+  type AlsoAt,
+  classifyManagedMarkdown,
   computeContentHash,
   CURRENT_GENERATED_BY,
   isKeptEdited,
@@ -66,6 +68,7 @@ import {
   type WriteResult,
 } from '../core/managed-files.ts'
 import {
+  errnoCodeOf,
   readEvidence,
   ReadFailures,
   readManaged,
@@ -496,6 +499,12 @@ interface WriteOpts {
   measure?: boolean
 }
 
+/** Refuse a path a write or removal may not take: outside `contain`, or a link loop. */
+function assertPlace(abspath: string, opts: WriteOpts): void {
+  if (opts.contain !== undefined) assertInsideProject(opts.contain, abspath)
+  else if (opts.refuseLoops) assertNoLinkLoop(abspath, abspath)
+}
+
 /**
  * Stage `content` at `abspath`, after re-checking containment, also in a dry run: a plan names
  * the paths a run would refuse, and, with `probe`, those the file system would (a permission, a
@@ -504,18 +513,104 @@ interface WriteOpts {
  * (`GenerateResult.cleanupBlocked`), and so does the plan.
  */
 function put(abspath: string, content: string, opts: WriteOpts): void {
-  if (opts.contain !== undefined) assertInsideProject(opts.contain, abspath)
-  else if (opts.refuseLoops) assertNoLinkLoop(abspath, abspath)
+  assertPlace(abspath, opts)
   if (!opts.dryRun) atomicWrite(abspath, content)
   else if (opts.probe) probeWrite(abspath)
 }
 
 /** Delete `abspath`, after re-checking containment, also in a dry run (see {@link put}). */
 function drop(abspath: string, opts: WriteOpts): void {
-  if (opts.contain !== undefined) assertInsideProject(opts.contain, abspath)
-  else if (opts.refuseLoops) assertNoLinkLoop(abspath, abspath)
+  assertPlace(abspath, opts)
   if (!opts.dryRun) rmSync(abspath)
   else if (opts.probe) probeRemove(abspath)
+}
+
+// --- the other names of one file --------------------------------------------
+
+/**
+ * Every path cospec writes a generated command or skill to, for every tool: a link may lead into
+ * the folder of a tool this run does not generate.
+ */
+function generatedPlaces(cwd: string, home: string): { path: string; abspath: string }[] {
+  const places = new Map<string, string>()
+  const { workflows } = readWorkflowManifest()
+  for (const row of HARNESS_TABLE) {
+    const skills = skillsRoot(row)
+    for (const w of workflows) {
+      const command = commandPath(row, w.command)
+      if (command !== undefined) places.set(command, join(cwd, command))
+      const skill = join(skills.scope === 'home' ? home : cwd, skills.root, w.skill, SKILL_FILE)
+      places.set(shownPath(cwd, skill), skill)
+    }
+  }
+  return [...places].map(([path, abspath]) => ({ path, abspath }))
+}
+
+/** What the other names of one file add to the questions asked about it. */
+interface SameFile {
+  alsoAt: AlsoAt
+  /** The hashes a text with no header is cospec's by at `path`. */
+  hashesAt: (path: string) => readonly (string | undefined)[]
+}
+
+/**
+ * {@link SameFile} for each file of one run. The names are asked about only for a file its own path
+ * does not explain, and the file system only about the paths that would explain it.
+ */
+function sameFiles(
+  cwd: string,
+  home: string,
+  hashesAt: SameFile['hashesAt'],
+): (abspath: string) => SameFile {
+  let places: ReturnType<typeof generatedPlaces> | undefined
+  return (abspath) => ({
+    hashesAt,
+    alsoAt: (wrote) => {
+      const id = fileIdentity(abspath)
+      if (id === undefined) return false
+      places ??= generatedPlaces(cwd, home)
+      return places.some(
+        (p) => p.abspath !== abspath && wrote(p.path) && fileIdentity(p.abspath) === id,
+      )
+    },
+  })
+}
+
+/**
+ * Whether the side file of `relpath` holds text cospec wrote, under any name of that file: a
+ * generated file proves itself, and a text with no header is known by its hash.
+ */
+function isOwnSideText(text: string, relpath: string, content: string, same: SameFile): boolean {
+  if (classifyManagedMarkdown(text, relpath, content, same.alsoAt) === 'managed') return true
+  const hash = computeContentHash(text)
+  const known = (path: string): boolean => same.hashesAt(path).includes(hash)
+  return hash === computeContentHash(content) || known(relpath) || same.alsoAt(known)
+}
+
+/**
+ * Write the new text of the file at `abspath` beside it, as `<abspath>.cospec-new`, unless what
+ * stands there is not known to be cospec's: `own` decides from its text, never from its name, and
+ * a file that cannot be read for a permission cannot be told, so it stays too. A directory there
+ * holds no text: the write is tried and fails.
+ */
+function putBeside(
+  abspath: string,
+  content: string,
+  opts: WriteOpts,
+  own: (text: string) => boolean,
+  result: WriteResult,
+): WriteResult {
+  const side = `${abspath}.cospec-new`
+  assertPlace(side, opts)
+  const read = readManaged(side, { existenceTest: true })
+  if (
+    (read.state === 'text' && !own(read.text)) ||
+    (read.state === 'unreadable' && errnoCodeOf(read.cause) !== 'EISDIR')
+  ) {
+    return { ...result, sidecarKept: true }
+  }
+  put(side, content, opts)
+  return result
 }
 
 /** Managed write for a frontmatter-less file (schema.yaml, template, codex rules). */
@@ -525,6 +620,7 @@ function writeFrontmatterless(
   content: string,
   priorHash: string | undefined,
   opts: WriteOpts,
+  same: SameFile,
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
   if (!presentOnDisk(abspath, opts.measure === true)) {
@@ -532,10 +628,11 @@ function writeFrontmatterless(
     return { path: relpath, outcome: 'created' }
   }
   const existing = readFileSync(abspath, 'utf8')
-  if (priorHash === undefined) {
-    put(`${abspath}.cospec-new`, content, opts)
-    return { path: relpath, outcome: 'preserved-foreign', sidecar }
-  }
+  // The last side file holds the text to write now, or the one the manifest recorded for the path.
+  const own = (text: string): boolean => isOwnSideText(text, relpath, content, same)
+  const beside = (outcome: WriteResult['outcome']): WriteResult =>
+    putBeside(abspath, content, opts, own, { path: relpath, outcome, sidecar })
+  if (priorHash === undefined) return beside('preserved-foreign')
   if (computeContentHash(existing) === priorHash) {
     if (normalizeEquivalent(existing) === content) return { path: relpath, outcome: 'unchanged' }
     put(abspath, content, opts)
@@ -545,20 +642,20 @@ function writeFrontmatterless(
     put(abspath, content, opts)
     return { path: relpath, outcome: 'forced' }
   }
-  put(`${abspath}.cospec-new`, content, opts)
-  return { path: relpath, outcome: 'preserved-modified', sidecar }
+  return beside('preserved-modified')
 }
 
 /**
  * Managed write for a markdown-with-frontmatter file (skill/command). The file
- * is self-describing: its `metadata.contentHash` covers the body section, so a
- * user edit is detected without a manifest entry.
+ * is self-describing: a user edit of its body or header is detected without a
+ * manifest entry (`classifyManagedMarkdown`).
  */
 function writeMarkdown(
   abspath: string,
   relpath: string,
   content: string,
   opts: WriteOpts,
+  same: SameFile,
 ): WriteResult {
   const sidecar = `${relpath}.cospec-new`
   if (!presentOnDisk(abspath, opts.measure === true)) {
@@ -566,13 +663,12 @@ function writeMarkdown(
     return { path: relpath, outcome: 'created' }
   }
   const existing = readFileSync(abspath, 'utf8')
-  const meta = readManagedMeta(existing)
-  if (meta?.author !== MANAGED_AUTHOR || meta.contentHash === undefined) {
-    put(`${abspath}.cospec-new`, content, opts)
-    return { path: relpath, outcome: 'preserved-foreign', sidecar }
-  }
-  const { body } = splitFrontmatter(existing)
-  if (computeContentHash(body) === meta.contentHash) {
+  const state = classifyManagedMarkdown(existing, relpath, content, same.alsoAt)
+  const own = (text: string): boolean => isOwnSideText(text, relpath, content, same)
+  const beside = (outcome: WriteResult['outcome']): WriteResult =>
+    putBeside(abspath, content, opts, own, { path: relpath, outcome, sidecar })
+  if (state === 'foreign') return beside('preserved-foreign')
+  if (state === 'managed') {
     if (normalizeEquivalent(existing) === content) return { path: relpath, outcome: 'unchanged' }
     put(abspath, content, opts)
     return { path: relpath, outcome: 'updated' }
@@ -581,8 +677,7 @@ function writeMarkdown(
     put(abspath, content, opts)
     return { path: relpath, outcome: 'forced' }
   }
-  put(`${abspath}.cospec-new`, content, opts)
-  return { path: relpath, outcome: 'preserved-modified', sidecar }
+  return beside('preserved-modified')
 }
 
 /** Delete a managed frontmatter-less file if unmodified (else preserve + report). */
@@ -606,13 +701,13 @@ function removeMarkdown(
   abspath: string,
   relpath: string,
   opts: WriteOpts,
+  same: SameFile,
 ): WriteResult | undefined {
   if (!presentOnDisk(abspath)) return undefined
   const existing = readFileSync(abspath, 'utf8')
-  const meta = readManagedMeta(existing)
-  if (meta?.author !== MANAGED_AUTHOR || meta.contentHash === undefined) return undefined
-  const { body } = splitFrontmatter(existing)
-  if (opts.force || computeContentHash(body) === meta.contentHash) {
+  const state = classifyManagedMarkdown(existing, relpath, undefined, same.alsoAt)
+  if (state === 'foreign') return undefined
+  if (opts.force || state === 'managed') {
     drop(abspath, opts)
     return { path: relpath, outcome: 'removed' }
   }
@@ -1153,13 +1248,23 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     return undefined
   }
 
+  const flatHashes = new Map(flat.map((f) => [f.relpath, computeContentHash(f.content)]))
+  const sameFileAs = sameFiles(cwd, home, (path) => [prevFiles[path], flatHashes.get(path)])
+
   for (const f of flat) {
     // Measured against a manifest that cannot be read, a file could only be called foreign: it is
     // left alone, neither given an outcome nor a sidecar (the manifest is the one failed file).
     if (manifestUnreadable) continue
     if (held.has(f.relpath)) {
       const same = measureHeld(f.relpath, f.content, writeOpts, (content, o) =>
-        writeFrontmatterless(f.abspath, f.relpath, content, prevFiles[f.relpath], o),
+        writeFrontmatterless(
+          f.abspath,
+          f.relpath,
+          content,
+          prevFiles[f.relpath],
+          o,
+          sameFileAs(f.abspath),
+        ),
       )
       if (same !== undefined) {
         results.push(same)
@@ -1170,7 +1275,14 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
       continue
     }
     const { done: written, planned } = attemptPlanned(f.relpath, writeOpts, (o) =>
-      writeFrontmatterless(f.abspath, f.relpath, f.content, prevFiles[f.relpath], o),
+      writeFrontmatterless(
+        f.abspath,
+        f.relpath,
+        f.content,
+        prevFiles[f.relpath],
+        o,
+        sameFileAs(f.abspath),
+      ),
     )
     if (written !== undefined) {
       results.push(written)
@@ -1197,14 +1309,14 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
         f.relpath,
         f.content,
         mdOpts,
-        (content, o) => writeMarkdown(f.abspath, f.relpath, content, o),
+        (content, o) => writeMarkdown(f.abspath, f.relpath, content, o, sameFileAs(f.abspath)),
         f.scope,
       )
       if (same !== undefined) results.push(same)
       continue
     }
     const { done, planned } = attemptPlanned(f.relpath, mdOpts, (o) =>
-      writeMarkdown(f.abspath, f.relpath, f.content, o),
+      writeMarkdown(f.abspath, f.relpath, f.content, o, sameFileAs(f.abspath)),
     )
     const written = done ?? planned
     if (written !== undefined)
@@ -1451,6 +1563,7 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
     attemptPlanned,
     (dir, error) => reads.addUnmeasured(dir, error),
     isGenerated,
+    sameFileAs,
   )) {
     removals.push(removed)
   }
@@ -1611,6 +1724,7 @@ function removeOrphanMarkdown(
   unmeasured: (dir: string, error: string) => void,
   /** Whether a path is a file this run generated under another name, which no sweep takes. */
   isGenerated: (abspath: string) => boolean,
+  sameFileAs: (abspath: string) => SameFile,
 ): WriteResult[] {
   // A directory nothing may search hides what a sweep would look at: whatever is below it is not
   // measured, so it is told as such, removes nothing and fails nothing, as `existsSync`'s "not
@@ -1636,7 +1750,7 @@ function removeOrphanMarkdown(
     if (hidden(root, abspath, scope)) return undefined
     if (isGenerated(abspath)) return undefined
     const { done, planned } = attemptPlanned(relpath, o, (oo) =>
-      removeMarkdown(abspath, relpath, oo),
+      removeMarkdown(abspath, relpath, oo, sameFileAs(abspath)),
     )
     return done ?? planned
   }
@@ -1733,6 +1847,22 @@ export function keptLines(results: readonly WriteResult[]): string[] {
     `Kept ${kept.length} edited file(s) cospec no longer generates (nothing was written beside them):`,
     ...kept.map((r) => `  ${r.path}`),
     'Move anything worth keeping elsewhere, then delete them by hand.',
+  ]
+}
+
+/**
+ * The receipt block for side files left as they were (`sidecarKept`); empty when none. Shared with
+ * `init`'s receipt.
+ */
+export function sidecarKeptLines(results: readonly WriteResult[], check: boolean): string[] {
+  const sides = results.flatMap((r) => (r.sidecarKept === true ? [r.sidecar!] : []))
+  if (sides.length === 0) return []
+  return [
+    `${check ? 'Would leave' : 'Left'} ${sides.length} .cospec-new file(s) alone: the text there is ` +
+      `not known to be cospec's, so the new version ${check ? 'would not be' : 'was not'} written:`,
+    ...sides.map((path) => `  ${path}`),
+    'Merge what you want into the file beside each one, then delete it. The next `cospec update` ' +
+      'writes a new one if the two still differ.',
   ]
 }
 
@@ -2012,9 +2142,10 @@ export async function run(ctx: CommandContext): Promise<number> {
     interactive: isInteractive(),
   })
   for (const line of cloudLines) process.stdout.write(`${line}\n`)
-  // Upstream prints its restart line only when an update touched a tool's files.
+  // Upstream prints its restart line only when an update touched a tool's files. A side file left
+  // alone is drift with nothing written.
   const restart =
-    check || drifted.length === 0
+    check || drifted.every((r) => r.sidecarKept === true)
       ? undefined
       : updateRestartLine(harnesses, undefined, selection.delivery)
   if (restart !== undefined) process.stdout.write(`${restart}\n`)
@@ -2251,7 +2382,9 @@ function renderHuman(
     lines.push(`  ${r.outcome.padEnd(width)}  ${r.path}`)
   }
   const preserved = changed.filter(
-    (r) => r.outcome === 'preserved-modified' || r.outcome === 'preserved-foreign',
+    (r) =>
+      (r.outcome === 'preserved-modified' || r.outcome === 'preserved-foreign') &&
+      r.sidecarKept !== true,
   )
   if (preserved.length > 0 && !opts.check) {
     lines.push('')
@@ -2260,6 +2393,8 @@ function renderHuman(
     )
     lines.push('Reconcile the .cospec-new sidecars, or re-run with --force to overwrite.')
   }
+  const sidesKept = sidecarKeptLines(changed, opts.check)
+  if (sidesKept.length > 0) lines.push('', ...sidesKept)
   if (kept.length > 0) lines.push('', ...kept)
   process.stdout.write(`${lines.join('\n')}\n`)
 }
@@ -2395,6 +2530,7 @@ export function dryRunPlan(input: {
     changes.set(path, { path, action, tool: toolOf(rowPath, row), row, reason })
   }
   let sidecars = 0
+  const sidesKept: string[] = []
   let kept = 0
   for (const r of input.results) {
     switch (r.outcome) {
@@ -2415,6 +2551,10 @@ export function dryRunPlan(input: {
         // The edit stays; the new version would be written beside it.
         if (r.sidecar === undefined) {
           if (isKeptEdited(r)) kept++
+          break
+        }
+        if (r.sidecarKept === true) {
+          sidesKept.push(r.sidecar)
           break
         }
         sidecars++
@@ -2444,6 +2584,12 @@ export function dryRunPlan(input: {
     notes.push({
       code: 'cospec_sidecars',
       message: `${sidecars} file(s) carry edits cospec keeps: the update would write each new version beside it as .cospec-new (or rerun with --force to overwrite)`,
+    })
+  }
+  if (sidesKept.length > 0) {
+    notes.push({
+      code: 'cospec_sidecar_kept',
+      message: `${sidesKept.length} .cospec-new file(s) would be left alone, since the text there is not known to be cospec's: ${sidesKept.join(', ')}`,
     })
   }
   if (kept > 0) {
@@ -2485,7 +2631,10 @@ export function renderPlan(plan: UpdatePlan): string {
         ? 'No changes planned beyond the failures below.'
         : notMeasured.length > 0
           ? 'No changes planned beyond what could not be measured below.'
-          : 'No changes: managed files are up to date.',
+          : // An edited file whose side file is left alone is not up to date.
+            plan.notes.some((n) => n.code === 'cospec_sidecar_kept')
+            ? 'No changes planned. See the note below.'
+            : 'No changes: managed files are up to date.',
     )
   } else {
     lines.push(`${plan.changes.length} file(s) would change:`)

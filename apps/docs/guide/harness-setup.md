@@ -328,13 +328,15 @@ removed only when empty. A link to a folder where an emptied folder would be
 removed stays (empty, not empty, missing, or outside the project) and is no
 failure; earlier cospec releases failed the run with `ENOTDIR` there. A link to
 a regular file still fails the run with `ENOTDIR`, as before. cospec's own
-legacy skills under `.codex/skills` follow the managed-file rule: a copy whose
-body still matches its stamped `contentHash` is removed once its replacement
-exists under `.agents/skills`, and a hand-edited copy is **left in place**,
-reported, and only discarded with `--force`. A copy whose skill has no current
-copy under `.agents/skills` after the run (a workflow this cospec no longer has,
-or a replacement left as it is because a directory nothing may search hides what
-its text depends on) stays too, and the receipt says so on its own line,
+legacy skills under `.codex/skills` follow the managed-file rule: an unedited
+copy (body and frontmatter, as
+[the managed-file protocol](/reference/configuration#the-managed-file-protocol)
+decides) is removed once its replacement exists under `.agents/skills`, and an
+edited copy is **left in place**, reported, and only discarded with `--force`. A
+copy whose skill has no current copy under `.agents/skills` after the run (a
+workflow this cospec no longer has, or a replacement left as it is because a
+directory nothing may search hides what its text depends on) stays too, and the
+receipt says so on its own line,
 `Left N file(s) in .codex/skills that have no current copy in .agents/skills this run — nothing was removed.`,
 never that it differs from a copy there; its `--json` `migration` entry carries
 `noReplacement: true` beside the outcome `preserved-modified`. `.codex/` itself
@@ -441,11 +443,13 @@ on the machine.
 
 ::: tip Managed files, not hand-edited ones
 
-Everything above is a _managed file_: cospec tracks it by content hash and
-regenerates it on `cospec update`. If you've hand-edited one, cospec writes its
-version alongside as `<file>.cospec-new` rather than overwriting your changes.
-See [Configuration](/reference/configuration) for the full managed-file
-protocol.
+Everything above is a _managed file_: cospec records a content hash for each and
+regenerates it on `cospec update`. If you've edited one, its body or its
+frontmatter, cospec keeps your file and writes its version alongside as
+`<file>.cospec-new`. A `.cospec-new` you have started to merge into is left
+alone too, and named. See
+[the managed-file protocol](/reference/configuration#the-managed-file-protocol)
+for what counts as an edit.
 
 :::
 
@@ -803,7 +807,8 @@ config by hand is read as usual.
   update removes the untouched copies and says why:
   `Removed: <n> Copilot cloud agent file(s) (opted out of cloud files)` or
   `(github-copilot not configured)`.
-- A file you edited since cospec wrote it is never removed. Update reports it:
+- A file you edited since cospec wrote it is never removed, and an edit to the
+  agent file's frontmatter counts. Update reports it:
   `Left <path> in place: edited since cospec wrote it (opted out of cloud files).`
   A file with no cospec provenance is never touched.
 - When nothing is decided and you are at a terminal, update prints

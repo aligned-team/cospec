@@ -29,29 +29,43 @@ const TOML_ROW: HarnessAdapter = {
   detectionPaths: ['.toml-fixture'],
 }
 
-/** R9's `continue` shape: flat markdown commands with a `.prompt` extension. */
-function promptRow(extension: '.md' | '.prompt' | '.prompt.md'): HarnessAdapter {
-  return {
-    id: 'prompt-fixture',
-    displayName: 'Fixture tool with flat markdown commands',
-    skillsDir: '.prompt-fixture',
-    commands: {
-      dir: '.prompt-fixture/prompts',
-      namespacing: 'flat',
-      file: 'cospec-{command}',
-      extension,
-      serializer: 'markdown',
-      frontmatter: (w, version, contentHash) => ({
-        description: w.description,
-        metadata: { author: 'cospec', generatedBy: version, contentHash },
-      }),
-    },
-    invocationPrefix: '/',
-    bodyDialect: 'flat',
-    requiresIdeRestart: false,
-    detectionPaths: ['.prompt-fixture'],
+describe('generate() sweeps a retired command', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = makeRepo()
+  })
+  afterEach(() => {
+    cleanup(dir)
+  })
+
+  // Real rows: a header counts only in a folder cospec writes, which an injected one is not.
+  for (const [harness, folder, extension] of [
+    ['opencode', '.opencode/commands', '.md'],
+    ['continue', '.continue/prompts', '.prompt'],
+    ['kiro', '.kiro/prompts', '.prompt.md'],
+  ] as const) {
+    test(`an unmodified cospec command no longer emitted is removed (${extension})`, () => {
+      const opts = { harnesses: [harness] }
+      generate(dir, opts)
+      // A byte copy of a managed command is still cospec-authored with a valid
+      // contentHash: exactly what a retired workflow leaves behind.
+      const live = `${folder}/cospec-new${extension}`
+      const orphan = `${folder}/cospec-retired${extension}`
+      copyFileSync(join(dir, live), join(dir, orphan))
+      const check = generate(dir, { ...opts, dryRun: true })
+      expect(check.results.filter((r) => r.outcome === 'removed')).toEqual([
+        { path: orphan, outcome: 'removed' },
+      ])
+      expect(existsSync(join(dir, orphan))).toBe(true)
+      const second = generate(dir, opts)
+      expect(second.results.filter((r) => r.outcome === 'removed')).toEqual([
+        { path: orphan, outcome: 'removed' },
+      ])
+      expect(existsSync(join(dir, orphan))).toBe(false)
+      expect(existsSync(join(dir, live))).toBe(true)
+    })
   }
-}
+})
 
 describe('generate() over injected rows', () => {
   let dir: string
@@ -74,30 +88,6 @@ describe('generate() over injected rows', () => {
     const second = generate(dir, opts)
     expect(second.results.every((r) => r.outcome === 'unchanged')).toBe(true)
   })
-
-  for (const extension of ['.md', '.prompt', '.prompt.md'] as const) {
-    test(`an unmodified cospec command no longer emitted is removed (${extension})`, () => {
-      const row = promptRow(extension)
-      const opts = { harnesses: [row.id as HarnessName], adapters: [row] }
-      generate(dir, opts)
-      // A byte copy of a managed command is still cospec-authored with a valid
-      // contentHash: exactly what a retired workflow leaves behind.
-      const live = `.prompt-fixture/prompts/cospec-new${extension}`
-      const orphan = `.prompt-fixture/prompts/cospec-retired${extension}`
-      copyFileSync(join(dir, live), join(dir, orphan))
-      const check = generate(dir, { ...opts, dryRun: true })
-      expect(check.results.filter((r) => r.outcome === 'removed')).toEqual([
-        { path: orphan, outcome: 'removed' },
-      ])
-      expect(existsSync(join(dir, orphan))).toBe(true)
-      const second = generate(dir, opts)
-      expect(second.results.filter((r) => r.outcome === 'removed')).toEqual([
-        { path: orphan, outcome: 'removed' },
-      ])
-      expect(existsSync(join(dir, orphan))).toBe(false)
-      expect(existsSync(join(dir, live))).toBe(true)
-    })
-  }
 
   test('the markdown orphan sweep never touches a TOML command dir', () => {
     const opts = { harnesses: [TOML_ROW.id as HarnessName], adapters: [TOML_ROW] }

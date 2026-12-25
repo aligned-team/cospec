@@ -149,7 +149,7 @@ export function classifyCloudFile(
     return 'unreadable'
   }
   return relPath === COPILOT_CLOUD_FILES.agent
-    ? classifyManagedMarkdown(read.text)
+    ? classifyManagedMarkdown(read.text, relPath)
     : classifyManifestFile(read.text, manifest?.files[relPath])
 }
 
