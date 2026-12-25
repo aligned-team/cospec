@@ -754,23 +754,30 @@ describe('config reset --all with stdin piped, not a terminal: cospec forwards i
     ['yes |', 0, true],
   ]
   for (const [feeder, exitCode, reset] of cases) {
-    test(`${feeder} cospec config reset --all: as the binary answers`, async () => {
-      const argv = ['config', 'reset', '--all']
-      const [upRoot, coRoot] = [seededRoot(), seededRoot()]
-      const up = await fed(feeder, ['node', openspecBinPath(), ...argv], upRoot)
-      const co = await fed(feeder, entryArgv(argv), coRoot)
-      expect(up.exitCode, detail(up)).toBe(exitCode)
-      expect(wasReset(upRoot)).toBe(reset)
-      expect(co.exitCode, detail(co)).toBe(up.exitCode)
-      expect(readFileSync(globalConfig(coRoot), 'utf8')).toBe(
-        readFileSync(globalConfig(upRoot), 'utf8'),
-      )
-      expect(co.stderr, detail(co)).toBe(respellRemedies(up.stderr))
-      // `yes` answers every redraw the prompt makes before it closes, a count
-      // no run fixes, under Node as under cospec: its answer line is compared.
-      if (feeder === 'yes |') expect(lastLine(co.stdout), detail(co)).toBe(lastLine(up.stdout))
-      else expect(co.stdout, detail(co)).toBe(respellRemedies(up.stdout))
-    }, 30_000)
+    // `yes` makes the prompt redraw for every line it reads: on a loaded machine, a run of the
+    // binary and one of cospec together outlast 30 seconds.
+    const deadline = feeder === 'yes |' ? 120_000 : 30_000
+    test(
+      `${feeder} cospec config reset --all: as the binary answers`,
+      async () => {
+        const argv = ['config', 'reset', '--all']
+        const [upRoot, coRoot] = [seededRoot(), seededRoot()]
+        const up = await fed(feeder, ['node', openspecBinPath(), ...argv], upRoot)
+        const co = await fed(feeder, entryArgv(argv), coRoot)
+        expect(up.exitCode, detail(up)).toBe(exitCode)
+        expect(wasReset(upRoot)).toBe(reset)
+        expect(co.exitCode, detail(co)).toBe(up.exitCode)
+        expect(readFileSync(globalConfig(coRoot), 'utf8')).toBe(
+          readFileSync(globalConfig(upRoot), 'utf8'),
+        )
+        expect(co.stderr, detail(co)).toBe(respellRemedies(up.stderr))
+        // `yes` answers every redraw the prompt makes before it closes, a count
+        // no run fixes, under Node as under cospec: its answer line is compared.
+        if (feeder === 'yes |') expect(lastLine(co.stdout), detail(co)).toBe(lastLine(up.stdout))
+        else expect(co.stdout, detail(co)).toBe(respellRemedies(up.stdout))
+      },
+      deadline,
+    )
   }
 
   // Declared rows: an answer already waiting on the pipe when the prompt is

@@ -1034,8 +1034,6 @@ function placed(sb: HomeSandbox, tool: Tool): string[] {
   const re = startLine(MARKERS[tool])
   const out: string[] = []
   for (const rel of readdirSync(sb.root, { recursive: true }) as string[]) {
-    // Bun's transpiler cache holds cospec's own source, marker literal included.
-    if (rel.startsWith('bun-transpiler-cache')) continue
     const full = join(sb.root, rel)
     const st = lstatSync(full)
     if (st.isSymbolicLink()) out.push(`${rel} (link)`)

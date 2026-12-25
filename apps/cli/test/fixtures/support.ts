@@ -484,9 +484,6 @@ export function homeSandbox(): HomeSandbox {
       ZDOTDIR: home,
       PROFILE: join(home, '.config', 'powershell', 'Microsoft.PowerShell_profile.ps1'),
       SHELL: '/bin/zsh',
-      // Bun's transpiler cache otherwise lands under HOME (Library/Caches on
-      // macOS), where the file snapshots would see it.
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(root, 'bun-transpiler-cache'),
       ...dirs,
     },
     unset: HOME_UNSET,
