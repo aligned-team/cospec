@@ -8,8 +8,8 @@
 // launcher (`bin/cospec.js`) spawns it from the platform package, and mise
 // fetches the release archive. So `process.execPath` alone cannot tell them
 // apart: the launcher marks its spawn with `COSPEC_NPM_LAUNCHER` (its own path),
-// the npm caches and mise are matched by path, and `standalone` is only the
-// fallback.
+// the npm caches and mise are matched by path, Nix by the binary's real path, and
+// `standalone` is only the fallback.
 //
 // The wrapped OpenSpec is described without spawning it (the package's own
 // `package.json`, or the embedded pin), so the report never extracts the
@@ -35,14 +35,20 @@ import {
   satisfiesOpenspecRange,
 } from '../core/openspec.ts'
 import { optOut } from '../core/opt-out.ts'
+import { realPathByName } from '../core/real-path.ts'
 
 export const PACKAGE_NAME = '@aligned-team/cospec'
 export const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`
 /** The env marker the npm launcher sets on the binary it spawns: the launcher's own path. */
 export const NPM_LAUNCHER_ENV = 'COSPEC_NPM_LAUNCHER'
 const CHECK_TIMEOUT_MS = 3000
+/** Matched as a prefix: a project folder may hold `nix/store` further down its path. */
+const NIX_STORE = '/nix/store/'
+/** What a Nix install is told. No command: which one is right depends on how Nix provides cospec. */
+export const NIX_UPDATE_ADVICE =
+  'Installed through Nix: update the flake input or the package that provides cospec.'
 
-export type InstallType = 'npm-global' | 'npx' | 'bunx' | 'standalone' | 'mise' | 'source'
+export type InstallType = 'npm-global' | 'npx' | 'bunx' | 'standalone' | 'mise' | 'nix' | 'source'
 
 /**
  * Upstream's `install` object (`location`, `packageManager`, `scope`, with
@@ -60,6 +66,8 @@ export interface InstallProbe {
   compiled: boolean
   /** `process.execPath`. */
   execPath: string
+  /** The binary's real path, links resolved. */
+  realPath: string
   /** The npm launcher's path from `COSPEC_NPM_LAUNCHER`, when it spawned this process. */
   launcher?: string
   /** The source checkout's package directory (`apps/cli`), for a source run. */
@@ -69,8 +77,22 @@ export interface InstallProbe {
 const slashed = (path: string): string => path.replaceAll('\\', '/')
 const isMisePath = (path: string): boolean => /\/mise\/installs\//.test(slashed(path))
 
-/** How cospec was installed (pure; `currentProbe` reads the real process). */
+/** How cospec was installed (pure; `runningProbe` reads the real process). */
 export function detectInstall(probe: InstallProbe): InstallInfo {
+  // Before the launcher and mise checks: the store is read-only whatever started the binary, and a
+  // launcher marker can be inherited from another cospec.
+  if (probe.compiled && probe.realPath.startsWith(NIX_STORE)) {
+    const location = dirname(probe.execPath)
+    return { location, packageManager: null, scope: 'standalone', type: 'nix' }
+  }
+  return detectChannel(probe)
+}
+
+/**
+ * The same, leaving Nix out: what `cospec install` acts on. A store binary counts as whatever
+ * started it, most often `standalone`, so the installer is aimed at its directory.
+ */
+export function detectChannel(probe: InstallProbe): InstallInfo {
   if (!probe.compiled)
     return { location: probe.sourceDir, packageManager: null, scope: 'source', type: 'source' }
   if (probe.launcher !== undefined && probe.launcher.length > 0) {
@@ -95,19 +117,46 @@ export function isCompiledModulePath(path: string): boolean {
   return path.startsWith('/$bunfs/') || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(path)
 }
 
-function currentProbe(env: NodeJS.ProcessEnv = process.env): InstallProbe {
+/** `execPath` with its links resolved; `execPath` itself when the file system cannot say. */
+export function realExecPath(execPath: string): string {
+  try {
+    return realPathByName(execPath)
+  } catch (error) {
+    // A binary moved or made unreadable under a running process: decide on the path it gave.
+    if ((error as NodeJS.ErrnoException).code !== undefined) return execPath
+    throw error
+  }
+}
+
+/** The facts `detectInstall` reads, for a process running `execPath`. */
+export function installProbe(
+  execPath: string,
+  compiled: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): InstallProbe {
   const launcher = env[NPM_LAUNCHER_ENV]
   return {
-    compiled: isCompiledModulePath(import.meta.path),
-    execPath: process.execPath,
+    compiled,
+    execPath,
+    // A source run is `source` whatever its runtime's path is.
+    realPath: compiled ? realExecPath(execPath) : execPath,
     ...(launcher !== undefined && launcher.length > 0 ? { launcher } : {}),
     sourceDir: resolve(import.meta.dir, '../..'),
   }
 }
 
-/** The install of the running cospec. */
+function runningProbe(env: NodeJS.ProcessEnv): InstallProbe {
+  return installProbe(process.execPath, isCompiledModulePath(import.meta.path), env)
+}
+
+/** The install `cospec install` acts on for the running cospec. */
 export function currentInstall(env: NodeJS.ProcessEnv = process.env): InstallInfo {
-  return detectInstall(currentProbe(env))
+  return detectChannel(runningProbe(env))
+}
+
+/** The install the running cospec reports. */
+export function reportedInstall(env: NodeJS.ProcessEnv = process.env): InstallInfo {
+  return detectInstall(runningProbe(env))
 }
 
 /** The command that upgrades an install of `type`, or null where there is none to give. */
@@ -123,9 +172,15 @@ export function upgradeCommand(type: InstallType): string | null {
       return 'mise upgrade'
     case 'standalone':
       return 'cospec install'
+    case 'nix':
     case 'source':
       return null
   }
+}
+
+/** What to say where an upgrade has no command, or null. */
+export function upgradeAdvice(type: InstallType): string | null {
+  return type === 'nix' ? NIX_UPDATE_ADVICE : null
 }
 
 /** The wrapped OpenSpec as cospec resolves it, without spawning it. */
@@ -274,6 +329,8 @@ export interface VersionDocument {
     status: UpdateStatus
     latest: string | null
     command: string | null
+    /** Words for an install that has no upgrade command; only with `status: 'available'`. */
+    advice?: string
     /** cospec never upgrades itself (`exceptions.yaml`): always false. */
     canSelfUpgrade: false
   }
@@ -286,6 +343,8 @@ export function buildDocument(
   openspec: WrappedOpenspecInfo,
   update?: UpdateCheck,
 ): VersionDocument {
+  const available = update?.status === 'available'
+  const advice = available ? upgradeAdvice(install.type) : null
   return {
     schemaVersion: 1,
     version,
@@ -295,7 +354,8 @@ export function buildDocument(
       : {
           update: {
             ...update,
-            command: update.status === 'available' ? upgradeCommand(install.type) : null,
+            command: available ? upgradeCommand(install.type) : null,
+            ...(advice === null ? {} : { advice }),
             canSelfUpgrade: false as const,
           },
         }),
@@ -316,6 +376,7 @@ export function renderText(doc: VersionDocument): string {
     if (update.status === 'available') {
       lines.push(`Update available: ${update.latest}`)
       if (update.command !== null) lines.push(`  ${update.command}`)
+      if (update.advice !== undefined) lines.push(`  ${update.advice}`)
     } else if (update.status === 'current') lines.push('cospec is up to date.')
     else if (update.status === 'disabled') lines.push('Update check disabled.')
     else lines.push('Could not check for updates.')
@@ -326,7 +387,7 @@ export function renderText(doc: VersionDocument): string {
 export async function run(ctx: CommandContext): Promise<number> {
   const check = hasFlag(ctx.parsed!, '--check')
   const update = check ? await checkForUpdate(pkg.version) : undefined
-  const doc = buildDocument(pkg.version, currentInstall(), wrappedOpenspecInfo(), update)
+  const doc = buildDocument(pkg.version, reportedInstall(), wrappedOpenspecInfo(), update)
   process.stdout.write(ctx.flags.json ? `${JSON.stringify(doc, null, 2)}\n` : renderText(doc))
   return EXIT.success
 }

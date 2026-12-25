@@ -1,8 +1,12 @@
 // `cospec version` (change openspec-1-15-parity, task 5.1) and `cospec install`:
 // install-type detection, the registry endpoint rules, version comparison, the
-// document shape, and the installer helpers — all pure, no network, no spawn.
+// document shape, and the installer helpers — no network, no spawn; the real-path rows alone read
+// a temporary directory.
 
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   checkSource,
@@ -16,13 +20,18 @@ import {
   compareVersions,
   DEFAULT_REGISTRY_URL,
   describeWrapped,
+  detectChannel,
   detectInstall,
   type InstallInfo,
   type InstallProbe,
+  installProbe,
   isCompiledModulePath,
   latestFromRegistry,
+  NIX_UPDATE_ADVICE,
+  realExecPath,
   registryUrl,
   renderText,
+  upgradeAdvice,
   upgradeCommand,
 } from '../../../src/commands/version.ts'
 import { commandRow } from '../../../src/core/command-table.ts'
@@ -31,6 +40,7 @@ import { OPT_OUT_NAMES, optOutCases } from '../../fixtures/opt-out-matrix.ts'
 const COMPILED: InstallProbe = {
   compiled: true,
   execPath: '/usr/local/bin/cospec',
+  realPath: '/usr/local/bin/cospec',
   sourceDir: '/src/apps/cli',
 }
 
@@ -54,10 +64,8 @@ describe('detectInstall', () => {
   })
 
   test('a binary under a mise install dir is mise', () => {
-    const probe = {
-      ...COMPILED,
-      execPath: '/home/u/.local/share/mise/installs/cospec/1.0.0/cospec',
-    }
+    const execPath = '/home/u/.local/share/mise/installs/cospec/1.0.0/cospec'
+    const probe = { ...COMPILED, execPath, realPath: execPath }
     expect(detectInstall(probe).type).toBe('mise')
   })
 
@@ -95,6 +103,118 @@ describe('detectInstall', () => {
     const launcher =
       '/home/u/.local/share/mise/installs/npm-aligned-team-cospec/1.0.0/node_modules/@aligned-team/cospec/bin/cospec.js'
     expect(detectInstall({ ...COMPILED, launcher }).type).toBe('mise')
+  })
+})
+
+const nixAt = (location: string): InstallInfo => ({
+  location,
+  packageManager: null,
+  scope: 'standalone',
+  type: 'nix',
+})
+
+describe('detectInstall on a Nix store binary', () => {
+  const storeBin = '/nix/store/abc-cospec-1.0.0/bin'
+  const stored: InstallProbe = {
+    ...COMPILED,
+    execPath: `${storeBin}/cospec`,
+    realPath: `${storeBin}/cospec`,
+  }
+  test('a store path is nix', () => {
+    expect(detectInstall(stored)).toEqual(nixAt(storeBin))
+  })
+
+  test('a profile link whose real path is in the store is nix', () => {
+    const probe = { ...stored, execPath: '/home/u/.nix-profile/bin/cospec' }
+    expect(detectInstall(probe)).toEqual(nixAt('/home/u/.nix-profile/bin'))
+  })
+
+  test('an inherited launcher marker does not override the store', () => {
+    const launcher = '/usr/lib/node_modules/@aligned-team/cospec/bin/cospec.js'
+    expect(detectInstall({ ...stored, launcher })).toEqual(nixAt(storeBin))
+  })
+
+  test('a mise path whose real path is in the store is nix', () => {
+    const execPath = '/home/u/.local/share/mise/installs/cospec/1.0.0/cospec'
+    expect(detectInstall({ ...stored, execPath }).type).toBe('nix')
+  })
+
+  test('cospec install still sees a store binary as standalone, in its own directory', () => {
+    const channel = detectChannel(stored)
+    expect(channel).toEqual({ ...nixAt(storeBin), type: 'standalone' })
+    expect(installerEnv(undefined, channel, stored.execPath, {}).COSPEC_INSTALL_DIR).toBe(storeBin)
+  })
+
+  test.each([
+    ['mise', '/home/u/.local/share/mise/installs/cospec/1.0.0/cospec', undefined],
+    ['npm-global', `${storeBin}/cospec`, '/usr/lib/node_modules/x/bin/cospec.js'],
+  ] as const)('cospec install still sees a store binary from %s', (type, execPath, launcher) => {
+    const probe = { ...stored, execPath, ...(launcher === undefined ? {} : { launcher }) }
+    expect(detectChannel(probe).type).toBe(type)
+  })
+
+  test('a source checkout in the store is still source', () => {
+    expect(detectInstall({ ...stored, compiled: false }).type).toBe('source')
+  })
+
+  test.each([
+    '/home/u/nix/store/x/bin/cospec',
+    '/nix/storeroom/cospec',
+    '/nix/store-old/x/bin/cospec',
+  ])('%s is not nix', (path) => {
+    expect(detectInstall({ ...COMPILED, execPath: path, realPath: path }).type).toBe('standalone')
+  })
+})
+
+describe('realExecPath', () => {
+  test.skipIf(process.platform === 'win32')('resolves a symlink to the file it names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cospec-exec-'))
+    try {
+      const file = join(dir, 'cospec')
+      const link = join(dir, 'link')
+      writeFileSync(file, '')
+      symlinkSync(file, link)
+      expect(realExecPath(link)).toBe(join(realpathSync(dir), 'cospec'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('returns a path it cannot resolve unchanged', () => {
+    const missing = join(tmpdir(), 'cospec-no-such-dir', 'cospec')
+    expect(realExecPath(missing)).toBe(missing)
+  })
+})
+
+describe('installProbe', () => {
+  test.skipIf(process.platform === 'win32')(
+    'the binary’s real path is read through a symlink',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cospec-probe-'))
+      try {
+        const file = join(dir, 'cospec')
+        const link = join(dir, 'link')
+        writeFileSync(file, '')
+        symlinkSync(file, link)
+        const probe = installProbe(link, true, {})
+        expect(probe.execPath).toBe(link)
+        expect(probe.realPath).toBe(join(realpathSync(dir), 'cospec'))
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  test('a source run keeps its runtime’s path', () => {
+    expect(installProbe('/opt/bun', false, {}).realPath).toBe('/opt/bun')
+  })
+
+  test('the launcher marker is passed on only when it is set', () => {
+    const env = { COSPEC_NPM_LAUNCHER: '/x/bin/cospec.js' }
+    expect(installProbe('/opt/cospec', false, env).launcher).toBe('/x/bin/cospec.js')
+    expect(installProbe('/opt/cospec', false, { COSPEC_NPM_LAUNCHER: '' })).not.toHaveProperty(
+      'launcher',
+    )
   })
 })
 
@@ -228,6 +348,44 @@ describe('the version document', () => {
       expect(
         buildDocument('1.0.0', install, wrapped, { status, latest: null }).update?.command,
       ).toBe(null)
+  })
+
+  test('an available update on a Nix install gives words and no command', () => {
+    const nix: InstallInfo = { ...install, location: '/nix/store/abc/bin', type: 'nix' }
+    const doc = buildDocument('0.12.0', nix, wrapped, { status: 'available', latest: '0.13.0' })
+    expect(doc.update).toEqual({
+      status: 'available',
+      latest: '0.13.0',
+      command: null,
+      advice: NIX_UPDATE_ADVICE,
+      canSelfUpgrade: false,
+    })
+    expect(renderText(doc)).toBe(
+      'cospec 0.12.0 (nix)\n' +
+        'OpenSpec 1.15.0 (embedded, in range >=1.0.0 <2.0.0)\n' +
+        'Update available: 0.13.0\n' +
+        '  Installed through Nix: update the flake input or the package that provides cospec.\n',
+    )
+  })
+
+  test('advice appears only for an available update on a Nix install', () => {
+    const nix: InstallInfo = { ...install, type: 'nix' }
+    for (const status of ['current', 'disabled', 'offline'] as const) {
+      const doc = buildDocument('1.0.0', nix, wrapped, { status, latest: null })
+      expect(doc.update).not.toHaveProperty('advice')
+      expect(doc.update?.command).toBeNull()
+    }
+    const other = buildDocument('1.0.0', install, wrapped, { status: 'available', latest: '2.0.0' })
+    expect(other.update).not.toHaveProperty('advice')
+  })
+
+  test('only nix has advice, and it names no install command', () => {
+    expect(upgradeCommand('nix')).toBeNull()
+    expect(upgradeAdvice('nix')).toBe(NIX_UPDATE_ADVICE)
+    for (const type of ['npm-global', 'npx', 'bunx', 'standalone', 'mise', 'source'] as const)
+      expect(upgradeAdvice(type)).toBeNull()
+    for (const command of ['cospec install', 'npm', 'npx'])
+      expect(NIX_UPDATE_ADVICE).not.toContain(command)
   })
 
   test('each install type has its upgrade spelling; a source checkout has none', () => {
