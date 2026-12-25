@@ -32,6 +32,7 @@ import {
 import { flagValue, hasFlag } from '../core/command-table.ts'
 import { parseLivingSpec } from '../core/deltas.ts'
 import { answeringErrno, errnoMessage } from '../core/errno.ts'
+import { ExtractionRootError } from '../core/extraction-root.ts'
 import {
   isOpenspecErrorStatus,
   openspecBelow,
@@ -1418,9 +1419,11 @@ async function validateItem(
 /**
  * A change whose validation threw an errno failure: one
  * `meta/unreadable-artifact` ERROR naming the file it could not read. Anything
- * that is not an errno failure propagates.
+ * that is not an errno failure propagates, as does `ExtractionRootError`: it
+ * carries an errno code, but it is no change's own failure.
  */
 export function erroredChange(base: string, id: string, error: unknown): ItemReport {
+  if (error instanceof ExtractionRootError) throw error
   const { code, path } = (error ?? {}) as NodeJS.ErrnoException
   if (errnoMessage(error) === undefined || code === undefined) throw error
   const file = path === undefined ? undefined : relative(base, path).split(sep).join('/')

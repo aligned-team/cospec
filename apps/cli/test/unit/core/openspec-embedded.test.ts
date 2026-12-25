@@ -1,8 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
+import { withExtractionRoot } from '../../../src/core/extraction-root.ts'
 import {
   extractEmbeddedOpenspec,
   extractEmbeddedOpenspecInto,
@@ -93,5 +102,43 @@ describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
 
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { version: string }
     expect(manifest.version).toBe(PINNED_OPENSPEC_VERSION)
+  })
+})
+
+/** Whether a mode can stop a write here: not for root, not on Windows. */
+const CAN_LOCK = process.platform !== 'win32' && process.getuid?.() !== 0
+
+describe('the bundle and the extraction root', () => {
+  test('a file where the cache directory belongs: the private folder holds the bundle', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cospec-embed-file-')), 'file')
+    writeFileSync(file, '')
+    const previous = process.env.XDG_CACHE_HOME
+    process.env.XDG_CACHE_HOME = file
+    try {
+      const binPath = withExtractionRoot((root) =>
+        extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION),
+      )
+      expect(dirname(dirname(dirname(dirname(dirname(binPath)))))).toBe(tmpdir())
+      expect(statSync(binPath).size).toBeGreaterThan(100_000)
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CACHE_HOME
+      else process.env.XDG_CACHE_HOME = previous
+    }
+  })
+
+  test.skipIf(!CAN_LOCK)('a warm read-only root is used as it is', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cospec-embed-readonly-'))
+    const binPath = extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)
+    const verDir = dirname(dirname(dirname(binPath)))
+    const locked = [root, verDir, join(verDir, 'vendor'), dirname(binPath)]
+    for (const dir of locked) chmodSync(dir, 0o555)
+    try {
+      const before = statSync(binPath).ino
+      expect(extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)).toBe(binPath)
+      expect(statSync(binPath).ino).toBe(before)
+      expect(readdirSync(dirname(binPath))).toEqual(['openspec.js'])
+    } finally {
+      for (const dir of locked) chmodSync(dir, 0o755)
+    }
   })
 })

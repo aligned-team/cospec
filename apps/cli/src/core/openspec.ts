@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { isBrokenPipe } from './broken-pipe.ts'
@@ -197,8 +198,8 @@ export function resolveOpenspec(): OpenspecResolution {
 
 /**
  * Path to the wrapped openspec bin for the resolved source; the embedded
- * bundle is extracted to a per-version cache dir and run via the compiled
- * binary's own bun runtime.
+ * bundle is extracted under the extraction root (`extraction-root.ts`) and run
+ * via the compiled binary's own bun runtime.
  */
 function openspecBin(): string {
   const resolved = resolveOpenspec()
@@ -292,6 +293,16 @@ export function wrappedBunArgv(args: string[], preload?: string): string[] {
     '--no-color',
     ...args,
   ]
+}
+
+/**
+ * A new temp directory for one wrapped run to work in. The files every piped call
+ * runs from are written first, so a run that can write neither place says so
+ * (`ExtractionRootError`) instead of failing with this directory's bare errno.
+ */
+export function makeWrappedScratchDir(prefix: string): string {
+  wrappedBunArgv([])
+  return mkdtempSync(join(tmpdir(), prefix))
 }
 
 /**

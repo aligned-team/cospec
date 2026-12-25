@@ -145,9 +145,8 @@ replacement, with compatibility upheld. Three rules keep the boundary solid:
   that sorts each directory listing the way Node does, and every list OpenSpec
   prints — the available changes an `instructions` refusal names, specs, schemas
   — comes out in the order OpenSpec itself prints it. On Windows, where Node
-  does not sort either, nothing changes. cospec keeps the preload in its cache,
-  beside the one described in
-  [Configuration](/reference/configuration#machine-global-openspec-config).
+  does not sort either, nothing changes. cospec keeps the preload in
+  [its cache directory](/reference/configuration#the-cache-directory).
 
 On top of that wrapped binary, cospec adds:
 

@@ -26,16 +26,27 @@ cospec spawns OpenSpec; it never imports it.
   and fails unless it finds that block exactly once. It also turns OpenSpec's
   own `createRequire` lookups into `require` calls, so the modules they name are
   bundled, and fails on a module lookup left for run time. When no project copy
-  resolves, `core/openspec-embedded.ts` extracts it (atomic rename) to a
-  content-addressed cache dir
-  `${XDG_CACHE_HOME:-~/.cache}/cospec/openspec-<version>-<hash>/vendor/bin/openspec.js`
-  next to a synthesized `package.json` two levels up (the bundle has its version
-  built in; the file is there because OpenSpec tests that its package directory
-  exists, and is repaired on every run so a bin-good/manifest-missing cache
-  self-heals), with a content-hash post-condition on the extracted file — a
-  re-vendored bundle at the same openspec version lands in a fresh dir, and
-  length-preserving corruption is caught by re-hashing rather than only
-  re-measuring. OpenSpec's built-in `schemas/` are not embedded: a
+  resolves, `core/openspec-embedded.ts` extracts it (atomic rename) to
+  `<root>/openspec-<version>-<hash>/vendor/bin/openspec.js` next to a
+  synthesized `package.json` two levels up (the bundle has its version built in;
+  the file is there because OpenSpec tests that its package directory exists,
+  and is repaired on every run so a bin-good/manifest-missing cache self-heals).
+  `<root>` comes from `core/extraction-root.ts`, the one place that decides
+  where files for the wrapped runtime go: `withExtractionRoot` runs the whole
+  layout against the cache (`${XDG_CACHE_HOME:-~/.cache}/cospec`, always
+  absolute), and on any errno failure runs it again against a `mkdtemp`
+  directory under the temp dir (mode 0700, one per process and temp dir, removed
+  at exit; one that is gone is replaced under a new name). A command that works
+  in a temp directory of its own (`sync-specs`, a forward row's parse check)
+  takes it from `makeWrappedScratchDir` (`core/openspec.ts`), which writes the
+  files first, so it too fails with the message below and not with that
+  directory's errno. `writeExtracted` leaves a file with the right bytes alone
+  (so a good read-only cache is used with no write), and otherwise stages,
+  renames and compares the bytes. A re-vendored bundle at the same openspec
+  version lands in a fresh dir, and length-preserving corruption is caught. When
+  both places fail, `ExtractionRootError` names both and carries the temp
+  failure's `code` and `syscall`, so a command that answers errno failures under
+  `--json` answers it too. OpenSpec's built-in `schemas/` are not embedded: a
   cospec-managed project always has project-local `openspec/schemas/`, which
   wins OpenSpec's own resolution order. Either way cospec spawns
   `<execPath> --preload <readdir-preload> --no-env-file --config=<empty-bunfig> --no-install <bin> <args>`
@@ -161,8 +172,8 @@ cospec spawns OpenSpec; it never imports it.
   scans the vendored bundle (the dist and every dependency it runs) so a pin
   that lists a directory through `opendir`, `glob` or a recursive `readdir` —
   forms the preload leaves alone — fails. Both preloads are written by
-  `core/preload-file.ts`: content-addressed into cospec's cache, or a
-  per-process directory under the temp dir when the cache cannot be written.
+  `core/preload-file.ts`, content-addressed under the same extraction root as
+  the bundle.
 - **Never `import` the package.** Importing OpenSpec's root runs
   `program.parse()` as a side effect. Deep-importing its `dist/*` internals is
   also forbidden — those are not a stable interface.
@@ -633,28 +644,27 @@ or `update`.
 
 Every handover, and the piped `config reset --all`, runs the binary behind a
 preload (`core/handover-preload.ts`, `--preload <file>` ahead of the bin path,
-the file written content-addressed to cospec's cache, or — when that directory
-cannot be written — to a per-process directory under the temp dir, removed at
-exit). The wrapped binary runs under cospec's own Bun, never node, and its
-inquirer prompts answer a closed input (Ctrl-D, an ended pipe) through
-signal-exit, which hooks Node's `process.emit('exit')`: Bun dispatches `exit`
-natively and drains no microtask an exit listener queues, so without the preload
-the prompt is never rejected and the child exits 0. The preload emits
-signal-exit's `exit` once from `beforeExit` and turns the loop once more, so the
-binary's own catch prints its cancellation line and exits `130`, as it does
-under Node. Bun's console also writes past `process.stdout`'s queue: once the
-confirm's redraws (one per answer read — thousands under `yes |`) have
-backlogged a pipe, a line the binary then prints with `console.log` is lost at
-exit on Linux while the stream's queued output arrives, so a piped reset would
-reset and print no answer line. The preload routes every console method the
-binary calls (`CONSOLE_ROUTES`: `console.log`/`info`/`debug` through
-`process.stdout`, `console.warn`/`error` through `process.stderr`, formatted by
-`node:util` `format`), as Node's console writes them, so every line arrives in
-order; a contract row enumerates the pinned dist's `console.<method>` calls and
-fails a pin that reaches for one the preload leaves on Bun's console. The bytes
-change with it: Bun's native `console.error`/`console.warn` wrap each line in
-red SGR on a terminal (with `NO_COLOR` unset), Node's console does not, so every
-handover's error lines (`config edit`'s editor failures, `workset open`'s
+the file written content-addressed under the extraction root above). The wrapped
+binary runs under cospec's own Bun, never node, and its inquirer prompts answer
+a closed input (Ctrl-D, an ended pipe) through signal-exit, which hooks Node's
+`process.emit('exit')`: Bun dispatches `exit` natively and drains no microtask
+an exit listener queues, so without the preload the prompt is never rejected and
+the child exits 0. The preload emits signal-exit's `exit` once from `beforeExit`
+and turns the loop once more, so the binary's own catch prints its cancellation
+line and exits `130`, as it does under Node. Bun's console also writes past
+`process.stdout`'s queue: once the confirm's redraws (one per answer read —
+thousands under `yes |`) have backlogged a pipe, a line the binary then prints
+with `console.log` is lost at exit on Linux while the stream's queued output
+arrives, so a piped reset would reset and print no answer line. The preload
+routes every console method the binary calls (`CONSOLE_ROUTES`:
+`console.log`/`info`/`debug` through `process.stdout`, `console.warn`/`error`
+through `process.stderr`, formatted by `node:util` `format`), as Node's console
+writes them, so every line arrives in order; a contract row enumerates the
+pinned dist's `console.<method>` calls and fails a pin that reaches for one the
+preload leaves on Bun's console. The bytes change with it: Bun's native
+`console.error`/`console.warn` wrap each line in red SGR on a terminal (with
+`NO_COLOR` unset), Node's console does not, so every handover's error lines
+(`config edit`'s editor failures, `workset open`'s
 `Skipped`/`Using`/`Open manually` lines, `config profile`'s) now reach the
 terminal uncoloured, as the binary under Node writes them — a pty row compares
 `config edit`'s raw bytes with Node's. Like Node's console, those writes ignore
@@ -878,11 +888,15 @@ apps/cli/src/
 │   ├── global-profile.ts   the one reader of the global profile, workflows and delivery keys
 │   ├── broken-pipe.ts      isBrokenPipe + ignoreBrokenPipe (boot-time stdout/stderr EPIPE guard)
 │   ├── openspec.ts         spawn wrapper, version assert, passthroughOpenspec runner
+│   ├── openspec-embedded.ts  extracts the embedded OpenSpec bundle
+│   ├── extraction-root.ts  where files for the wrapped runtime are written: the
+│   │                       cache, or a private temp directory
 │   ├── bun-isolation.ts    --no-env-file, --config=<empty bunfig> and
 │   │                       --no-install for every Bun argv (the working
 │   │                       directory configures nothing)
 │   ├── readdir-preload.ts  the preload every wrapped call runs behind (Node's
-│   │                       readdir order); preload-file.ts writes it to the cache
+│   │                       readdir order); preload-file.ts writes it under the
+│   │                       extraction root
 │   ├── passthrough-command.ts  global-flag threading for passthrough commands
 │   ├── change.ts           change discovery, .openspec.yaml, archive index,
 │   │                       the namespace-folder detector
