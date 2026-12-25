@@ -10,10 +10,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
-import { extractEmbeddedOpenspec } from '../../src/core/openspec-embedded.ts'
-import { PINNED_OPENSPEC_VERSION, runOpenspec } from '../../src/core/openspec.ts'
-import { readdirPreload } from '../../src/core/readdir-preload.ts'
+import { openspecSpawn, runOpenspec } from '../../src/core/openspec.ts'
 import { readGlobalConfigDocument } from '../../src/core/root.ts'
 import { assertBunIsolated, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
 import {
@@ -25,7 +22,12 @@ import {
   realHomes,
   REPOSITORY_GIT_KEYS,
 } from '../fixtures/machine-isolation.ts'
-import { entryArgv, openspecBinPath, SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
+import {
+  entryArgv,
+  openspecBinPath,
+  ORDERED_LISTINGS_PRELOAD,
+  SOURCE_RUN_FLAGS,
+} from '../fixtures/support.ts'
 import { CLI_DIR, CLI_ENTRY_PATH, ROOT_DIR } from '../fixtures/test-scope.ts'
 
 const preloaded = (globalThis as { [REAL_HOMES_KEY]?: readonly string[] })[REAL_HOMES_KEY]
@@ -325,18 +327,20 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
   test('throws for the wrapped OpenSpec binary, with a preload before it or without', () => {
     const binary = /runs the wrapped OpenSpec binary under Bun without/
     expect(() => Bun.spawnSync([process.execPath, openspecBinPath(), '--version'])).toThrow(binary)
-    const behindPreload = [process.execPath, '--preload', readdirPreload(), openspecBinPath()]
+    const behindPreload = [
+      process.execPath,
+      '--preload',
+      ORDERED_LISTINGS_PRELOAD,
+      openspecBinPath(),
+    ]
     expect(() => Bun.spawnSync(behindPreload)).toThrow(binary)
   })
 
-  test('throws for the embedded copy cospec extracts and runs', () => {
-    const embedded = extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
-    expect(embedded).toEndWith(join('cli', 'vendor', 'bin', 'openspec.js'))
-    expect(() => Bun.spawnSync([process.execPath, embedded, '--version'])).toThrow(
-      /runs the wrapped OpenSpec binary under Bun without/,
-    )
-    const flagged = [process.execPath, ...bunIsolationFlags(), embedded]
-    expect(() => assertBunIsolated(flagged)).not.toThrow()
+  test('lets the OpenSpec run cospec starts from source through, with its flags', () => {
+    const { cmd } = openspecSpawn(['--version'], {})
+    expect(() => assertBunIsolated(cmd)).not.toThrow()
+    const bare = [process.execPath, ...cmd.slice(1 + SOURCE_RUN_FLAGS.length)]
+    expect(() => Bun.spawnSync(bare)).toThrow(refused)
   })
 
   test('throws when the flags come after the entry, where they are its arguments, not Bun’s', () => {
@@ -361,7 +365,7 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
       const entry = Bun.spawnSync(entryArgv(['--version']), { cwd: scratch })
       expect(entry.exitCode, decode(entry.stderr)).toBe(0)
       const binary = Bun.spawnSync(
-        [process.execPath, ...bunIsolationFlags(), openspecBinPath(), '--version'],
+        [process.execPath, ...SOURCE_RUN_FLAGS, openspecBinPath(), '--version'],
         { cwd: scratch },
       )
       expect(binary.exitCode, decode(binary.stderr)).toBe(0)
@@ -473,11 +477,10 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
       expect(() => assertBunIsolated(argv(`--config=${join(scratch, 'broken.toml')}`))).toThrow(
         /is not TOML/,
       )
-      // An empty one passes: the repository's, the one cospec writes, and one resolved from the cwd.
+      // An empty one passes: the repository's (a source run's and a wrapped call's), and one
+      // resolved from the cwd.
       expect(() => assertBunIsolated(entryArgv([]))).not.toThrow()
-      expect(() =>
-        assertBunIsolated([process.execPath, ...bunIsolationFlags(), CLI_ENTRY_PATH]),
-      ).not.toThrow()
+      expect(() => assertBunIsolated(openspecSpawn([], {}).cmd)).not.toThrow()
       expect(() => assertBunIsolated(argv('--config=empty.toml'), { cwd: scratch })).not.toThrow()
       // The opt-out of the spawn's own env lets a run name any config.
       const env = { [UNISOLATED_BUN_ENV]: 'a test of the guard’s opt-out' }

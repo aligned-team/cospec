@@ -75,6 +75,16 @@ const GOLDEN =
 
 describe('what a change selects', () => {
   const rows: [string, Suite, Selection | ((got: Selection) => void)][] = [
+    // OpenSpec's code is loaded by the CLI's own entry, so a change to it runs every suite whole.
+    ...[
+      'apps/cli/src/openspec-entry.ts',
+      'apps/cli/src/core/readdir-preload.ts',
+      'apps/cli/src/vendor/openspec.bundle.js',
+    ].map((file): [string, Suite, Selection] => [
+      file,
+      'unit',
+      { whole: `${file} is on the CLI's boot path` },
+    ]),
     // A docs page selects the one test that reads the docs trees, in no other suite.
     ['docs/release.md', 'unit', { tests: ['test/unit/docs/table-shape.test.ts'] }],
     ['docs/release.md', 'contract', { tests: [] }],

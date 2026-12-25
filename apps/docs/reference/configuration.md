@@ -439,18 +439,17 @@ file it names from the directory you ran cospec in.
 A prompt you cancel — Ctrl-C or Ctrl-D at a handed-over prompt — or one given no
 input at all (an ended pipe) is cancelled as OpenSpec cancels it under Node: its
 cancellation line (`Reset cancelled.`, `Config profile cancelled.`) and exit
-`130`. OpenSpec runs under cospec's own runtime, so cospec runs it behind a
-small preload that delivers the exit notice OpenSpec's prompts listen for when
-their input closes (Ctrl-D, an ended pipe), and writes OpenSpec's printed lines
-through the output streams, as Node does, so an answer printed after a prompt
-has redrawn many times (`yes | …`) always arrives, and a line whose reader has
-already gone (`… | head -0`) is dropped without stopping OpenSpec, as Node drops
-it. Its error lines (`config edit`'s editor failures, say) print uncoloured, as
-OpenSpec prints them under Node. cospec writes that file to
-[its cache directory](#the-cache-directory). The preload every OpenSpec call
-runs behind, which lists directories in Node's order (see
-[How it relates to OpenSpec](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec)),
-is written beside it.
+`130`. OpenSpec runs under cospec's own runtime, so cospec prepares that run
+before it loads OpenSpec. It arranges for OpenSpec's prompts to get the exit
+notice they listen for when their input closes (Ctrl-D, an ended pipe). It also
+writes OpenSpec's printed lines through the output streams, as Node does, so an
+answer printed after a prompt has redrawn many times (`yes | …`) always arrives,
+and a line whose reader has already gone (`… | head -0`) is dropped without
+stopping OpenSpec, as Node drops it. Its error lines (`config edit`'s editor
+failures, say) print uncoloured, as OpenSpec prints them under Node.
+
+A program OpenSpec starts there (your editor) is an ordinary program: a `cospec`
+it runs answers as `cospec` does anywhere.
 
 `--scope` is a parent-level option (not `--store` — OpenSpec config is
 machine-global, so `cospec config` never resolves a root or threads
@@ -537,17 +536,15 @@ switches, on every way it runs:
 
 - **The release binaries** (every platform target) are compiled with all four
   `--no-compile-autoload-*` flags: `dotenv`, `bunfig`, `tsconfig` and
-  `package-json`.
-- **Every wrapped OpenSpec call**, and the terminal handovers (`config edit`,
-  `config profile`, `config reset`, `workset open`), start Bun with
-  `--no-env-file`, `--config=<an empty file cospec writes into its cache>`,
-  `--no-install` and `--tsconfig-override=<an empty file cospec writes there>`,
-  so the project's files configure neither the wrapped binary nor the processes
-  it starts, and an import that does not resolve fails, as it does under Node,
-  instead of being installed from a registry the project names. The wrapped
-  runtime reads no `tsconfig.json` or `jsconfig.json` of the working directory.
-- **Running cospec from source** (a contributor's `mise run cospec`) passes the
-  same four flags.
+  `package-json`. OpenSpec is compiled into the same executable, so they cover
+  every wrapped OpenSpec call and terminal handover (`config edit`,
+  `config profile`, `config reset`, `workset open`) too. The project's files
+  configure neither the wrapped binary nor the processes it starts, and it reads
+  no `tsconfig.json` or `jsconfig.json` of the working directory.
+- **Running cospec from source** (a contributor's `mise run cospec`) passes
+  `--no-env-file`, `--config=<an empty file in the repository>`, `--no-install`
+  and `--tsconfig-override=<an empty one there>`, to cospec and to each OpenSpec
+  run it starts.
 
 The OpenSpec cospec starts does not receive `BUN_OPTIONS` or
 `BUN_INSPECT_PRELOAD`, so a program it starts (your editor, a `workset open`
@@ -574,28 +571,50 @@ binary, or run the launcher under Node, to avoid it.
 
 ### The cache directory
 
-cospec writes the files OpenSpec runs from into
-`${XDG_CACHE_HOME:-~/.cache}/cospec`. A relative `XDG_CACHE_HOME` is read from
-the directory you run cospec in. The directory holds:
+OpenSpec is compiled into cospec, so none of its code is written to disk. Its
+built-in schema files are, because `schema fork` copies them and `schema which`
+and `templates` print their paths. cospec writes them into
+`${XDG_CACHE_HOME:-~/.cache}/cospec`, in an `openspec-<version>-<hash>/schemas/`
+folder. A relative `XDG_CACHE_HOME` is read from the directory you run cospec
+in.
 
-- the embedded copy of OpenSpec and its built-in schema files, in an
-  `openspec-<version>-<hash>/` folder. Every install writes it, the first time a
-  command needs it;
-- the small preload files OpenSpec runs behind;
-- the empty `bunfig.toml` and `tsconfig.json` replacements named above.
+They are written when OpenSpec first asks for them in a run: when it lists every
+schema, or looks up a built-in one. It lists every schema when it reads a
+change, so a command that has OpenSpec read a change writes them, whatever the
+change's type. These commands write them:
 
-cospec checks each file's content before it uses it. A file that is already
-right is not written again, so a read-only cache with a good copy is used as it
-is. A built-in schema file without owner write permission is written again,
-because `cospec schema fork` copies each file's permissions. In a read-only
-folder that means the private directory below. With no usable temp directory,
-cospec uses the read-only copy, and `schema fork` of a built-in schema then
-fails.
+- `schemas`, `new`, `schema which`, `schema fork`, `schema validate` of a
+  built-in schema, `templates` without `--schema` or with a built-in schema, and
+  the completion of schema names;
+- in a project with changes, `list` and the completion of change names;
+- on a change, `instructions`, `status --json` (with `--change` or `--all`),
+  `apply` and `archive`, and `validate` and `sync-specs` when the change has
+  delta specs. A change that cospec refuses on its own checks may write nothing;
+- on a change that uses a built-in schema such as `spec-driven`, also `status`,
+  `validate`, `sync-specs` and `view`;
+- `doctor`, when `openspec/config.yaml` has `rules:`.
+
+These write nothing: `config` (its handovers included), `workset`, `store`,
+`context`, `show`, `feedback`, `list --specs`, `validate --specs`, `list`,
+`status` and `view` in a project with no change, a command line with an unknown
+option or a missing argument, `schema init`, `schema validate` with no name,
+`version`, `help`, `init`, `update`, `completion`, `migrate`, `sync-blockers`,
+and `doctor` without `rules:`. So do `view`, and `status` without `--json`, on
+changes of cospec's types that it can read. Folders left by earlier releases are
+not touched.
+
+cospec checks each file's content before OpenSpec uses it. A file that is
+already right is not written again, so a read-only cache with a good copy is
+used as it is. A built-in schema file without owner write permission is written
+again, because `cospec schema fork` copies each file's permissions. In a
+read-only folder that means the private directory below. With no usable temp
+directory, cospec uses the read-only copy, and `schema fork` of a built-in
+schema then fails.
 
 When a file cannot be written there, cospec writes it to a private directory
 under the system temp directory (`TMPDIR`) instead. That directory has a fresh
-name for every process (mode `0700` on macOS and Linux) and is removed when
-cospec exits, so each such run writes its files again. A run that is killed
+name for every process (mode `0700` on macOS and Linux) and is removed when the
+process exits, so each such run writes its files again. A run that is killed
 leaves the directory behind. Commands otherwise behave as they do with a
 writable cache, and nothing is printed about the change. One difference shows:
 the paths that `cospec schema which` and `cospec templates` print for a built-in
@@ -603,11 +622,11 @@ schema are in that private directory, so they are gone once the command ends.
 `cospec schema fork` and `cospec instructions` are done with the files before
 then.
 
-When the temp directory cannot be written either, the command exits `1` with one
-line that names both paths and both errors:
+When the temp directory cannot be written either, a command that needs the
+schema files exits `1` with one line that names both paths and both errors:
 
 ```
-cospec: cannot write the files OpenSpec runs from: the cache directory <path> failed (<error>) and so did the temporary directory <path> (<error>). Set XDG_CACHE_HOME to a directory you can write to.
+cospec: cannot write OpenSpec's built-in schema files: the cache directory <path> failed (<error>) and so did the temporary directory <path> (<error>). Set XDG_CACHE_HOME to a directory you can write to.
 ```
 
 Set `XDG_CACHE_HOME` to a directory you can write to. A command that reports a

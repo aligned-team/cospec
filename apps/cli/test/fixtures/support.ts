@@ -19,9 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { buildWrappedSpawnEnv } from '../../src/core/openspec.ts'
-import { readdirPreload } from '../../src/core/readdir-preload.ts'
 import { openspecPackageDir } from './openspec-package.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -83,6 +81,9 @@ export const CLI_ENTRY = resolve(here, '../../src/index.ts')
 
 /** apps/cli/test/fixtures — the checked-in fixture trees. */
 export const FIXTURES_DIR = here
+
+/** What a run of the installed package preloads (`ordered-listings-preload.ts`). */
+export const ORDERED_LISTINGS_PRELOAD = resolve(here, 'ordered-listings-preload.ts')
 
 /** Monorepo root (…/cospec). */
 export const REPO_ROOT = resolve(here, '../../../..')
@@ -199,12 +200,12 @@ async function runBinary(
   const sandbox = mkdtempSync(join(tmpdir(), 'cospec-binary-home-'))
   try {
     return await run(
-      // Behind the readdir preload, as every wrapped call cospec makes runs.
+      // With ordered listings, as cospec's OpenSpec run has them.
       [
         process.execPath,
         '--preload',
-        readdirPreload(),
-        ...bunIsolationFlags(),
+        ORDERED_LISTINGS_PRELOAD,
+        ...SOURCE_RUN_FLAGS,
         openspecBinPath(),
         ...args,
       ],

@@ -490,13 +490,15 @@ jobs:
           if [[ "${TARGET}" == bun-windows-* ]]; then OUT=cospec.exe; fi
           # The --no-compile-autoload-* flags keep the shipped binary from reading `.env` and
           # `bunfig.toml` from the directory it runs in (a project's): cospec's environment and
-          # configuration are exactly what the invoking shell passed. Every target carries all four
-          # (test/unit/compile-autoload-flags.test.ts scans for it).
+          # configuration are exactly what the invoking shell passed. --splitting keeps OpenSpec's
+          # code out of the file every command loads, and its listing order depends on it. Every
+          # target carries all five (test/unit/compile-autoload-flags.test.ts scans for them).
           bun build --compile --target="${TARGET}" \
             --no-compile-autoload-dotenv \
             --no-compile-autoload-bunfig \
             --no-compile-autoload-tsconfig \
             --no-compile-autoload-package-json \
+            --splitting \
             src/index.ts --outfile "$OUT"
 
       # Only the linux-x64 (gnu) leg actually executes the compiled binary:
@@ -624,6 +626,11 @@ jobs:
                 echo "cospec version did not report install type standalone:" >&2
                 cat /tmp/version.json >&2; exit 1; }
               ~/.local/bin/cospec --help >/dev/null
+              cd /work
+              ~/.local/bin/cospec schemas > /tmp/schemas.txt
+              grep -q spec-driven /tmp/schemas.txt
+              ~/.local/bin/cospec list --json > /tmp/list.json
+              jq -e . /tmp/list.json >/dev/null
               echo "${ASSET}: cospec ${ACTUAL} installed and running on Alpine"
             '
 
@@ -676,6 +683,7 @@ jobs:
             throw "$env:ASSET binary reports '$actual' (exit $LASTEXITCODE), expected '$env:VERSION'"
           }
           Write-Host "$env:ASSET`: cospec $actual installed and running"
+          ./scripts/smoke-windows.ps1 -Binary (Join-Path $env:COSPEC_INSTALL_DIR 'cospec.exe')
 
       # The same install under Windows PowerShell 5.1 (`shell: powershell`), the shell install.ps1
       # promises to support. It reads the SHA256SUMS the step above wrote, installs into its own

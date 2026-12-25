@@ -1,73 +1,54 @@
+// The console and closed-input half of an OpenSpec run that may prompt
+// (`core/handover-preload.ts`): importing it does nothing, `answerClosedInput` routes the console
+// through the process streams. That a handover spawn asks for it, and that a prompt whose input has
+// closed is then answered, is `../json-envelope.test.ts`'s.
+
 import { describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
-import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
-import {
-  HANDOVER_PRELOAD_SOURCE,
-  handoverPreload,
-  preloadedArgv,
-  writeHandoverPreloadInto,
-} from '../../../src/core/handover-preload.ts'
-import { extractEmbeddedOpenspec } from '../../../src/core/openspec-embedded.ts'
-import { PINNED_OPENSPEC_VERSION } from '../../../src/core/openspec.ts'
-import { readdirPreload } from '../../../src/core/readdir-preload.ts'
+import { CONSOLE_ROUTES } from '../../../src/core/handover-preload.ts'
+import { SOURCE_RUN_FLAGS } from '../../fixtures/support.ts'
 
-describe('writeHandoverPreloadInto', () => {
-  test('writes the source at a content-addressed path, and nothing else', () => {
-    const root = join(mkdtempSync(join(tmpdir(), 'cospec-preload-')), 'cospec')
-    const path = writeHandoverPreloadInto(root)
-    expect(path.startsWith(join(root, 'handover-preload-'))).toBe(true)
-    expect(path.endsWith('.mjs')).toBe(true)
-    expect(readFileSync(path, 'utf8')).toBe(HANDOVER_PRELOAD_SOURCE)
-    expect(writeHandoverPreloadInto(root)).toBe(path)
-    expect(readdirSync(root)).toEqual([path.slice(root.length + 1)])
-  })
+const MODULE = Bun.fileURLToPath(import.meta.resolve('../../../src/core/handover-preload.ts'))
 
-  test('repairs a file whose content is not the source', () => {
-    const root = mkdtempSync(join(tmpdir(), 'cospec-preload-'))
-    const path = writeHandoverPreloadInto(root)
-    writeFileSync(path, '// tampered\n')
-    expect(writeHandoverPreloadInto(root)).toBe(path)
-    expect(readFileSync(path, 'utf8')).toBe(HANDOVER_PRELOAD_SOURCE)
-  })
-})
-
-describe('handoverPreload', () => {
-  // A cache directory cospec cannot write (`chmod 555`) must not stop a
-  // handover: the preload lands in a directory of this process's own under the
-  // temp dir instead. (Root ignores the mode, so the row cannot run as root.)
-  test.skipIf(process.getuid?.() === 0)(
-    'an unwritable cache falls back to a per-process directory under the temp dir',
-    () => {
-      const cache = mkdtempSync(join(tmpdir(), 'cospec-cache-'))
-      const previous = process.env.XDG_CACHE_HOME
-      chmodSync(cache, 0o555)
-      process.env.XDG_CACHE_HOME = cache
-      try {
-        expect(() => mkdirSync(join(cache, 'probe'))).toThrow()
-        const path = handoverPreload()
-        expect(path.startsWith(cache)).toBe(false)
-        expect(dirname(dirname(path))).toBe(tmpdir())
-        expect(readFileSync(path, 'utf8')).toBe(HANDOVER_PRELOAD_SOURCE)
-        expect(handoverPreload()).toBe(path)
-      } finally {
-        if (previous === undefined) delete process.env.XDG_CACHE_HOME
-        else process.env.XDG_CACHE_HOME = previous
-        chmodSync(cache, 0o755)
-        rmSync(cache, { recursive: true, force: true })
-      }
-    },
+/** A script file holding `source`, run after `answerClosedInput`. */
+function answering(source: string): string {
+  const script = join(mkdtempSync(join(tmpdir(), 'cospec-prompts-')), 'probe.mjs')
+  writeFileSync(
+    script,
+    `const { answerClosedInput } = await import(${JSON.stringify(MODULE)})
+answerClosedInput()
+${source}
+`,
   )
+  return script
+}
+
+describe('importing the module', () => {
+  test('leaves the console and the process alone until answerClosedInput is called', () => {
+    const script = join(mkdtempSync(join(tmpdir(), 'cospec-prompts-')), 'probe.mjs')
+    writeFileSync(
+      script,
+      `const methods = ${JSON.stringify(Object.keys(CONSOLE_ROUTES))}
+const before = methods.map((name) => console[name])
+const listeners = () => process.listenerCount('beforeExit')
+const start = listeners()
+const { answerClosedInput } = await import(${JSON.stringify(MODULE)})
+const imported = [methods.every((name, at) => console[name] === before[at]), listeners() - start]
+answerClosedInput()
+const called = [methods.every((name, at) => console[name] !== before[at]), listeners() - start]
+process.stdout.write(JSON.stringify({ imported, called }))
+`,
+    )
+    const proc = Bun.spawnSync([process.execPath, ...SOURCE_RUN_FLAGS, script], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect(proc.stderr.toString()).toBe('')
+    expect(JSON.parse(proc.stdout.toString())).toEqual({ imported: [true, 0], called: [true, 1] })
+  })
 })
 
 describe('the preload keeps every console line behind a backlogged stream', () => {
@@ -87,14 +68,13 @@ console.warn('warn')
 console.debug('debug')
 console.error('failure')`
   test('20 runs of a Bun child that backlogs stdout and stderr, then answers', async () => {
-    const preload = writeHandoverPreloadInto(mkdtempSync(join(tmpdir(), 'cospec-preload-')))
+    const script = answering(backlog)
     const ends: string[] = []
     for (let run = 0; run < 20; run++) {
-      const proc = Bun.spawn([process.execPath, '--preload', preload, '-e', backlog], {
+      const proc = Bun.spawn([process.execPath, ...SOURCE_RUN_FLAGS, script], {
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
-        env: { ...process.env, BUN_BE_BUN: '1' },
       })
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).text(),
@@ -140,7 +120,6 @@ describe('the preload ignores a console write whose reader has gone, as Node doe
   // as Bun's native console does, and the binary carries on.
   for (const closed of ['stdout', 'stderr'] as const)
     test(`console.${closed === 'stdout' ? 'log' : 'error'} to a ${closed} whose reader has exited`, async () => {
-      const preload = writeHandoverPreloadInto(mkdtempSync(join(tmpdir(), 'cospec-preload-')))
       const proc = Bun.spawn(
         [
           'sh',
@@ -148,17 +127,10 @@ describe('the preload ignores a console write whose reader has gone, as Node doe
           CLOSED_STREAM_SHELL[closed],
           'sh',
           process.execPath,
-          '--preload',
-          preload,
-          '-e',
-          closedStreamChild(closed),
+          ...SOURCE_RUN_FLAGS,
+          answering(closedStreamChild(closed)),
         ],
-        {
-          stdin: 'ignore',
-          stdout: 'pipe',
-          stderr: 'pipe',
-          env: { ...process.env, BUN_BE_BUN: '1' },
-        },
+        { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
       )
       const [stdout, stderr] = await Promise.all([
         new Response(proc.stdout).text(),
@@ -167,22 +139,4 @@ describe('the preload ignores a console write whose reader has gone, as Node doe
       ])
       expect({ stdout, stderr }).toEqual({ stdout: 'still alive\nrc=7\n', stderr: '' })
     }, 10_000)
-})
-
-describe('preloadedArgv', () => {
-  // The config handovers and `workset open` run the binary under the executable's Bun in the
-  // working directory, which Bun reads `.env` files and `bunfig.toml` from unless told not to.
-  test('carries the runtime flags after both preloads, the readdir preload first', () => {
-    expect(preloadedArgv(['config', 'edit'])).toEqual([
-      process.execPath,
-      '--preload',
-      readdirPreload(),
-      '--preload',
-      handoverPreload(),
-      ...bunIsolationFlags(),
-      extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION),
-      'config',
-      'edit',
-    ])
-  })
 })

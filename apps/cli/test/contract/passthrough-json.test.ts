@@ -10,10 +10,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { writeEmptyBunfigInto, writeEmptyTsconfigInto } from '../../src/core/bun-isolation.ts'
-import { extractEmbeddedOpenspecInto } from '../../src/core/openspec-embedded.ts'
+import { extractEmbeddedSchemasInto } from '../../src/core/openspec-embedded.ts'
 import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
-import { writeReaddirPreloadInto } from '../../src/core/readdir-preload.ts'
 import { respellRemedies } from '../../src/core/remedies.ts'
 import { cleanupAll, cospec, hashTree, mkTempRepo, type SpawnResult } from '../fixtures/support.ts'
 import { documentCount } from './support/parse-class.ts'
@@ -737,17 +735,14 @@ function ownCacheEnv(root: string): Record<string, string> {
 }
 
 /**
- * The fixture's tree with `ownCacheEnv`'s cache already holding the readdir preload, the empty
- * bunfig and tsconfig and the embedded OpenSpec every wrapped spawn names, as after any earlier cospec run: a forward row (`schemas`)
- * asks the binary in a scratch directory before it refuses, and that spawn finds both in place
- * instead of writing them, so the tree still shows any write the refusal makes.
+ * The fixture's tree with `ownCacheEnv`'s cache already holding the built-in schema files, as
+ * after any earlier cospec run: a forward row (`schemas`) asks the binary in a scratch directory
+ * before it refuses, and that run finds them in place instead of writing them, so the tree still
+ * shows any write the refusal makes.
  */
 function warmTree(root: string): Record<string, string> {
   const cache = join(ownCacheEnv(root).XDG_CACHE_HOME!, 'cospec')
-  writeReaddirPreloadInto(cache)
-  writeEmptyBunfigInto(cache)
-  writeEmptyTsconfigInto(cache)
-  extractEmbeddedOpenspecInto(cache, PINNED_OPENSPEC_VERSION)
+  extractEmbeddedSchemasInto(cache, PINNED_OPENSPEC_VERSION)
   return hashTree(root)
 }
 

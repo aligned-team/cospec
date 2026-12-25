@@ -28,6 +28,7 @@ jobs:
       complete_bench: ${{ steps.filter.outputs.complete_bench || steps.all.outputs.all }}
       install: ${{ steps.filter.outputs.install || steps.all.outputs.all }}
       nix: ${{ steps.filter.outputs.nix || steps.all.outputs.all }}
+      binary: ${{ steps.filter.outputs.binary || steps.all.outputs.all }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       # Pushes to main and the merge queue run every job, and every test suite whole (release.yml
@@ -54,6 +55,19 @@ jobs:
             actions: ['.github/workflows/**', '.github/actions/**']
             install: ['scripts/install/**', '.github/workflows/ci.yml']
             nix: ['flake.nix', 'flake.lock', 'nix/**', '.github/workflows/ci.yml']
+            # What changes the compiled binary, or how CI builds and smokes it.
+            binary:
+              - 'apps/cli/src/**'
+              - 'apps/cli/package.json'
+              - 'package.json'
+              - 'bun.lock'
+              - 'patches/**'
+              - 'mise.toml'
+              - 'mise.lock'
+              - 'scripts/smoke-windows.ps1'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/release.yml'
+              - '.github/actions/setup-mise/**'
             docs:
               - 'apps/docs/**'
               - '.github/workflows/release.yml'
@@ -101,6 +115,27 @@ jobs:
         run: mise run vendor:openspec:check
       - name: Pack smoke
         run: mise run test:pack
+      # No other pull-request job runs a Windows binary. ci-install-ps1 runs this one, built with
+      # release.yml's flags.
+      - name: Cross-compile the Windows binary
+        if: needs.detect-changes.outputs.binary == 'true'
+        working-directory: apps/cli
+        run: |
+          bun build --compile --target=bun-windows-x64 \
+            --no-compile-autoload-dotenv \
+            --no-compile-autoload-bunfig \
+            --no-compile-autoload-tsconfig \
+            --no-compile-autoload-package-json \
+            --splitting \
+            src/index.ts --outfile "$RUNNER_TEMP/cospec.exe"
+      - name: Upload the Windows binary
+        if: needs.detect-changes.outputs.binary == 'true'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: cospec-windows-x64
+          path: ${{ runner.temp }}/cospec.exe
+          if-no-files-found: error
+          retention-days: 1
 
   # The contract and integration suites, split across eight runners. bun cuts the slices
   # (`--shard`) by the per-file durations main's last run recorded (`--timings`), or by file count
@@ -285,13 +320,17 @@ jobs:
             alpine@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f \
             sh -c 'apk add --no-cache curl >/dev/null && sh /work/scripts/install/test/install-sh.test.sh'
 
+  # install.ps1's Pester tests, and a smoke of the Windows binary ci-bun cross-compiles.
   ci-install-ps1:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.install == 'true'
+    needs: [detect-changes, ci-bun]
+    if: >-
+      needs.detect-changes.outputs.install == 'true' ||
+      needs.detect-changes.outputs.binary == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Pester tests for install.ps1
+        if: needs.detect-changes.outputs.install == 'true'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
@@ -302,6 +341,7 @@ jobs:
       # module path, so Pester is installed again; the guard fails the step if the runner's
       # `powershell` is ever not 5.1, so this row cannot silently run under pwsh.
       - name: Pester tests for install.ps1 (Windows PowerShell 5.1)
+        if: needs.detect-changes.outputs.install == 'true'
         shell: powershell
         run: |
           if ($PSVersionTable.PSVersion.Major -ne 5) {
@@ -310,6 +350,16 @@ jobs:
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
           Invoke-Pester -Path scripts/install/test/install-ps1.Tests.ps1 -CI
+      - name: Download the Windows binary
+        if: needs.detect-changes.outputs.binary == 'true'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: cospec-windows-x64
+          path: ${{ runner.temp }}/cospec-bin
+      - name: Smoke the compiled binary
+        if: needs.detect-changes.outputs.binary == 'true'
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1 -Binary (Join-Path $env:RUNNER_TEMP 'cospec-bin/cospec.exe')
 
   # Builds the flake's package (fetching the pinned release archive by hash),
   # runs it, and builds a consumer flake that only uses overlays.default.

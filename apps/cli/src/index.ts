@@ -1,13 +1,11 @@
-import { run } from './cli.ts'
-import { ignoreBrokenPipe } from './core/broken-pipe.ts'
-import { EXIT } from './core/exit.ts'
+// The executable's one entry. It is two programs: cospec, and, for the one spawn cospec marks,
+// OpenSpec's CLI. Each is loaded on demand, so neither loads the other's code.
+import { takeOpenspecCall } from './core/openspec-child.ts'
 
-ignoreBrokenPipe()
-
-try {
-  process.exitCode = await run(process.argv.slice(2))
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error)
-  process.stderr.write(`cospec: ${message}\n`)
-  process.exitCode = EXIT.failure
+const call = takeOpenspecCall()
+if (call === undefined) {
+  await import('./main.ts')
+} else {
+  const { runOpenspecCall } = await import('./openspec-entry.ts')
+  await runOpenspecCall(call)
 }

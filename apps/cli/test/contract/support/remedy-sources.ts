@@ -51,7 +51,7 @@ export const notRelayed = {
   COMPLETION:
     "`cospec completion` is native (`commands/completion.ts`) and never spawns the binary's `completion`",
   VERSION_REPORT:
-    "`cospec version` is native (`commands/version.ts`) and never spawns the binary's `version`; the wrapped binary is never the standalone build (it runs from a package or the embedded bundle), so its upgrade command is never `install`, and `update`, the other caller, is never spawned (`cospec update` is native)",
+    "`cospec version` is native (`commands/version.ts`) and never spawns the binary's `version`; the wrapped binary is never the standalone build (it runs from a package or from the code in cospec), so its upgrade command is never `install`, and `update`, the other caller, is never spawned (`cospec update` is native)",
   INSTALL:
     "`cospec install` is native (`commands/install.ts`): it runs cospec's own release installer and never spawns the binary's `install`",
   STANDALONE_TIP:

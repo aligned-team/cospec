@@ -3,11 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { isBrokenPipe } from './broken-pipe.ts'
-import { bunIsolationFlags } from './bun-isolation.ts'
+import { EXTRACTION_FAILURE_LEAD, extractionPlaces } from './extraction-root.ts'
 import type { ReferenceEntry } from './instructions-render.ts'
 import { type DrawTarget, noRedrawEnv } from './interactive.ts'
-import { extractEmbeddedOpenspec } from './openspec-embedded.ts'
-import { readdirPreload } from './readdir-preload.ts'
+import {
+  OPENSPEC_CALL_ENV,
+  OPENSPEC_ENTRY,
+  type OpenspecCall,
+  TRANSPILER_CACHE_ENV,
+} from './openspec-child.ts'
+import { extractEmbeddedSchemas } from './openspec-embedded.ts'
 import { respellRemedies } from './remedies.ts'
 
 /**
@@ -48,17 +53,13 @@ export interface RunOptions extends SpawnShape {
   expect?: RunExpectation
 }
 
-/**
- * How a piped wrapped call's child starts beyond its argv: by default, only the
- * readdir preload every wrapped call runs behind, and no stdin.
- */
+/** How a piped wrapped call's child starts beyond its argv: by default, with no stdin. */
 export interface SpawnShape {
-  /** A script the child's Bun runs ahead of the binary, after the readdir preload (`--preload <file>`). */
-  preload?: string
+  /** OpenSpec may prompt, so the run answers a closed input as the binary does under Node. */
+  prompts?: boolean
   /**
-   * Input forwarded to the child's stdin once it has printed its prompt (its
-   * first stdout chunk); what arrives before is dropped, and the child's stdin
-   * ends when this does. Omitted, the child's stdin is closed.
+   * Input forwarded unmodified to the child's stdin, whenever it arrives; the
+   * child's stdin ends when this does. Omitted, the child's stdin is closed.
    */
   input?: ReadableStream<Uint8Array>
   /** Variables set over the wrapped env for this one spawn (a private `XDG_DATA_HOME`). */
@@ -91,6 +92,12 @@ export class OpenspecTextFailure extends OpenspecCallError {
   }
 }
 
+/** What every OpenSpec run is forced to, handovers included: no telemetry, no completion tip. */
+const SILENCED_ENV = {
+  OPENSPEC_TELEMETRY: '0',
+  OPENSPEC_NO_COMPLETIONS: '1',
+}
+
 /**
  * Environment overrides forced onto EVERY wrapped openspec spawn. Exported so
  * the discipline is testable rather than buried in the spawn call.
@@ -104,8 +111,7 @@ export class OpenspecTextFailure extends OpenspecCallError {
  *   which also corrupts every parsed-stderr expectation in the test suites.
  *   `buildWrappedSpawnEnv` strips these keys from the inherited env before
  *   applying `WRAPPED_ENV` so the child never sees a conflicting color signal.
- * - `NO_COLOR` / `BUN_BE_BUN`: deterministic, parseable output, and the child
- *   behaves as the bun runtime even under a compiled standalone binary.
+ * - `NO_COLOR`: deterministic, parseable output.
  * - `OPENSPEC_TELEMETRY=0`: openspec prints a first-run "collects anonymous
  *   usage stats" notice to STDOUT (not stderr) on a HOME with no prior
  *   acknowledgment, which corrupts every `--json` read (status, list, apply
@@ -125,9 +131,7 @@ export class OpenspecTextFailure extends OpenspecCallError {
  */
 export const WRAPPED_ENV: Readonly<Record<string, string>> = {
   NO_COLOR: '1',
-  BUN_BE_BUN: '1',
-  OPENSPEC_TELEMETRY: '0',
-  OPENSPEC_NO_COMPLETIONS: '1',
+  ...SILENCED_ENV,
 }
 
 /**
@@ -144,7 +148,7 @@ export const COLOR_FORCING_ENV_KEYS: readonly string[] = [
 ]
 
 /**
- * Variables no wrapped Bun receives, so nor does a program it starts (an editor, a workset tool).
+ * Variables no OpenSpec run receives, so nor does a program it starts (an editor, a workset tool).
  * The rule covers what cospec starts, not cospec's own process.
  */
 export const WITHHELD_BUN_ENV_KEYS: readonly string[] = ['BUN_OPTIONS', 'BUN_INSPECT_PRELOAD']
@@ -176,65 +180,111 @@ export function buildWrappedSpawnEnv(
 }
 
 /**
- * The argv that starts the embedded OpenSpec with `args` under the current executable's Bun: the
- * readdir preload first, an optional second preload, then `bunIsolationFlags`. Every wrapped call,
- * piped or handed over, starts here, and nowhere else is the embedded copy resolved to be run.
+ * The arguments that make the running Bun this entry, for a run from source: the four flags that
+ * keep the working directory's `.env` files, `bunfig.toml`, `.npmrc` and `tsconfig.json` from
+ * configuring it, then the entry, every path absolute. A compiled executable is its own entry and
+ * was built to read none of them.
  */
-export function openspecArgv(args: readonly string[], preload?: string): string[] {
+function sourceEntry(): string[] {
+  const repository = join(import.meta.dir, '../../../..')
   return [
-    process.execPath,
-    '--preload',
-    readdirPreload(),
-    ...(preload === undefined ? [] : ['--preload', preload]),
-    ...bunIsolationFlags(),
-    extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION),
-    ...args,
+    '--no-env-file',
+    `--config=${join(repository, 'bunfig.empty.toml')}`,
+    '--no-install',
+    `--tsconfig-override=${join(repository, 'tsconfig.empty.json')}`,
+    join(import.meta.dir, '../index.ts'),
   ]
 }
 
-/** The argv of a piped wrapped call: `openspecArgv` with `--no-color` ahead of `args`. */
-export function wrappedBunArgv(args: string[], preload?: string): string[] {
-  return openspecArgv(['--no-color', ...args], preload)
+export interface OpenspecSpawnOptions {
+  prompts?: boolean
+  /** Whether this cospec is a compiled executable. */
+  standalone?: boolean
 }
 
 /**
- * A new temp directory for one wrapped run to work in. The files every piped call
- * runs from are written first, so a run that can write neither place says so
- * (`ExtractionRootError`) instead of failing with this directory's bare errno.
+ * The argv and environment that start OpenSpec with `args`: this executable again, as its second
+ * entry, with the marker that entry asks for (`openspec-child.ts`). Every wrapped call, piped or
+ * handed over, starts here, so none can leave the marker out.
+ */
+export function openspecSpawn(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  { prompts = false, standalone = Bun.isStandaloneExecutable }: OpenspecSpawnOptions = {},
+): { cmd: string[]; env: Record<string, string | undefined> } {
+  const call: OpenspecCall = { parent: process.pid, prompts, places: extractionPlaces() }
+  const childEnv = withoutWithheldBunEnv(env)
+  // Bun places its transpiler cache under `XDG_CACHE_HOME` and reads a relative one from the
+  // working directory, which this run may have in a project. A compiled binary transpiles nothing.
+  if (!standalone) {
+    call.transpilerCache = childEnv[TRANSPILER_CACHE_ENV] ?? null
+    childEnv[TRANSPILER_CACHE_ENV] = '0'
+  }
+  return {
+    cmd: [process.execPath, ...(standalone ? [] : sourceEntry()), OPENSPEC_ENTRY, ...args],
+    env: { ...childEnv, [OPENSPEC_CALL_ENV]: JSON.stringify(call) },
+  }
+}
+
+/**
+ * `openspecSpawn` for a terminal handover: the invoking environment with `env` over it, telemetry
+ * and the completion tip off, and prompts answered. The caller inherits its stdio.
+ */
+export function openspecHandover(
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): { cmd: string[]; env: Record<string, string | undefined> } {
+  return openspecSpawn(args, { ...process.env, ...env, ...SILENCED_ENV }, { prompts: true })
+}
+
+/**
+ * A new temp directory for one wrapped run to work in. When it cannot be made, the schema files
+ * are written first, so a machine that can write neither place says so (`ExtractionRootError`)
+ * instead of failing with this directory's bare errno.
  */
 export function makeWrappedScratchDir(prefix: string): string {
-  wrappedBunArgv([])
-  return mkdtempSync(join(tmpdir(), prefix))
+  try {
+    return mkdtempSync(join(tmpdir(), prefix))
+  } catch (error) {
+    extractEmbeddedSchemas(PINNED_OPENSPEC_VERSION)
+    throw error
+  }
+}
+
+/**
+ * The OpenSpec run could write the schema files nowhere. cospec asks for them itself, which throws
+ * the same `ExtractionRootError` with its `code` and `syscall`, so every command answers it as its
+ * own. A project's text that held the message costs one extraction.
+ */
+function raiseExtractionFailure(result: OpenspecResult): OpenspecResult {
+  if (result.exitCode !== 0 && result.stderr.includes(`cospec: ${EXTRACTION_FAILURE_LEAD}`))
+    extractEmbeddedSchemas(PINNED_OPENSPEC_VERSION)
+  return result
 }
 
 /**
  * A spawn without expectation enforcement, for call sites (e.g. `archive`) that must inspect the
  * raw exit code and output themselves.
  *
- * The interpreter is the CURRENT executable, not a `bun` looked up on $PATH:
- * under `bun run` that IS bun, and inside a compiled standalone binary
- * BUN_BE_BUN=1 makes the executable behave as the bun runtime for the child
- * (a compiled binary otherwise always runs its embedded entrypoint). This is
- * what keeps the wrapped openspec calls working on machines with no bun.
- *
- * The readdir preload runs first on every call, so the binary lists directories
- * in Node's order (`readdir-preload.ts`).
- *
- * `bunIsolationFlags` (`bun-isolation.ts`), after the preloads, keeps Bun from
- * reading the `.env` files, `bunfig.toml` and `tsconfig.json` of the call's working
- * directory, the project's.
+ * The child is the CURRENT executable, not a `bun` looked up on $PATH (`openspecSpawn`), so wrapped
+ * calls work on machines with no bun.
  */
 export async function spawnOpenspec(
   args: string[],
   cwd: string,
   shape: SpawnShape = {},
 ): Promise<OpenspecResult> {
-  const proc = Bun.spawn(wrappedBunArgv(args, shape.preload), {
+  const { cmd, env } = openspecSpawn(
+    ['--no-color', ...args],
+    { ...buildWrappedSpawnEnv(), ...shape.env },
+    { prompts: shape.prompts },
+  )
+  const proc = Bun.spawn(cmd, {
     cwd,
     stdin: shape.input === undefined ? 'ignore' : 'pipe',
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...buildWrappedSpawnEnv(), ...shape.env },
+    env,
   })
   if (shape.input === undefined || proc.stdin === undefined) {
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -242,7 +292,7 @@ export async function spawnOpenspec(
       new Response(proc.stderr).text(),
       proc.exited,
     ])
-    return { stdout, stderr, exitCode }
+    return raiseExtractionFailure({ stdout, stderr, exitCode })
   }
   const gate = { exited: false }
   const reader = shape.input.getReader()
@@ -256,7 +306,7 @@ export async function spawnOpenspec(
   // The input may never end (`yes |`): stop reading it once the child is gone.
   await reader.cancel()
   await forwarding
-  return { stdout: out, stderr, exitCode }
+  return raiseExtractionFailure({ stdout: out, stderr, exitCode })
 }
 
 /**
@@ -348,7 +398,7 @@ async function enforceRun(
  */
 export async function runOpenspec(args: string[], opts: RunOptions): Promise<OpenspecResult> {
   const result = await spawnOpenspec(args, opts.cwd, {
-    preload: opts.preload,
+    prompts: opts.prompts,
     input: opts.input,
     env: opts.env,
   })
@@ -367,7 +417,7 @@ export async function runOpenspec(args: string[], opts: RunOptions): Promise<Ope
  */
 export async function runOpenspecJson(args: string[], opts: RunOptions): Promise<OpenspecResult> {
   const result = await spawnOpenspec(args, opts.cwd, {
-    preload: opts.preload,
+    prompts: opts.prompts,
     input: opts.input,
     env: opts.env,
   })
@@ -934,7 +984,7 @@ export async function passthroughOpenspec(
   const raw = await runOpenspec(argv, {
     cwd: opts.cwd,
     expect,
-    preload: opts.preload,
+    prompts: opts.prompts,
     input: opts.input,
   })
   const result = { ...raw, stderr: stripSuppressedStderr(raw.stderr) }

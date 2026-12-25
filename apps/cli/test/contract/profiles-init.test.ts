@@ -829,6 +829,9 @@ function sourceCopy(root: string, applyBody: string, skipResolution = false): st
     join(import.meta.dir, '../../../../node_modules'),
     join(root, 'cospec-src', 'node_modules'),
   )
+  // A run from source reads these two from its own checkout when it starts OpenSpec.
+  for (const file of ['bunfig.empty.toml', 'tsconfig.empty.json'])
+    cpSync(join(import.meta.dir, '../../../..', file), join(root, 'cospec-src', file))
   writeFileSync(join(dest, 'src', 'canon', 'workflows', 'apply.md'), applyBody)
   if (skipResolution) {
     // The render's resolution step becomes a pass-through, so a body reaches the write point

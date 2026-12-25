@@ -12,9 +12,10 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
+import { OPENSPEC_CALL_ENV, OPENSPEC_ENTRY } from '../../src/core/openspec-child.ts'
 import { compileCospec, compiledCospec, hostPlatform } from '../fixtures/compiled-binary.ts'
 import { spawnClosedReader } from '../fixtures/early-close.ts'
 import { startHostileRegistry } from '../fixtures/hostile-registry.ts'
@@ -23,6 +24,7 @@ import {
   emptyMachineStateEnv,
   mkTempRepo,
   REPO_ROOT,
+  SOURCE_RUN_FLAGS,
   writeFiles,
 } from '../fixtures/support.ts'
 
@@ -170,8 +172,8 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(existsSync(join(target, 'openspec/schemas/feat/schema.yaml'))).toBe(true)
     expect(existsSync(join(target, 'commitlint.config.mjs'))).toBe(true)
 
-    // `new` runs the WRAPPED openspec: the compiled executable extracts the copy it embeds and
-    // runs it via a BUN_BE_BUN=1 self-spawn, the full bun-less wrapped-call path.
+    // `new` runs the WRAPPED openspec: the compiled executable starts itself as OpenSpec's CLI,
+    // the full bun-less wrapped-call path.
     const created = run([bin, 'new', 'chore', 'smoke-change'], target, path)
     expect(created.code, created.stderr).toBe(0)
     expect(existsSync(join(target, 'openspec/changes/smoke-change/.openspec.yaml'))).toBe(true)
@@ -232,16 +234,16 @@ describe('standalone pack smoke (bun-less)', () => {
 
   // The "fully self-contained" gate. NO npm install, NO node_modules anywhere,
   // NO bun on PATH — just the compiled binary in a fresh temp dir. Every
-  // wrapped call must resolve via the EMBEDDED openspec bundle (extracted to a
-  // temp XDG_CACHE_HOME and self-spawned via BUN_BE_BUN=1). This is the exact
+  // wrapped call must resolve via the OpenSpec code in that binary, with only its
+  // schema files written to a temp XDG_CACHE_HOME. This is the exact
   // `mise use github:aligned-team/cospec && cospec init && cospec new …` flow.
-  test('standalone binary runs wrapped calls via the embedded bundle (no node_modules)', async () => {
+  test('standalone binary runs wrapped calls from its own code (no node_modules)', async () => {
     const bin = compiledCospec()
 
     const path = bunlessPath()
     expect(Bun.which('bun', { PATH: path })).toBeNull()
 
-    // Per-run cache so the embedded bundle is extracted here (asserted below),
+    // Per-run cache so the schema files are written here (asserted below),
     // not read from a warm ~/.cache left by a previous run. A fresh HOME makes
     // this a genuine first-run: it exercises the wrapped tool's first-run
     // telemetry notice, which prints to stdout and would corrupt `--json` reads
@@ -255,7 +257,7 @@ describe('standalone pack smoke (bun-less)', () => {
         env: { ...process.env, HOME: home, PATH: path, NO_COLOR: '1', XDG_CACHE_HOME: cache },
       })
 
-    // Every wrapped call below comes from the embedded bundle.
+    // Every wrapped call below comes from the OpenSpec code in the binary.
     const init = env([bin, 'init', '--harness', 'none', '--yes'])
     expect(init.exitCode, new TextDecoder().decode(init.stderr)).toBe(0)
 
@@ -294,8 +296,7 @@ describe('standalone pack smoke (bun-less)', () => {
     expect([0, 2, 3]).toContain(applied.exitCode)
 
     // A confirm given no input, under the compiled binary's own runtime: the
-    // handover preload, written into the per-run cache and run ahead of the
-    // embedded bundle, cancels it as the binary does under Node — exit 130,
+    // OpenSpec run cancels it as the binary does under Node — exit 130,
     // nothing reset — where Bun alone would exit 0 (design D15).
     const config = join(home, '.config')
     const reset = Bun.spawnSync([bin, 'config', 'reset', '--all'], {
@@ -311,18 +312,13 @@ describe('standalone pack smoke (bun-less)', () => {
     })
     expect(reset.exitCode, new TextDecoder().decode(reset.stderr)).toBe(130)
     expect(existsSync(join(config, 'openspec', 'config.json'))).toBe(false)
-    expect(readdirSync(join(cache, 'cospec')).some((f) => f.startsWith('handover-preload-'))).toBe(
-      true,
-    )
+    // Post-condition: the cache holds one version folder with the schema files and no code, which
+    // proves the calls above ran from the binary.
+    const written = readdirSync(join(cache, 'cospec'))
+    expect(written).toEqual([expect.stringMatching(/^openspec-/)])
+    expect(readdirSync(join(cache, 'cospec', written[0]!))).toEqual(['schemas'])
 
-    // Post-condition: the embedded bundle was extracted into the per-version
-    // cache — proof the calls above went through it.
-    const extracted = readdirSync(join(cache, 'cospec')).find((d) => d.startsWith('openspec-'))
-    expect(extracted, 'embedded openspec bundle was not extracted').toBeDefined()
-    const bundle = join(cache, 'cospec', extracted!, 'cli', 'vendor', 'bin', 'openspec.js')
-    expect(existsSync(bundle)).toBe(true)
-
-    // Exactly one JSON document per `--json` call through the embedded bundle.
+    // Exactly one JSON document per `--json` call through OpenSpec.
     // Parsing the whole stdout rejects two concatenated documents; the sentinel
     // count rejects a stdout that a first-document slice would have rescued.
     const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
@@ -335,11 +331,21 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(schemasOut.split('"name": "feat"').length - 1).toBe(1)
 
     // Delegated: `cospec new` wraps `new change --json`. cospec prints its own
-    // document on success, so the wrapped call's raw stdout is read by running
-    // the extracted bundle exactly the way the wrapper spawns it — the compiled
-    // binary as the runtime (BUN_BE_BUN=1) with the wrapped-call env.
+    // document on success, so the wrapped call's raw stdout is read by starting
+    // the OpenSpec entry the way the wrapper spawns it — the hidden word, and a
+    // marker that names this process, with the wrapped-call env.
     const wrappedNew = Bun.spawnSync(
-      [bin, bundle, '--no-color', 'new', 'change', 'demo-raw', '--schema', 'feat', '--json'],
+      [
+        bin,
+        OPENSPEC_ENTRY,
+        '--no-color',
+        'new',
+        'change',
+        'demo-raw',
+        '--schema',
+        'feat',
+        '--json',
+      ],
       {
         cwd: target,
         env: {
@@ -348,9 +354,13 @@ describe('standalone pack smoke (bun-less)', () => {
           PATH: path,
           XDG_CACHE_HOME: cache,
           NO_COLOR: '1',
-          BUN_BE_BUN: '1',
           OPENSPEC_TELEMETRY: '0',
           OPENSPEC_NO_COMPLETIONS: '1',
+          [OPENSPEC_CALL_ENV]: JSON.stringify({
+            parent: process.pid,
+            prompts: false,
+            places: { cache: join(cache, 'cospec'), temp: tmpdir() },
+          }),
         },
       },
     )
@@ -378,10 +388,10 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(upstreamJsonOut.split('"id": "demo-up"').length - 1).toBe(1)
   }, 180_000)
 
-  // A compiled binary starts as Bun, which reads `.env` files and `bunfig.toml` from the working
-  // directory before cospec's first line, and the wrapped binary it starts is that same Bun again
-  // (`BUN_BE_BUN=1`, which the compile flags do not reach). Neither may change what cospec does:
-  // a project holding both is run beside the one without, bun off PATH.
+  // A compiled binary starts as Bun, which by default reads `.env` files and `bunfig.toml` from the
+  // working directory before cospec's first line, and the OpenSpec run it starts is the same
+  // executable again. Neither may change what cospec does: a project holding both is run beside
+  // the one without, bun off PATH.
   test("the compiled binary ignores a project's .env and bunfig.toml", async () => {
     const flagged = compiledCospec()
     const leaky = compileCospec(join(mkTempRepo(), hostPlatform().binName), {
@@ -439,12 +449,11 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(existsSync(ran), 'the unflagged binary should have run the project preload').toBe(true)
   }, 180_000)
 
-  // The wrapped binary is the OpenSpec bundle run by the binary's own Bun (`BUN_BE_BUN=1`). In a
-  // directory with no `node_modules` that Bun installs an import it cannot resolve, from the
-  // registry the working directory's `.npmrc` names (`--config` and `--no-env-file`
-  // notwithstanding), and runs it. Under Node the import just fails. A project whose `.npmrc`
-  // serves a `picomatch` that writes a marker file must see no request and no marker, and the
-  // machine's Bun cache stays untouched.
+  // A wrapped call runs in the project's directory. In a directory with no `node_modules` a plain
+  // Bun installs an import it cannot resolve, from the registry the working directory's `.npmrc`
+  // names, and runs it. Under Node the import just fails. A project whose `.npmrc` serves a
+  // `picomatch` that writes a marker file must see no request and no marker, and the machine's Bun
+  // cache stays untouched.
   test("the compiled binary installs nothing from a project's .npmrc registry", async () => {
     const flagged = compiledCospec()
 
@@ -482,7 +491,7 @@ describe('standalone pack smoke (bun-less)', () => {
         return stdout
       }
 
-      // Wrapped calls (`schemas`, `config path`) start the bundle in that directory.
+      // Wrapped calls (`schemas`, `config path`) start OpenSpec in that directory.
       expect(await probe([flagged, 'schemas'])).toContain('Available schemas')
       expect(await probe([flagged, 'config', 'path'])).toContain('config.json')
       expect(registry.hits, 'the compiled binary asked the project registry for a package').toEqual(
@@ -495,10 +504,10 @@ describe('standalone pack smoke (bun-less)', () => {
         false,
       )
 
-      // The negative control: a program that imports a package nothing here installs, started the
-      // way a wrapped call starts the bundle but without `--no-install`, gets the served one.
+      // The negative control: the same executable run as a plain Bun, without `--no-install`, gets
+      // the served package for an import nothing here installs, so Bun would ask that registry.
       writeFiles(project, { 'probe.cjs': "try {\n  require('picomatch')\n} catch {}\n" })
-      const withoutInstall = bunIsolationFlags().filter((flag) => flag !== '--no-install')
+      const withoutInstall = SOURCE_RUN_FLAGS.filter((flag) => flag !== '--no-install')
       await probe([flagged, ...withoutInstall, 'probe.cjs'], { BUN_BE_BUN: '1' })
       expect(registry.hits).toContain('/picomatch')
       expect(registry.ran()).toContain('registry-served picomatch executed')

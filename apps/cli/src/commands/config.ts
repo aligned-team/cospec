@@ -58,14 +58,13 @@ import {
   relayStorePathRefusal,
   subcommandOf,
 } from '../core/forward-relay.ts'
-import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
 import {
+  openspecHandover,
   type OpenspecResult,
   passthroughOpenspec,
   type RunExpectation,
   threadedArgv,
-  withoutWithheldBunEnv,
   type WrappedCall,
 } from '../core/openspec.ts'
 import { REMEDIES, respellLines, respellRemedies } from '../core/remedies.ts'
@@ -421,16 +420,15 @@ function answerLine(stdout: string): string {
 }
 
 /**
- * `config reset --all` with no terminal on stdin, run piped under the
- * handover preload with cospec's stdin forwarded to the binary's confirm
- * (design D14). Under Node the confirm discards an answer already waiting on
- * its pipe when it is drawn (`echo y | …` cancels) and takes one that arrives
- * after (`(sleep 1; echo y) | …` resets); Bun hands the confirm everything, so
- * the forwarding drops what arrives before the prompt is printed. A closed
- * input cancels as it does under Node (the preload) — 130, `Reset cancelled.`,
- * nothing reset — and every answer is relayed with its exit code. The binary
- * always ends its stdout with one of its answer lines, after however many
- * redraws of its prompt the input caused, or prints a failure on stderr.
+ * `config reset --all` with no terminal on stdin, run piped, prompts answered,
+ * with cospec's stdin forwarded unmodified to the binary's confirm (design
+ * D14). The confirm takes an answer that arrives after its prompt is drawn, as
+ * under Node, and one already waiting on the pipe (`echo y | …` resets), where
+ * Node's answer depends on timing. A closed input cancels as it does under Node
+ * (`core/handover-preload.ts`): 130, `Reset cancelled.`, nothing reset. Every
+ * answer is relayed with its exit code. The binary always ends its stdout with
+ * one of its answer lines, after however many redraws of its prompt the input
+ * caused, or prints a failure on stderr.
  */
 async function resetPiped(
   ctx: CommandContext,
@@ -439,7 +437,7 @@ async function resetPiped(
 ): Promise<number> {
   const result = await passthroughOpenspec(call.wrapped, {
     cwd: ctx.cwd,
-    preload: handoverPreload(),
+    prompts: true,
     input,
     expect: {
       exitCodes: [0, 1, 130],
@@ -554,7 +552,7 @@ async function inEmptyDirectory(
  * interactive-mode one and hands over only once the binary would prompt;
  * `config reset --all` hands over only with a terminal on stdin, and runs
  * piped otherwise (`resetPiped`). `config edit` always hands over. Every
- * handover runs under the handover preload (`core/handover-preload.ts`).
+ * handover answers a closed prompt input (`core/handover-preload.ts`).
  *
  * After saving, the binary's `config profile` picker looks for `openspec/` in
  * its own working directory (no parents), and there asks to apply and runs its
@@ -591,20 +589,16 @@ export async function runHandover(
   }
   if (call.sub === 'reset' && !(terminal.stdinIsTTY ?? process.stdin.isTTY === true))
     return resetPiped(ctx, call, terminal.input?.() ?? Bun.stdin.stream())
-  const start = (cwd: string, env: Record<string, string>) =>
-    Bun.spawn(preloadedArgv(call.argv), {
+  const start = (cwd: string, env: Record<string, string>) => {
+    const handover = openspecHandover(call.argv, env)
+    return Bun.spawn(handover.cmd, {
       cwd,
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
-      env: {
-        ...withoutWithheldBunEnv(process.env),
-        ...env,
-        BUN_BE_BUN: '1',
-        OPENSPEC_TELEMETRY: '0',
-        OPENSPEC_NO_COMPLETIONS: '1',
-      },
+      env: handover.env,
     })
+  }
   const code =
     call.sub === 'profile'
       ? await inEmptyDirectory((dir) => start(dir, { ...absoluteConfigHome(ctx.cwd), PWD: dir }))

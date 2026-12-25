@@ -198,14 +198,16 @@ costs maintenance on every release, so this change retires it entirely.
 - [ ] interactive — a user-visible/interactive surface (UI, TUI, CLI UX)
 `
 
-  // Preloaded into the wrapped binary's Bun (`WRAPPED_PRELOAD`): it records each invocation's
+  // Preloaded into the OpenSpec run (`WRAPPED_PRELOAD`): it records each invocation's
   // argv, and fails the unlink of the displaced
   // retirement backup, which is the binary's own finalize step after the change has moved.
-  const FAULT_PRELOAD = `import { appendFileSync } from 'node:fs'
-import fs from 'node:fs'
+  const FAULT_PRELOAD = `// \`require\`, never a static import: see \`fixtures/wrapped-preload.ts\`.
+const fs = require('node:fs')
 
-if (process.argv.some((arg) => arg.endsWith('openspec.js'))) {
-  appendFileSync(process.env.COSPEC_TEST_FAULT_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')
+const entry = process.argv.indexOf('__openspec')
+if (entry !== -1) {
+  const args = process.argv.slice(entry + 1)
+  fs.appendFileSync(process.env.COSPEC_TEST_FAULT_LOG, JSON.stringify(args) + '\\n')
   const unlink = fs.promises.unlink
   fs.promises.unlink = async (path) => {
     if (String(path).includes('.openspec-retire-')) {

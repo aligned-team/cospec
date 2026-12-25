@@ -162,9 +162,9 @@ cospec init
 ```
 
 This installs the self-contained binary via mise's `github` backend — no JS
-runtime needed. The binary embeds a pinned build of the OpenSpec CLI and runs it
-with its own bundled runtime, so every wrapped command (`new`, `validate`,
-`apply`, `archive`, …) works out of the box.
+runtime needed. A pinned build of the OpenSpec CLI is compiled into the binary,
+which runs it as a second process of itself, so every wrapped command (`new`,
+`validate`, `apply`, `archive`, …) works out of the box.
 
 > mise's github backend applies a default release-age cooldown
 > (`minimum_release_age`) that hides very recent releases from "latest"
@@ -206,8 +206,8 @@ Download the archive for your platform from the
 the `cospec` binary on your `PATH`; the [install script](#install-script) does
 the same and checks the archive's checksum for you. The binary is fully
 self-contained — no JS runtime, no `node_modules`, no separate install step. The
-binary embeds a pinned build of the OpenSpec CLI and runs it with its own
-bundled runtime, so every wrapped command (`new`, `validate`, `apply`,
+pinned build of the OpenSpec CLI is compiled into it, and it runs that code as a
+second process of itself, so every wrapped command (`new`, `validate`, `apply`,
 `archive`, …) works out of the box.
 
 ## Resolving OpenSpec
@@ -228,7 +228,7 @@ cospec must install `@fission-ai/openspec` itself.
 
 `cospec version` prints the OpenSpec version cospec runs. The copy includes
 OpenSpec's built-in `spec-driven` schema, so changes started with OpenSpec can
-be finished with cospec. cospec writes the copy into
+be finished with cospec. cospec writes the built-in schema files into
 [its cache directory](/reference/configuration#the-cache-directory), so the
 paths that `cospec schema which` and `cospec templates` print for a built-in
 schema are in that folder.

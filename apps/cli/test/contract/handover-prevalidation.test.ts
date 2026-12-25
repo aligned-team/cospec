@@ -26,7 +26,7 @@ import {
 import { dirname, join } from 'node:path'
 
 import { run } from '../../src/cli.ts'
-import { CONSOLE_ROUTES, writeHandoverPreloadInto } from '../../src/core/handover-preload.ts'
+import { CONSOLE_ROUTES } from '../../src/core/handover-preload.ts'
 import { respellRemedies } from '../../src/core/remedies.ts'
 import {
   cleanupAll,
@@ -35,6 +35,7 @@ import {
   hashTree,
   mkTempRepo,
   openspecBinPath,
+  SOURCE_RUN_FLAGS,
   type SpawnResult,
 } from '../fixtures/support.ts'
 import { documentCount, refusalKind } from './support/parse-class.ts'
@@ -564,7 +565,7 @@ describe('the preload routes each console method the binary calls as Node routes
   test('each method the dist calls reaches the stream it reaches under Node', async () => {
     // The child records what each process stream's `write` receives, calls
     // every method the dist calls, then prints the record through the real
-    // stdout; under the preload, Bun's record must be Node's.
+    // stdout; after `answerClosedInput`, Bun's record must be Node's.
     const methods = distConsoleMethods()
     const child = `const real = process.stdout.write.bind(process.stdout)
 const seen = []
@@ -574,14 +575,18 @@ for (const method of ${JSON.stringify(methods)}) console[method]('%s line', meth
 real(JSON.stringify(seen) + '\\n')`
     const dir = mkTempRepo()
     writeFileSync(join(dir, 'child.mjs'), child)
-    const preload = writeHandoverPreloadInto(join(dir, 'cache'))
+    const module = Bun.fileURLToPath(import.meta.resolve('../../src/core/handover-preload.ts'))
+    writeFileSync(
+      join(dir, 'answered.mjs'),
+      `;(await import(${JSON.stringify(module)})).answerClosedInput()\n${child}`,
+    )
     const spawnChild = async (cmd: string[]): Promise<SpawnResult> => {
       const proc = Bun.spawn(cmd, {
         cwd: dir,
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
-        env: { ...oracleEnv(dir), BUN_BE_BUN: '1' },
+        env: oracleEnv(dir),
       })
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).text(),
@@ -591,7 +596,7 @@ real(JSON.stringify(seen) + '\\n')`
       return { stdout, stderr, exitCode }
     }
     const up = await spawnChild([NODE, 'child.mjs'])
-    const co = await spawnChild([process.execPath, '--preload', preload, 'child.mjs'])
+    const co = await spawnChild([process.execPath, ...SOURCE_RUN_FLAGS, 'answered.mjs'])
     expect(up.exitCode, detail(up)).toBe(0)
     expect((JSON.parse(up.stdout) as unknown[]).length, detail(up)).toBe(methods.length)
     expect(co, detail(co)).toEqual(up)
@@ -607,9 +612,8 @@ function changedPaths(before: Record<string, string>, after: Record<string, stri
 }
 
 /**
- * Runs `fn` with a cache directory of `root`'s own, read-only (`chmod 555`), so the handover
- * preload cannot land in cospec's cache. `fn` hands `env` to its child. The run's shared cache
- * would hold the preload already.
+ * Runs `fn` with a cache directory of `root`'s own, read-only (`chmod 555`): a handover writes
+ * nothing there. `fn` hands `env` to its child.
  */
 async function withReadOnlyCache<T>(
   root: string,

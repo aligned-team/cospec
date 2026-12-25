@@ -112,39 +112,49 @@ release).
 3. **`build`** — a matrix on `ubuntu-latest` that cross-compiles
    `bun build --compile --target=<t>` (with all four
    `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json` flags, so the
-   binary reads nothing from the directory it runs in) for `bun-linux-x64`,
-   `bun-linux-x64-musl`, `bun-linux-arm64`, `bun-linux-arm64-musl`,
-   `bun-darwin-x64`, `bun-darwin-arm64`, `bun-windows-x64`, and
-   `bun-windows-arm64`. Each leg emits **two** artifacts from the one binary: a
-   GitHub release archive `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or
-   `.zip` for Windows) with the binary at the archive root plus
-   `README.md`/`LICENSE`, and an `@aligned-team/cospec-<platform>` npm tarball
-   (`npm pack` of the template package with the binary dropped into `bin/`). The
-   `bun-linux-x64` (gnu) leg additionally runs the compiled binary and asserts
-   `--version` matches the version computed in `version`. The embedded OpenSpec
-   files, the bundle (`apps/cli/src/vendor/openspec.bundle.js.tpl`) and the
-   built-in schemas (`apps/cli/src/vendor/openspec-schemas.json`), are **not**
-   produced per leg: they are platform-independent, generated once by
-   `mise run vendor:openspec` (which also regenerates the released-output table,
+   binary reads nothing from the directory it runs in, and with `--splitting`,
+   so OpenSpec's code stays out of the file every command loads and its
+   directory listings are ordered) for `bun-linux-x64`, `bun-linux-x64-musl`,
+   `bun-linux-arm64`, `bun-linux-arm64-musl`, `bun-darwin-x64`,
+   `bun-darwin-arm64`, `bun-windows-x64`, and `bun-windows-arm64`. Each leg
+   emits **two** artifacts from the one binary: a GitHub release archive
+   `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or `.zip` for Windows) with the
+   binary at the archive root plus `README.md`/`LICENSE`, and an
+   `@aligned-team/cospec-<platform>` npm tarball (`npm pack` of the template
+   package with the binary dropped into `bin/`). The `bun-linux-x64` (gnu) leg
+   additionally runs the compiled binary and asserts `--version` matches the
+   version computed in `version`. `--version` never starts the OpenSpec code
+   inside the binary; the smoke jobs and `stage-npm`'s standalone gate below run
+   commands that do. OpenSpec's CLI bundle
+   (`apps/cli/src/vendor/openspec.bundle.js`) and the built-in schemas
+   (`apps/cli/src/vendor/openspec-schemas.json`) are **not** produced per leg:
+   they are platform-independent, generated once by `mise run vendor:openspec`
+   (which also regenerates the released-output table,
    `apps/cli/src/harness/released-fingerprints.ts`, and
    `apps/cli/THIRD-PARTY-LICENSES.md`), committed, drift-gated in CI by
-   `vendor:openspec:check`, and embedded into every target by the ordinary
-   `--compile` static imports — the build matrix is unchanged.
+   `vendor:openspec:check`, and compiled into every target from the source
+   entry's imports. The build matrix is unchanged.
    - **`smoke-musl`** and **`smoke-windows`** run the binaries the ubuntu build
      host cannot. `smoke-musl` installs each musl archive with `install.sh`
      inside an Alpine container (`docker run`, on `ubuntu-latest` for x64 and
      `ubuntu-24.04-arm` for arm64, since GitHub's JavaScript actions cannot run
-     inside Alpine on arm64), then checks `cospec --version` and that
-     `cospec version --json` reports install type `standalone`. `smoke-windows`
-     installs the Windows archives with `install.ps1` on `windows-latest` and
-     `windows-11-arm` and checks `cospec.exe --version`, twice on each runner:
-     once under `pwsh` and once under Windows PowerShell 5.1
-     (`shell: powershell`), into a separate install directory so the first
-     install cannot satisfy the second. The 5.1 step fails if `powershell` is
-     not 5.1. Both lay the downloaded archives out like a release on disk (with
-     a `SHA256SUMS` computed there) and point the installer at it through
-     `COSPEC_RELEASE_BASE`, so the installers and binaries are proven together
-     before anything is public. `publish` needs both.
+     inside Alpine on arm64), then checks `cospec --version`, that
+     `cospec version --json` reports install type `standalone`, and that
+     `schemas` and `list --json` answer. `smoke-windows` installs the Windows
+     archives with `install.ps1` on `windows-latest` and `windows-11-arm` and
+     checks `cospec.exe --version`, twice on each runner: once under `pwsh` and
+     once under Windows PowerShell 5.1 (`shell: powershell`), into a separate
+     install directory so the first install cannot satisfy the second. The 5.1
+     step fails if `powershell` is not 5.1. The `pwsh` step also runs
+     `scripts/smoke-windows.ps1` on the installed binary: `version`, `schemas`
+     (which starts the OpenSpec code and writes the schema files to a cache of
+     the smoke's own) and `list --json`. Both jobs lay the downloaded archives
+     out like a release on disk (with a `SHA256SUMS` computed there) and point
+     the installer at it through `COSPEC_RELEASE_BASE`, so the installers and
+     binaries are proven together before anything is public. `publish` needs
+     both. A pull request that changes the binary runs
+     `scripts/smoke-windows.ps1` on an x64 binary `ci.yml` cross-compiles with
+     these flags (`ci-install-ps1`).
 4. **`stage-npm`** — checks out the bump commit, runs `mise run test:pack`, then
    the bun-less standalone gate `mise run test:pack:standalone`: builds the host
    (linux-x64-gnu) platform package, `npm install`s the launcher + platform

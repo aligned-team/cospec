@@ -1,7 +1,7 @@
 // Every bundled module is resolved at build time. A lookup left for run time resolves against the
-// place the program runs in, so the two bundles a release ships, cospec's own and the OpenSpec one
-// it embeds, may hold none but a builtin's. A lookup in cospec's own would be a way to run an
-// OpenSpec other than the one it embeds.
+// place the program runs in, so the executable a release ships, cospec's code and OpenSpec's in
+// it, may hold none but a builtin's. A lookup in it would be a way to run a module other than the
+// one it holds.
 //
 // It fails when a dependency bump brings a lookup back: `fdir` has one, which
 // `patches/fdir@<version>.patch` turns into an import (`patchedDependencies` names one version),
@@ -34,9 +34,41 @@ afterAll(cleanupAll)
 
 const cliDir = join(REPO_ROOT, 'apps/cli')
 
-/** The bundle of `entry` as a release compiles it, unminified for the scan. */
-async function releaseBundle(entry: string): Promise<string> {
-  const built = await Bun.build({ entrypoints: [entry], target: 'bun', define: RELEASE_DEFINE })
+/** The vendor build of the pinned OpenSpec, unminified: what the committed bundle holds. */
+async function openspecBundle(): Promise<string> {
+  const pkg = Bun.resolveSync('@fission-ai/openspec/package.json', cliDir)
+  const bundle = await buildOpenspecBundle(join(dirname(pkg), 'bin/openspec.js'), { minify: false })
+  return bundle.text()
+}
+
+/**
+ * The bundle of `entry` as a release compiles it, in one file and unminified for the scan. Given
+ * `openspec`, that text stands in for the committed OpenSpec bundle, which is minified and so
+ * cannot be read.
+ */
+async function releaseBundle(entry: string, openspec?: string): Promise<string> {
+  let replaced = 0
+  const built = await Bun.build({
+    entrypoints: [entry],
+    target: 'bun',
+    define: RELEASE_DEFINE,
+    plugins:
+      openspec === undefined
+        ? []
+        : [
+            {
+              name: 'readable-openspec',
+              setup(build) {
+                build.onLoad({ filter: /[\\/]vendor[\\/]openspec\.bundle\.js$/ }, () => {
+                  replaced += 1
+                  return { contents: openspec, loader: 'js' }
+                })
+              },
+            },
+          ],
+  })
+  if (openspec !== undefined && replaced !== 1)
+    throw new Error(`the OpenSpec bundle was replaced ${replaced} times in ${entry}`)
   return built.outputs.find((output) => output.kind === 'entry-point')!.text()
 }
 
@@ -63,6 +95,9 @@ describe('the scan', () => {
     `import.meta.require(name)`,
     `const load = import.meta.require`,
     `var __other = import.meta.require`,
+    `var __other; __other = import.meta.require`,
+    `var __require2; __require2 = import.meta.require; __require2(name)`,
+    `var __require2; __require2 = import.meta.require; const load = __require2`,
     `import.meta.resolve('picomatch')`,
     `const { require: load } = import.meta`,
     `await import(name)`,
@@ -101,6 +136,13 @@ describe('the scan', () => {
     expect(runtimeLookups(ALIAS + source)).toEqual([])
   })
 
+  // A module Bun loads on demand is given its alias by assignment, when it is first loaded.
+  test('follows an alias given by assignment', () => {
+    const lazy = 'var __require2;\n__require2 = import.meta.require;\n'
+    expect(runtimeLookups(`${lazy}__require2("process")`)).toEqual([])
+    expect(runtimeLookups(`${lazy}__require2("picomatch")`)).toEqual(['__require2("picomatch")'])
+  })
+
   test('gives each line that holds a lookup, once', () => {
     const source = `${ALIAS}const a = 1\n  __require(a), __require(a)\neval(a)\n`
     expect(runtimeLookups(source)).toEqual(['__require(a), __require(a)', 'eval(a)'])
@@ -135,6 +177,7 @@ describe('a scanned or vendored build is the one a release makes', () => {
         SELF_RUN_BLOCK,
         releaseOnly,
       ].join('\n'),
+      'dist/core/artifact-graph/resolver.js': 'export function setPackageSchemasDir() {}\n',
     })
     const res = Bun.spawnSync(
       [
@@ -153,22 +196,30 @@ describe('a scanned or vendored build is the one a release makes', () => {
 })
 
 describe('no bundled module is looked up at run time', () => {
-  test("cospec's bundle looks up nothing", async () => {
-    expect(runtimeLookups(await releaseBundle(join(cliDir, 'src/index.ts')))).toEqual([])
+  const entry = join(cliDir, 'src/index.ts')
+
+  test("the executable's bundle, OpenSpec's code in it, looks up nothing", async () => {
+    const bundle = await releaseBundle(entry, await openspecBundle())
+    // The OpenSpec code is in it: its CLI's own command is declared there.
+    expect(bundle).toContain('.command("init [path]")')
+    expect(runtimeLookups(bundle)).toEqual([])
+  })
+
+  test('a lookup added to OpenSpec’s code is found there', async () => {
+    const added = 'globalThis.lookUp = (name) => __require(name)\n'
+    const bundle = await releaseBundle(entry, `${await openspecBundle()}\n${added}`)
+    expect(runtimeLookups(bundle)).toEqual([expect.stringContaining('globalThis.lookUp')])
   })
 
   test('the embedded OpenSpec bundle looks up nothing', async () => {
-    const pkg = Bun.resolveSync('@fission-ai/openspec/package.json', cliDir)
-    const bundle = await buildOpenspecBundle(join(dirname(pkg), 'bin/openspec.js'), {
-      minify: false,
-    })
-    expect(runtimeLookups(await bundle.text())).toEqual([])
+    expect(runtimeLookups(await openspecBundle())).toEqual([])
   })
 
-  test('the vendored OpenSpec bundle is run as it is', () => {
+  test('the vendored OpenSpec bundle is a module that Bun runs as it is', () => {
     // Bun keeps no transpiled copy of a file with this pragma in the cache directory.
-    const vendored = readFileSync(join(cliDir, 'src/vendor/openspec.bundle.js.tpl'), 'utf8')
-    expect(vendored.split('\n', 2)).toEqual(['#!/usr/bin/env node', '// @bun'])
+    const vendored = readFileSync(join(cliDir, 'src/vendor/openspec.bundle.js'), 'utf8')
+    expect(vendored.split('\n', 1)).toEqual(['// @bun'])
+    expect(vendored.trimEnd()).toMatch(/export\{\w+ as runCli,\w+ as setPackageSchemasDir\};$/)
   })
 })
 

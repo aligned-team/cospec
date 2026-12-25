@@ -17,7 +17,6 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { COSPEC_ON } from '../fixtures/opt-out-matrix.ts'
 import {
   cleanup,
@@ -29,6 +28,7 @@ import {
   openspecBinPath,
   ptyAvailable,
   ptyRun,
+  SOURCE_RUN_FLAGS,
 } from '../fixtures/support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -196,7 +196,7 @@ async function tipShownBy(who: 'binary' | 'cospec', env: Record<string, string>)
   const sb = sandbox()
   const cmd =
     who === 'binary'
-      ? [process.execPath, ...bunIsolationFlags(), openspecBinPath(), 'schemas']
+      ? [process.execPath, ...SOURCE_RUN_FLAGS, openspecBinPath(), 'schemas']
       : entryArgv(['schemas'])
   const result = await ptyRun(sb, cmd, {
     cwd: sb.root,

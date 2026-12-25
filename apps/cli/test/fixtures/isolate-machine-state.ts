@@ -41,7 +41,7 @@
 //    that runs tests. Tests keep testing the shipped defaults, so OPENSPEC_TELEMETRY is deleted.
 //    OPENSPEC_NO_COMPLETIONS is assigned over (1).
 // 10. cospec's cache: `XDG_CACHE_HOME` is one folder in the sandbox, so the children of a run
-//    share one extracted OpenSpec whatever private home they get. Sharing is safe: cospec
+//    share one set of extracted schemas whatever private home they get. Sharing is safe: cospec
 //    compares every file there with its own bytes on each run. A test about the cache names its
 //    own.
 

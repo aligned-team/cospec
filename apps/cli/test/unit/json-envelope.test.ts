@@ -8,33 +8,28 @@
 // The exports these rows exercise are looked up by name, so a missing one
 // fails the row rather than the file.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 import type { CommandContext } from '../../src/cli.ts'
 import * as configModule from '../../src/commands/config.ts'
 import * as doctorModule from '../../src/commands/doctor.ts'
 import * as worksetModule from '../../src/commands/workset.ts'
+import {
+  OPENSPEC_CALL_ENV,
+  OPENSPEC_ENTRY,
+  type OpenspecCall,
+} from '../../src/core/openspec-child.ts'
 import { localRoot, OpenspecCallError, WITHHELD_BUN_ENV_KEYS } from '../../src/core/openspec.ts'
 import * as remediesModule from '../../src/core/remedies.ts'
 import { REMEDIES } from '../../src/core/remedies.ts'
 import { notRelayed } from '../contract/support/remedy-sources.ts'
-import { isolationFlagsAt } from '../fixtures/wrapped-argv.ts'
+import { CLI_ENTRY, SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
 
 /** A bare `openspec` command a user could copy and run outside cospec. */
 const BARE_OPENSPEC = /\bopenspec [a-z-]/
-
-// The handover preload is written to cospec's cache: a temp one here, never the user's.
-const originalXdgCacheHome = process.env.XDG_CACHE_HOME
-beforeAll(() => {
-  process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cospec-cache-'))
-})
-afterAll(() => {
-  if (originalXdgCacheHome === undefined) delete process.env.XDG_CACHE_HOME
-  else process.env.XDG_CACHE_HOME = originalXdgCacheHome
-})
 
 function exported<T>(module: object, name: string): T {
   const value = (module as Record<string, unknown>)[name]
@@ -57,53 +52,45 @@ interface Answer {
 interface Spawned {
   /** The wrapped argv of each piped call, after the forced leading `--no-color`. */
   piped: string[][]
-  /**
-   * The piped calls that ran with a `--preload` beyond the readdir preload ahead of the bin path,
-   * as `piped` records them.
-   */
-  pipedPreloaded: string[][]
+  /** The piped calls that may prompt, as `piped` records them. */
+  pipedPrompting: string[][]
   /** The piped calls whose stdin is a pipe cospec forwards input into, as `piped` records them. */
   pipedWithInput: string[][]
-  /** Each handover: its argv after the bin path, its environment, and its handover `--preload` file. */
+  /** Each handover: its argv after the hidden word, its environment, and whether it may prompt. */
   handovers: {
     argv: string[]
     env: Record<string, string | undefined>
-    preload: string | undefined
+    prompts: boolean | undefined
   }[]
-  /** Every spawn whose first `--preload` is not the readdir preload, whole. */
-  withoutReaddirPreload: string[][]
-  /** Every spawn that lacks one of `bunIsolationFlags` after its preloads, whole. */
-  withoutIsolationFlags: string[][]
+  /**
+   * Every spawn that does not start the source entry under `SOURCE_RUN_FLAGS` with the hidden word
+   * and this process's marker, whole.
+   */
+  notTheEntry: string[][]
   stdout: string
   stderr: string
 }
 
 /**
- * A spawn's `--preload <file>` pairs ahead of the bin path: whether the first is the readdir
- * preload, the one after it (a handover preload), whether the runtime flags that keep the working
- * directory's `.env` files, `bunfig.toml` and `tsconfig.json` from configuring Bun follow them,
- * and the argv from the bin path on.
+ * A wrapped spawn: the argv from the hidden word on, what its marker says, and whether it starts
+ * the source entry, under the flags that keep the working directory's files from configuring Bun,
+ * with a marker that names this process.
  */
-function splitPreload(cmd: string[]): {
-  readdirFirst: boolean
-  preload: string | undefined
-  isolated: boolean
-  fromBin: string[]
-} {
-  const preloads: string[] = []
-  let at = 1
-  while (cmd[at] === '--preload') {
-    preloads.push(cmd[at + 1] ?? '')
-    at += 2
-  }
-  const isolated = isolationFlagsAt(cmd, at)
-  if (isolated) at += 4
-  const readdirFirst = basename(preloads[0] ?? '').startsWith('readdir-preload-')
+function splitCall(
+  cmd: string[],
+  env: Record<string, string | undefined> = {},
+): { isEntry: boolean; prompts: boolean | undefined; fromWord: string[] } {
+  const at = cmd.indexOf(OPENSPEC_ENTRY)
+  const head = [process.execPath, ...SOURCE_RUN_FLAGS, CLI_ENTRY]
+  const marker = env[OPENSPEC_CALL_ENV]
+  const call = marker === undefined ? undefined : (JSON.parse(marker) as OpenspecCall)
   return {
-    readdirFirst,
-    preload: preloads[readdirFirst ? 1 : 0],
-    isolated,
-    fromBin: cmd.slice(at),
+    isEntry:
+      at === head.length &&
+      head.every((arg, index) => cmd[index] === arg) &&
+      call?.parent === process.pid,
+    prompts: call?.prompts,
+    fromWord: cmd.slice(at),
   }
 }
 
@@ -114,11 +101,10 @@ async function stubbed<T>(
 ): Promise<{ value: T | undefined; error: unknown; spawned: Spawned }> {
   const spawned: Spawned = {
     piped: [],
-    pipedPreloaded: [],
+    pipedPrompting: [],
     pipedWithInput: [],
     handovers: [],
-    withoutReaddirPreload: [],
-    withoutIsolationFlags: [],
+    notTheEntry: [],
     stdout: '',
     stderr: '',
   }
@@ -127,15 +113,14 @@ async function stubbed<T>(
   const originalErr = process.stderr.write
   // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
   Bun.spawn = (cmd: string[], opts: { stdin?: unknown; env?: Record<string, string> }) => {
-    const { readdirFirst, preload, isolated, fromBin } = splitPreload(cmd)
-    if (!readdirFirst) spawned.withoutReaddirPreload.push(cmd)
-    if (!isolated) spawned.withoutIsolationFlags.push(cmd)
+    const { isEntry, prompts, fromWord } = splitCall(cmd, opts.env)
+    if (!isEntry) spawned.notTheEntry.push(cmd)
     if (opts?.stdin === 'inherit') {
-      spawned.handovers.push({ argv: fromBin.slice(1), env: opts.env ?? {}, preload })
+      spawned.handovers.push({ argv: fromWord.slice(1), env: opts.env ?? {}, prompts })
       return { exited: Promise.resolve(0) }
     }
-    const argv = fromBin.slice(2)
-    if (preload !== undefined) spawned.pipedPreloaded.push(argv)
+    const argv = fromWord.slice(2)
+    if (prompts === true) spawned.pipedPrompting.push(argv)
     if (opts?.stdin === 'pipe') spawned.pipedWithInput.push(argv)
     spawned.piped.push(argv)
     const reply = answer(argv)
@@ -162,16 +147,10 @@ async function stubbed<T>(
     Bun.spawn = originalSpawn
     process.stdout.write = originalOut
     process.stderr.write = originalErr
-    // Every wrapped call, piped or handed over, lists directories in Node's order.
-    expect(
-      spawned.withoutReaddirPreload,
-      'a wrapped spawn without the readdir preload first',
-    ).toEqual([])
-    // And none lets the project's files configure the Bun it runs in.
-    expect(
-      spawned.withoutIsolationFlags,
-      'a wrapped spawn without the isolation flags after its preloads',
-    ).toEqual([])
+    // Every wrapped call, piped or handed over, starts the OpenSpec entry and no other program.
+    expect(spawned.notTheEntry, 'a wrapped spawn that does not start the OpenSpec entry').toEqual(
+      [],
+    )
   }
 }
 
@@ -562,7 +541,7 @@ describe('config handover pre-flights: only the binary’s own interactive answe
     expect(spawned.handovers).toEqual([])
     expect(spawned.piped).toEqual([['config', 'reset', '--all']])
     // The prompt ends at its given-no-input answer as it does under Node.
-    expect(spawned.pipedPreloaded).toEqual([['config', 'reset', '--all']])
+    expect(spawned.pipedPrompting).toEqual([['config', 'reset', '--all']])
     // Its stdin forwards cospec's own to the confirm (design D14).
     expect(spawned.pipedWithInput).toEqual([['config', 'reset', '--all']])
     expect(value).toBe(130)
@@ -631,16 +610,18 @@ describe('config handover pre-flights: only the binary’s own interactive answe
 // --- the handover runtime: a prompt given no input (review round 2) ------------------
 
 /**
- * Runs a stand-in for the binary under `preload`: a prompt left pending when
- * its input ends, rejected by signal-exit's shared emitter (as inquirer's is)
- * and answered by a catch that prints its cancellation line and sets exit 130.
+ * Runs a stand-in for the binary, after `answerClosedInput` when `answered`: a prompt left pending
+ * when its input ends, rejected by signal-exit's shared emitter (as inquirer's is) and answered by
+ * a catch that prints its cancellation line and sets exit 130.
  */
-async function pendingPromptUnder(preload: string | undefined): Promise<SpawnedChild> {
-  const dir = mkdtempSync(join(tmpdir(), 'cospec-preload-'))
+async function pendingPromptUnder(answered: boolean): Promise<SpawnedChild> {
+  const dir = mkdtempSync(join(tmpdir(), 'cospec-prompt-'))
   const script = join(dir, 'prompt.mjs')
+  const module = Bun.fileURLToPath(import.meta.resolve('../../src/core/handover-preload.ts'))
   writeFileSync(
     script,
     [
+      ...(answered ? [`;(await import(${JSON.stringify(module)})).answerClosedInput()`] : []),
       "const key = Symbol.for('signal-exit emitter')",
       'const listeners = []',
       'globalThis[key] = {',
@@ -667,10 +648,7 @@ async function pendingPromptUnder(preload: string | undefined): Promise<SpawnedC
       '',
     ].join('\n'),
   )
-  const cmd =
-    preload === undefined
-      ? [process.execPath, script]
-      : [process.execPath, '--preload', preload, script]
+  const cmd = [process.execPath, ...SOURCE_RUN_FLAGS, script]
   const proc = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
   return { stdout, exitCode }
@@ -682,13 +660,13 @@ interface SpawnedChild {
 }
 
 describe('the handover runtime answers a prompt given no input as the binary does under Node', () => {
-  test('without the preload, Bun exits 0 and the prompt’s cancel path never runs', async () => {
-    // The mechanism the preload exists for: Bun never routes its natural exit
-    // through signal-exit's emitter, and drains no microtask an exit listener queues.
-    expect(await pendingPromptUnder(undefined)).toEqual({ stdout: '', exitCode: 0 })
+  test('without answerClosedInput, Bun exits 0 and the prompt’s cancel path never runs', async () => {
+    // The mechanism it exists for: Bun never routes its natural exit through
+    // signal-exit's emitter, and drains no microtask an exit listener queues.
+    expect(await pendingPromptUnder(false)).toEqual({ stdout: '', exitCode: 0 })
   })
 
-  test('every handover spawn carries the preload, and under it the cancel path runs: 130', async () => {
+  test('every handover may prompt, and with answerClosedInput the cancel path runs: 130', async () => {
     const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
     const handover = exported<RunHandover>(configModule, 'runHandover')
     const member = mkdtempSync(join(tmpdir(), 'cospec-member-'))
@@ -706,24 +684,16 @@ describe('the handover runtime answers a prompt given no input as the binary doe
       () => new Error('no piped call expected'),
       () => handover(ctxFor('/repo'), edit, { stdoutIsTTY: true, stdinIsTTY: true }),
     )
-    const preloads = [...workset.spawned.handovers, ...config.spawned.handovers].map(
-      (h) => h.preload,
-    )
-    expect(preloads).toHaveLength(2)
-    for (const preload of preloads) {
-      expect(preload).toBeString()
-      expect(await pendingPromptUnder(preload)).toEqual({
-        stdout: 'Prompt cancelled.\n',
-        exitCode: 130,
-      })
-    }
+    const handovers = [...workset.spawned.handovers, ...config.spawned.handovers]
+    expect(handovers.map((h) => h.prompts)).toEqual([true, true])
+    expect(await pendingPromptUnder(true)).toEqual({ stdout: 'Prompt cancelled.\n', exitCode: 130 })
   })
 })
 
 // --- the workset open handover environment (ledger 6.6) --------------------------------
 
 describe('workset open: the handover environment', () => {
-  test('carries OPENSPEC_NO_COMPLETIONS=1 beside telemetry off and BUN_BE_BUN', async () => {
+  test('carries OPENSPEC_NO_COMPLETIONS=1 beside telemetry off, and no BUN_BE_BUN', async () => {
     const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
     const member = mkdtempSync(join(tmpdir(), 'cospec-member-'))
     const list = {
@@ -738,7 +708,7 @@ describe('workset open: the handover environment', () => {
     const env = spawned.handovers[0]!.env
     expect(env.OPENSPEC_NO_COMPLETIONS).toBe('1')
     expect(env.OPENSPEC_TELEMETRY).toBe('0')
-    expect(env.BUN_BE_BUN).toBe('1')
+    expect(env).not.toHaveProperty('BUN_BE_BUN')
   })
 
   test('carries neither BUN_OPTIONS nor BUN_INSPECT_PRELOAD to workset open or a config handover', async () => {

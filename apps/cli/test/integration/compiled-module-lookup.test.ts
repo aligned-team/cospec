@@ -139,20 +139,17 @@ describe('a bundled module does not depend on the working directory', () => {
     60_000,
   )
 
-  test('a relative cache directory names files, never packages', () => {
-    // A handover writes both files cospec has Bun load ahead of the wrapped binary.
-    run(['config', 'edit'], { XDG_CACHE_HOME: join(project, 'cache') })
-    rmSync(loaded, { force: true })
-    const written = readdirSync(join(project, 'cache/cospec')).filter((f) => /\.[cm]js$/.test(f))
-    expect(written).toHaveLength(2)
-    writeFiles(
-      project,
-      Object.fromEntries(written.map((f) => [`node_modules/cache/cospec/${f}`, recorder(f)])),
-    )
+  test('a relative cache directory gets the schema files and no file Bun would load', () => {
     for (const args of [['schemas'], ['config', 'edit']]) {
       const res = run(args, { XDG_CACHE_HOME: 'cache' })
       expect(loadedModules()).toEqual([])
       expect(res.code, res.stderr).toBe(0)
     }
+    const written = readdirSync(join(project, 'cache/cospec'), {
+      recursive: true,
+      encoding: 'utf8',
+    })
+    expect(written.some((file) => file.endsWith('schema.yaml'))).toBe(true)
+    expect(written.filter((file) => /\.(?:[cm]?[jt]s|json|toml)$/.test(file))).toEqual([])
   }, 60_000)
 })

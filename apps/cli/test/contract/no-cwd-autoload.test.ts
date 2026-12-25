@@ -189,7 +189,7 @@ describe('the wrapped binary sees the shell environment only', () => {
 })
 
 describe('a terminal handover runs under the flags too', () => {
-  // `config reset --all` on a terminal hands it to the binary (`preloadedArgv`): its Bun starts in
+  // `config reset --all` on a terminal hands it to the binary (`openspecHandover`): its Bun starts in
   // the project's directory, where a `bunfig.toml` `preload` would run and a `.env` would move
   // the global config the answer resets. The binary under Node, which reads neither, is the oracle.
   test.skipIf(!ptyAvailable())(

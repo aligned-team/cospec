@@ -65,7 +65,7 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   'apps/cli/src/core/interactive.ts':
     'reads the terminal (`readSync` of the standard input) for a prompt’s answer, never a file',
   'apps/cli/src/core/openspec-embedded.ts':
-    'the wrapped binary: reads the OpenSpec bundle embedded in cospec (the built-in schema texts are an import, not a read) and, for a schema name in another case, asks whether the extracted copy holds that file, never a project file',
+    'the wrapped binary: writes the built-in schema files (their texts are an import, not a read), takes the real path of that folder and, for a schema name in another case, asks whether it holds that file, never a project file',
   'apps/cli/src/core/root.ts':
     'root selection: the binary’s own resolver ported byte for byte (`RawSelectionError` relays its message), over the invocation directory, the pointer file and the global config, never a managed file',
   'apps/cli/src/canon/yaml.ts': "cospec's own embedded canon, never a project file",
@@ -147,7 +147,14 @@ const OPAQUE_MEMBERS = new Set(['promises', 'default'])
 /** `Bun` members that read the file system, counted as calls of `Bun.<member>`. */
 const BUN_READS = new Set(['file', 'Glob', 'resolveSync'])
 /** `Bun` members known to read no file: any other member is a read the scan cannot count. */
-const BUN_NON_READS = new Set(['spawn', 'spawnSync', 'which', 'TOML', 'FileSink'])
+const BUN_NON_READS = new Set([
+  'spawn',
+  'spawnSync',
+  'which',
+  'TOML',
+  'FileSink',
+  'isStandaloneExecutable',
+])
 
 /** The measuring helpers of `core/managed-read.ts`, and the bounded walker of `harness/scan-walk.ts`. */
 const MEASURING = [
@@ -2256,6 +2263,12 @@ const DIRECTORY_REAL_PATHS: readonly DirectoryRealPath[] = [
     directoriesOnly: 'the invocation directory and each project root the resolver finds',
   },
   {
+    site: `${SRC}/core/openspec-embedded.ts:extractEmbeddedSchemasInto`,
+    call: 'realpathSync',
+    count: 1,
+    directoriesOnly: 'the version folder of the built-in schema files',
+  },
+  {
     site: `${SRC}/core/scratch-root.ts:linkKey`,
     call: 'realpathSync',
     count: 1,
@@ -2318,6 +2331,20 @@ const DIRECTORY_REAL_PATHS: readonly DirectoryRealPath[] = [
   },
 ]
 
+/**
+ * `core/readdir-preload.ts` loads `node:fs` by `require` and reads its namespaces back, which is
+ * how it orders their listings. It takes no real path: these loads of it are the only ones allowed.
+ */
+const ORDERING_LOADS: readonly string[] = [
+  'require of node:fs',
+  'require of node:fs/promises',
+  'dynamic of node:fs',
+  'dynamic of node:fs/promises',
+].map((load) => `${SRC}/core/readdir-preload.ts ${load}`)
+
+const isOrderingLoad = (problem: string): boolean =>
+  ORDERING_LOADS.includes(problem.replace(/:\d+ /, ' '))
+
 /** Every real path taken under `apps/cli/src` of `root` other than in the helper, and what the scan could not count. */
 function realPathSites(root: string): { sites: string[]; problems: string[] } {
   const sites: string[] = []
@@ -2327,7 +2354,9 @@ function realPathSites(root: string): { sites: string[]; problems: string[] } {
     // A `Bun` member the read inventory does not know (`Bun.stdin`) takes no real path unless it
     // says so by name; every other form the scan cannot count could hide one.
     problems.push(
-      ...scan.problems.filter((p) => !p.includes(' Bun.') || p.toLowerCase().includes('realpath')),
+      ...scan.problems.filter(
+        (p) => !isOrderingLoad(p) && (!p.includes(' Bun.') || p.toLowerCase().includes('realpath')),
+      ),
     )
     if (file === REAL_PATH_MODULE) continue
     for (const [k, count] of scan.calls) {

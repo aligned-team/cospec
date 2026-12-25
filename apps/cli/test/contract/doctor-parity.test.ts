@@ -10,14 +10,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
-import { readdirPreload } from '../../src/core/readdir-preload.ts'
 import { respellRemedies } from '../../src/core/remedies.ts'
 import {
   cleanupAll,
   cospec,
   mkTempRepo,
   openspecBinPath,
+  ORDERED_LISTINGS_PRELOAD,
+  SOURCE_RUN_FLAGS,
   type SpawnResult,
 } from '../fixtures/support.ts'
 import { documentCount } from './support/parse-class.ts'
@@ -164,8 +164,8 @@ async function oracleJsonIn(
 
 /** The pinned binary's raw answer to `argv` from `cwd`, in `root`'s sandbox. */
 async function oracleIn(argv: string[], root: string, cwd: string): Promise<SpawnResult> {
-  // Behind the readdir preload and Bun's isolation flags, as every wrapped call cospec makes runs.
-  const runtime = ['bun', '--preload', readdirPreload(), ...bunIsolationFlags()]
+  // With ordered listings and Bun's isolation flags, as cospec's OpenSpec run has them.
+  const runtime = ['bun', '--preload', ORDERED_LISTINGS_PRELOAD, ...SOURCE_RUN_FLAGS]
   const proc = Bun.spawn([...runtime, openspecBinPath(), ...argv], {
     cwd,
     stdin: 'ignore',

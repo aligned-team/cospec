@@ -30,8 +30,8 @@ cospec init
 ```
 
 The binary is fully self-contained: no JS runtime, no `node_modules`, no extra
-install step. It embeds the pinned OpenSpec CLI as a single-file bundle and runs
-it with its own bun runtime, so every wrapped command (`new`, `validate`,
+install step. The pinned OpenSpec CLI is compiled into it, and it runs that code
+as a second process of itself, so every wrapped command (`new`, `validate`,
 `apply`, `archive`, …) works out of the box.
 
 > mise's github backend applies a default release-age cooldown
