@@ -36,6 +36,10 @@
 // 8. Bun's transpiler cache: Bun keeps it under the home, and a test's CLI runs each get a fresh
 //    one, so each would compile the CLI's modules again: a fifth of the CPU time of an
 //    `init`. All of them share one in the sandbox instead (entries are keyed by content).
+// 9. The repository's own settings: `mise.toml`'s `[env]` sets OPENSPEC_NO_COMPLETIONS and
+//    OPENSPEC_TELEMETRY for this repository's runs, and mise hands them to every hook and task
+//    that runs tests. Tests keep testing the shipped defaults, so OPENSPEC_TELEMETRY is deleted.
+//    OPENSPEC_NO_COMPLETIONS is assigned over (1).
 
 import { afterAll, beforeEach, mock } from 'bun:test'
 import type * as ChildProcess from 'node:child_process'
@@ -85,6 +89,7 @@ const registry = globalThis as {
 if (registry[REAL_HOMES_KEY] === undefined) {
   process.env.OPENSPEC_NO_COMPLETIONS = '1'
   for (const key of REPOSITORY_GIT_KEYS) delete process.env[key]
+  delete process.env.OPENSPEC_TELEMETRY
   // Only a spawn's own `env` may opt out of the isolation-flags guard: one exported in the shell
   // would be copied into every spawn's environment and switch the guard off for the whole run.
   delete process.env[UNISOLATED_BUN_ENV]

@@ -13,6 +13,10 @@ npm.package_manager = "bun"
 [env]
 HK_MISE = "1"
 HK_PKL_BACKEND = "pklr"
+# Keep cospec's and OpenSpec's first-run notices from writing
+# ~/.config/openspec/config.json: nothing here is user-level.
+OPENSPEC_NO_COMPLETIONS = "1"
+OPENSPEC_TELEMETRY = "0"
 _.file = [{ path = ".env.local", redact = true }]
 
 [tools]
