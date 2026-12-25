@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { sanitizeInline } from '../../../src/core/inline-text.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const upstream = (await import(join(openspecPackageDir(), 'dist/core/references.js'))) as {
   sanitizeInline: (value: string, maxLength?: number) => string

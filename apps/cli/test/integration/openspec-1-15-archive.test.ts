@@ -17,6 +17,7 @@ import {
 import { join } from 'node:path'
 
 import { cleanupAll, cospec, mkTempRepo, writeFiles } from '../fixtures/support.ts'
+import { WRAPPED_PRELOAD, WRAPPED_PRELOAD_ENV } from '../fixtures/wrapped-preload.ts'
 import { authorFeat, BLOCKERS_EMPTY } from './support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -197,8 +198,8 @@ costs maintenance on every release, so this change retires it entirely.
 - [ ] interactive — a user-visible/interactive surface (UI, TUI, CLI UX)
 `
 
-  // Loaded into every Bun process of the run through `BUN_OPTIONS`, and active only in the
-  // wrapped binary's: it records each invocation's argv, and fails the unlink of the displaced
+  // Preloaded into the wrapped binary's Bun (`WRAPPED_PRELOAD`): it records each invocation's
+  // argv, and fails the unlink of the displaced
   // retirement backup, which is the binary's own finalize step after the change has moved.
   const FAULT_PRELOAD = `import { appendFileSync } from 'node:fs'
 import fs from 'node:fs'
@@ -242,7 +243,8 @@ if (process.argv.some((arg) => arg.endsWith('openspec.js'))) {
 
     const res = await cospec(['archive', 'retire-gadgets', '--json'], {
       cwd: root,
-      env: { BUN_OPTIONS: `--preload ${preload}`, COSPEC_TEST_FAULT_LOG: log },
+      preloads: [WRAPPED_PRELOAD],
+      env: { [WRAPPED_PRELOAD_ENV]: preload, COSPEC_TEST_FAULT_LOG: log },
     })
 
     // Exactly one delegated archive, in human mode (cospec never hands the binary --json here).

@@ -92,22 +92,11 @@ const LEVEL3_HEADER_RE = /^###\s+(.+?)\s*$/
  * REMOVED entry before it reached `ops`, so `archive/target-missing` and
  * `archive/scenario-preservation` never saw it: a false archive PASS.
  * Fenced lines are still excluded upstream of these regexes by the fence mask.
- *
- * Against the 1.11.0 pin the two halves differ, and the difference is load-
- * bearing for anyone reasoning across the accepted `>=1.0.0 <2.0.0` range:
- * leading whitespace was already accepted there, but `*` and `+` were not —
- * 1.11.0 reads REMOVED as ``/^\s*-\s*`?###\s*Requirement:…/`` and FROM/TO with
- * an optional single hyphen. So these regexes deliberately LEAD the pin, and a
- * `*`/`+` delta stays non-portable below 1.13.1: the binary refuses it with
- * `… but no requirement entries parsed`, which reaches the user through the
- * delegated `openspec validate` relay. `test/contract/delta-bullet-markers.test.ts`
- * pins both binaries' real behaviour and flips at the 1.13.1 bump.
+ * `test/contract/delta-bullet-markers.test.ts` holds cospec and the pinned
+ * binary to one reading.
  */
 const REMOVED_BULLET_RE = /^\s*[-*+]\s*`?###\s*Requirement:\s*(.+?)`?\s*$/
-/**
- * RENAMED pair lines; the bullet marker is optional, as 1.13.1's is. 1.11.0
- * allows only `-` there — see `REMOVED_BULLET_RE` above.
- */
+/** RENAMED pair lines; the bullet marker is optional, as 1.13.1's is. */
 const RENAMED_FROM_RE = /^\s*[-*+]?\s*FROM:\s*`?###\s*Requirement:\s*(.+?)`?\s*$/
 const RENAMED_TO_RE = /^\s*[-*+]?\s*TO:\s*`?###\s*Requirement:\s*(.+?)`?\s*$/
 /**
@@ -1327,7 +1316,7 @@ function missingCurrentScenarios(
  * gate shipped with, it still fires if name extraction ever diverges between
  * the two parsers, and keeping it can only ever make cospec stricter.
  * A same-count name swap — the shape the count arm alone waved through, and
- * which openspec 1.0.0–1.7.x merges at exit 0 — is now refused with the dropped
+ * which OpenSpec merged at exit 0 before 1.8.0 — is refused with the dropped
  * name.
  *
  * A `Scenario removed: <reason>` note used to excuse the drop. It no longer
@@ -1336,10 +1325,8 @@ function missingCurrentScenarios(
  * the merge outright ("current spec contains scenario(s) not present in the
  * modified block … Aborted. No files were changed.", exit 1) — neither has any
  * notion of cospec's note. Excusing the drop here would only move the refusal
- * later and hand the author openspec's message instead of cospec's; below the
- * 1.8.0 line, where the note did work, honouring it silently drops scenarios,
- * which is the regression this gate exists to stop. So the gate now refuses in
- * both directions and names the two remedies that actually work.
+ * later and hand the author openspec's message instead of cospec's. So the
+ * gate refuses and names the two remedies that actually work.
  */
 export function findScenarioDrops(
   caps: readonly { capability: string; ops: readonly DeltaOp[] }[],

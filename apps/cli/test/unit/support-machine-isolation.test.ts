@@ -11,7 +11,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
-import { runOpenspec } from '../../src/core/openspec.ts'
+import { extractEmbeddedOpenspec } from '../../src/core/openspec-embedded.ts'
+import { PINNED_OPENSPEC_VERSION, runOpenspec } from '../../src/core/openspec.ts'
 import { readdirPreload } from '../../src/core/readdir-preload.ts'
 import { readGlobalConfigDocument } from '../../src/core/root.ts'
 import { assertBunIsolated, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
@@ -25,7 +26,7 @@ import {
   REPOSITORY_GIT_KEYS,
 } from '../fixtures/machine-isolation.ts'
 import { entryArgv, openspecBinPath, SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
-import { CLI_DIR, CLI_ENTRY_PATH } from '../fixtures/test-scope.ts'
+import { CLI_DIR, CLI_ENTRY_PATH, ROOT_DIR } from '../fixtures/test-scope.ts'
 
 const preloaded = (globalThis as { [REAL_HOMES_KEY]?: readonly string[] })[REAL_HOMES_KEY]
 const homes = preloaded ?? realHomes({})
@@ -49,6 +50,7 @@ describe('the test run is off the real home', () => {
       process.env.XDG_CONFIG_HOME,
       process.env.XDG_DATA_HOME,
       process.env.XDG_STATE_HOME,
+      process.env.XDG_CACHE_HOME,
       process.env.CODEX_HOME,
     ]
     for (const dir of dirs) {
@@ -290,12 +292,14 @@ describe('the guard itself', () => {
 })
 
 // The spawn-time guard (`fixtures/bun-spawn-guard.ts`): Bun reads the `.env` and `bunfig.toml` of
-// the directory it runs in, and installs from the registry its `.npmrc` names, unless it is
-// started with the three isolation flags before the script. A test that runs cospec's entry or the
-// wrapped OpenSpec binary under Bun without them is refused when it spawns, however it spelled the
-// argv. The refused spawns below never start a child.
+// the directory it runs in, installs from the registry its `.npmrc` names and reads its
+// `tsconfig.json`, unless it is started with the four isolation flags before the
+// script. A test that runs cospec's entry or the wrapped OpenSpec binary under Bun without them is
+// refused when it spawns, however it spelled the argv. The refused spawns below never start a
+// child.
 describe('a run of the entry or the wrapped binary under Bun without the isolation flags', () => {
-  const refused = /without --no-env-file, --config=<empty bunfig>, --no-install before the script/
+  const refused =
+    /without --no-env-file, --config=<empty bunfig>, --no-install, --tsconfig-override=<empty tsconfig> before the script/
 
   test('throws, through Bun.spawn and Bun.spawnSync in both call forms', () => {
     expect(() => Bun.spawnSync(['bun', CLI_ENTRY_PATH, '--version'])).toThrow(refused)
@@ -325,16 +329,30 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
     expect(() => Bun.spawnSync(behindPreload)).toThrow(binary)
   })
 
+  test('throws for the embedded copy cospec extracts and runs', () => {
+    const embedded = extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
+    expect(embedded).toEndWith(join('cli', 'vendor', 'bin', 'openspec.js'))
+    expect(() => Bun.spawnSync([process.execPath, embedded, '--version'])).toThrow(
+      /runs the wrapped OpenSpec binary under Bun without/,
+    )
+    const flagged = [process.execPath, ...bunIsolationFlags(), embedded]
+    expect(() => assertBunIsolated(flagged)).not.toThrow()
+  })
+
   test('throws when the flags come after the entry, where they are its arguments, not Bun’s', () => {
     const late = [process.execPath, CLI_ENTRY_PATH, ...SOURCE_RUN_FLAGS, '--version']
     expect(() => Bun.spawnSync(late)).toThrow(refused)
   })
 
   test('names the one flag that is missing', () => {
-    const partial = [process.execPath, '--no-env-file', '--no-install', CLI_ENTRY_PATH, '--version']
-    expect(() => Bun.spawnSync(partial)).toThrow(
-      /without --config=<empty bunfig> before the script/,
-    )
+    for (const [left, named] of [
+      ['--config', '--config=<empty bunfig>'],
+      ['--tsconfig-override', '--tsconfig-override=<empty tsconfig>'],
+    ] as const) {
+      const flags = SOURCE_RUN_FLAGS.filter((flag) => !flag.startsWith(`${left}=`))
+      const partial = [process.execPath, ...flags, CLI_ENTRY_PATH, '--version']
+      expect(() => Bun.spawnSync(partial)).toThrow(`without ${named} before the script`)
+    }
   })
 
   test('runs when the flags come before the entry', () => {
@@ -350,6 +368,35 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
+  })
+
+  test('refuses a --tsconfig-override that is not empty, in either spelling', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-guard-'))
+    try {
+      writeFileSync(join(scratch, 'mapping.json'), '{"compilerOptions":{"paths":{}}}\n')
+      const argv = (...tsconfig: string[]): string[] => {
+        const flags = SOURCE_RUN_FLAGS.slice(0, -1)
+        return [process.execPath, ...flags, ...tsconfig, CLI_ENTRY_PATH]
+      }
+      const notEmpty = /--tsconfig-override that is not empty/
+      const mapping = join(scratch, 'mapping.json')
+      expect(() => assertBunIsolated(argv(`--tsconfig-override=${mapping}`))).toThrow(notEmpty)
+      expect(() => assertBunIsolated(argv('--tsconfig-override', mapping))).toThrow(notEmpty)
+      expect(() =>
+        assertBunIsolated(argv('--tsconfig-override=none.json'), { cwd: scratch }),
+      ).toThrow(/does not exist/)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('lets a test of packages/bench leave out --tsconfig-override, and nothing else', () => {
+    const bench = join(ROOT_DIR, 'packages/bench/test/unit/sandbox.test.ts')
+    const argv = [process.execPath, ...SOURCE_RUN_FLAGS.slice(0, -1), CLI_ENTRY_PATH]
+    expect(() => assertBunIsolated(argv, {}, bench)).not.toThrow()
+    expect(() => assertBunIsolated(argv)).toThrow(/without --tsconfig-override/)
+    const bare = [process.execPath, CLI_ENTRY_PATH]
+    expect(() => assertBunIsolated(bare, {}, bench)).toThrow(/without --no-env-file/)
   })
 
   test('runs with the opt-out, whose value is the reason, and not with an empty one', () => {
@@ -409,8 +456,9 @@ describe('a run of the entry or the wrapped binary under Bun without the isolati
       writeFileSync(join(scratch, 'preloading.toml'), 'preload = ["./p.ts"]\n')
       writeFileSync(join(scratch, 'empty.toml'), '# nothing\n')
       writeFileSync(join(scratch, 'broken.toml'), 'preload = [\n')
+      const tsconfig = SOURCE_RUN_FLAGS.at(-1)!
       const argv = (...config: string[]): string[] =>
-        bun('--no-env-file', ...config, '--no-install', CLI_ENTRY_PATH)
+        bun('--no-env-file', ...config, '--no-install', tsconfig, CLI_ENTRY_PATH)
       const notEmpty = /--config that is not empty/
       const preloading = join(scratch, 'preloading.toml')
       expect(() => assertBunIsolated(argv(`--config=${preloading}`))).toThrow(notEmpty)

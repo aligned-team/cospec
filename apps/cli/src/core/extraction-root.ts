@@ -1,6 +1,6 @@
 // Where cospec writes the files the wrapped runtime reads: the embedded OpenSpec's
 // bundle and built-in schemas (`openspec-embedded.ts`), the preloads and the empty
-// bunfig (`preload-file.ts`). They go to cospec's cache. When the file system refuses them
+// bunfig and tsconfig (`preload-file.ts`). They go to cospec's cache. When the file system refuses them
 // there, they go to a directory of this process's own under the temp dir. A new
 // file of this kind takes its directory from `withExtractionRoot` and is written
 // with `writeExtracted`, so it has the same fallback and the same check.

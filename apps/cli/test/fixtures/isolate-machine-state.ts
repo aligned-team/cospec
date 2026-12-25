@@ -28,8 +28,8 @@
 //    would skip it when that command changes. The wrapped spawn refuses one that does not
 //    (`assertSpawnSelectable`, test/fixtures/test-scope.ts).
 // 7. Bun's isolation flags: a spawn that runs cospec's entry or the wrapped OpenSpec binary under
-//    Bun without `--no-env-file`, `--config=<empty bunfig>` and `--no-install` before the script
-//    is refused (`assertBunIsolated`, test/fixtures/bun-spawn-guard.ts, which says what reaches
+//    Bun without `--no-env-file`, `--config=<empty bunfig>`, `--no-install` and
+//    `--tsconfig-override=<empty tsconfig>` before the script is refused (`assertBunIsolated`, test/fixtures/bun-spawn-guard.ts, which says what reaches
 //    it). `node:child_process`'s `spawnSync` turns a throw from `Bun.spawnSync` into its
 //    result's `error`, so it is wrapped to throw the refusal instead. The opt-out variable is
 //    deleted from `process.env` first: only a spawn's own `env` counts.
@@ -40,6 +40,10 @@
 //    OPENSPEC_TELEMETRY for this repository's runs, and mise hands them to every hook and task
 //    that runs tests. Tests keep testing the shipped defaults, so OPENSPEC_TELEMETRY is deleted.
 //    OPENSPEC_NO_COMPLETIONS is assigned over (1).
+// 10. cospec's cache: `XDG_CACHE_HOME` is one folder in the sandbox, so the children of a run
+//    share one extracted OpenSpec whatever private home they get. Sharing is safe: cospec
+//    compares every file there with its own bytes on each run. A test about the cache names its
+//    own.
 
 import { afterAll, beforeEach, mock } from 'bun:test'
 import type * as ChildProcess from 'node:child_process'
@@ -105,6 +109,7 @@ if (registry[REAL_HOMES_KEY] === undefined) {
     XDG_CONFIG_HOME: join(root, 'config'),
     XDG_DATA_HOME: join(root, 'data'),
     XDG_STATE_HOME: join(root, 'state'),
+    XDG_CACHE_HOME: join(root, 'cache'),
     CODEX_HOME: join(home, '.codex'),
   }
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })

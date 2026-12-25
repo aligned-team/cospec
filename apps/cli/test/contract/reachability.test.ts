@@ -70,8 +70,8 @@ import {
   type SubcommandSpec,
   type SurfaceStatus,
 } from '../../src/core/command-table.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { HARNESS_ID_ALIASES, HARNESS_NAMES } from '../../src/harness/adapters.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { cleanupAll, hashTree } from '../fixtures/support.ts'
 import { oracle, type OracleRun, scaffoldOracleRoot } from './support/upstream-oracle.ts'
 

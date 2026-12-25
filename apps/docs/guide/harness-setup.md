@@ -596,21 +596,21 @@ config file) still ends the run with the error's own message.
   of its checks read it, and still prints every other finding. The
   `unreadable-file` ERRORs come after the findings of every other cospec check
   (the leftover checks' `opsx-leftover` findings included, and cospec's own
-  `openspec-version`, `openspec-resolve` and `openspec-global-profile` ones),
-  before the findings folded from OpenSpec's own doctor (`openspec-root`,
-  `openspec-doctor`, `openspec-stderr` and `openspec-<status>-<code>`). A file
-  it could not read is left out of the `stale-harness`, `mixed-versions` and
-  `dangling-ref` checks. A directory its walks cannot list, at a scan root or
-  below one, is one finding for that directory, and a scan root that is a
-  regular file holds nothing. A skill behind a directory nothing may search (a
-  project skill's folder, or one under the home skills directory) is told as
-  that directory, never as a missing file, a dangling reference to it, or a
-  workflow `update` would install. A file whose text depends on whether that
-  workflow is installed is never reported out of date because of it, but what
-  does not depend on it is still reported: such a file that is missing, that you
-  edited, or that matches none of the texts it could have is reported as it
-  would be without the hidden directory (`schema-missing`, or `drift`). Every
-  other finding is the one it would be without the hidden directory.
+  `openspec-global-profile` one), before the findings folded from OpenSpec's own
+  doctor (`openspec-root`, `openspec-doctor`, `openspec-stderr` and
+  `openspec-<status>-<code>`). A file it could not read is left out of the
+  `stale-harness`, `mixed-versions` and `dangling-ref` checks. A directory its
+  walks cannot list, at a scan root or below one, is one finding for that
+  directory, and a scan root that is a regular file holds nothing. A skill
+  behind a directory nothing may search (a project skill's folder, or one under
+  the home skills directory) is told as that directory, never as a missing file,
+  a dangling reference to it, or a workflow `update` would install. A file whose
+  text depends on whether that workflow is installed is never reported out of
+  date because of it, but what does not depend on it is still reported: such a
+  file that is missing, that you edited, or that matches none of the texts it
+  could have is reported as it would be without the hidden directory
+  (`schema-missing`, or `drift`). Every other finding is the one it would be
+  without the hidden directory.
 - **What cospec cannot see changes nothing it can see.** A file behind a
   directory nothing may search cannot be told from a missing one, so cospec
   treats it as neither: it never writes, creates, rewrites or removes anything

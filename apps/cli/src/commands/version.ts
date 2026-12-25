@@ -11,9 +11,8 @@
 // the npm caches and mise are matched by path, Nix by the binary's real path, and
 // `standalone` is only the fallback.
 //
-// The wrapped OpenSpec is described without spawning it (the package's own
-// `package.json`, or the embedded pin), so the report never extracts the
-// embedded bundle — the same read-only resolution `cospec doctor` uses.
+// The wrapped OpenSpec is a constant, the copy cospec embeds at the pin, so the
+// report neither spawns it nor extracts it.
 //
 // `--check` makes one GET to the npm registry (`COSPEC_REGISTRY_URL` overrides
 // the whole URL, so tests answer from a local fixture), with a 3 s budget. It
@@ -21,19 +20,13 @@
 // answer is `offline`, and `COSPEC_NO_UPDATE_CHECK=1` or `OPENSPEC_NO_UPDATE_CHECK=1` (or a
 // registry override that is neither https nor http to this machine) is `disabled`.
 
-import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 import pkg from '../../package.json'
 import type { CommandContext } from '../cli.ts'
 import { hasFlag } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
-import {
-  OPENSPEC_VERSION_RANGE,
-  PINNED_OPENSPEC_VERSION,
-  resolveOpenspec,
-  satisfiesOpenspecRange,
-} from '../core/openspec.ts'
+import { PINNED_OPENSPEC_VERSION } from '../core/openspec.ts'
 import { optOut } from '../core/opt-out.ts'
 import { realPathByName } from '../core/real-path.ts'
 
@@ -183,61 +176,20 @@ export function upgradeAdvice(type: InstallType): string | null {
   return type === 'nix' ? NIX_UPDATE_ADVICE : null
 }
 
-/** The wrapped OpenSpec as cospec resolves it, without spawning it. */
+/** The embedded OpenSpec, the only copy cospec runs. */
 export interface WrappedOpenspecInfo {
   version: string
-  /** `package`: a copy resolved from node_modules; `embedded`: the bundle inside cospec. */
-  source: 'package' | 'embedded'
-  inRange: boolean
+  source: 'embedded'
+  inRange: true
+  /** The one version cospec runs, as a semver range. */
   range: string
-  /** Set only when `inRange` is false: what to do about it. */
-  remedy?: string
 }
 
-export function wrappedOpenspecInfo(): WrappedOpenspecInfo {
-  const resolved = resolveOpenspec()
-  let version = PINNED_OPENSPEC_VERSION
-  let source: WrappedOpenspecInfo['source'] = 'embedded'
-  if (resolved.source === 'project') {
-    source = 'package'
-    version = readPackageVersion(resolved.packageDir) ?? 'unknown'
-  }
-  return describeWrapped(version, source)
-}
-
-/** The `openspec` facts for a resolved `version` (pure). */
-export function describeWrapped(
-  version: string,
-  source: WrappedOpenspecInfo['source'],
-): WrappedOpenspecInfo {
-  const inRange = satisfiesOpenspecRange(version)
-  return {
-    version,
-    source,
-    inRange,
-    range: OPENSPEC_VERSION_RANGE,
-    ...(inRange
-      ? {}
-      : {
-          remedy:
-            `the wrapped OpenSpec ${version} is outside ${OPENSPEC_VERSION_RANGE}, so cospec ` +
-            `refuses to run it: install a version in range (npm i -D @fission-ai/openspec@${PINNED_OPENSPEC_VERSION}) ` +
-            `or remove the project's copy so cospec runs its embedded ${PINNED_OPENSPEC_VERSION}`,
-        }),
-  }
-}
-
-function readPackageVersion(packageDir: string): string | undefined {
-  try {
-    const raw = readFileSync(join(packageDir, 'package.json'), 'utf8')
-    const version = (JSON.parse(raw) as { version?: unknown }).version
-    return typeof version === 'string' ? version : undefined
-  } catch (error) {
-    // A copy whose manifest cannot be read is reported as an unknown version (never in range).
-    if ((error as NodeJS.ErrnoException).code !== undefined || error instanceof SyntaxError)
-      return undefined
-    throw error
-  }
+export const WRAPPED_OPENSPEC: WrappedOpenspecInfo = {
+  version: PINNED_OPENSPEC_VERSION,
+  source: 'embedded',
+  inRange: true,
+  range: PINNED_OPENSPEC_VERSION,
 }
 
 // --- the update check ------------------------------------------------------------
@@ -366,11 +318,7 @@ export function buildDocument(
 /** The text report, upstream's lines spelled for cospec, plus the wrapped binary. */
 export function renderText(doc: VersionDocument): string {
   const lines = [`cospec ${doc.version} (${doc.install.type})`]
-  const range = doc.openspec.inRange ? 'in range' : 'OUT OF RANGE'
-  lines.push(
-    `OpenSpec ${doc.openspec.version} (${doc.openspec.source}, ${range} ${doc.openspec.range})`,
-  )
-  if (doc.openspec.remedy !== undefined) lines.push(`  ${doc.openspec.remedy}`)
+  lines.push(`OpenSpec ${doc.openspec.version} (${doc.openspec.source})`)
   const update = doc.update
   if (update !== undefined) {
     if (update.status === 'available') {
@@ -387,7 +335,7 @@ export function renderText(doc: VersionDocument): string {
 export async function run(ctx: CommandContext): Promise<number> {
   const check = hasFlag(ctx.parsed!, '--check')
   const update = check ? await checkForUpdate(pkg.version) : undefined
-  const doc = buildDocument(pkg.version, reportedInstall(), wrappedOpenspecInfo(), update)
+  const doc = buildDocument(pkg.version, reportedInstall(), WRAPPED_OPENSPEC, update)
   process.stdout.write(ctx.flags.json ? `${JSON.stringify(doc, null, 2)}\n` : renderText(doc))
   return EXIT.success
 }

@@ -32,7 +32,7 @@ import {
   suggestStoreFromGitRemote,
   toKebabCase,
 } from '../../../src/core/git-origin.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 // The pinned binary's own helpers, read from its dist.
 const upstreamGit = (await import(join(openspecPackageDir(), 'dist/core/store/git.js'))) as {

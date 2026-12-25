@@ -10,11 +10,10 @@
 //     not present in the modified block … Aborted. No files were changed.`,
 //     exit 1, change unmoved, living spec untouched.
 //
-// cospec's own gate stays, and is still load-bearing for two reasons:
-//   1. cospec accepts openspec `>=1.0.0 <2.0.0`, and on 1.0.0–1.7.x the binary
-//      really does merge a thinned delta at exit 0. cospec's gate is the only
-//      defence there — that is what the first test below pins, by asserting the
-//      gate refuses BEFORE any delegation happens.
+// cospec's own gate stays, for two reasons:
+//   1. It does not lean on the binary's check: releases before 1.8.0 merged a
+//      thinned delta at exit 0, and the first test below pins that the gate
+//      refuses BEFORE any delegation happens.
 //   2. It refuses with cospec's own message and rule id, before the change is
 //      touched, instead of surfacing the wrapped binary's wording mid-archive.
 //
@@ -164,8 +163,7 @@ describe('archive/scenario-preservation vs the pinned openspec binary (re-probed
     const res = await cospec(['archive', 'thin-widget'], { cwd: root })
     expect(res.exitCode).not.toBe(0)
     // cospec's OWN gate, on stderr, naming its own rule — reached before the
-    // wrapped binary is spawned, which is what makes it a defence on the
-    // 1.0.0–1.7.x runtimes inside cospec's accepted range.
+    // wrapped binary is spawned, so it does not depend on what the binary checks.
     expect(res.stderr).toContain('scenario-preservation gate refused')
     expect(res.stderr).toContain('widgets: "Widget rendering" 2 -> 1 scenario(s)')
     expect(existsSync(join(root, 'openspec/changes/thin-widget'))).toBe(true)
@@ -209,10 +207,9 @@ describe('archive/scenario-preservation vs the pinned openspec binary (re-probed
 
 // Name identity: the gap the count-only gate left open. A MODIFIED block can
 // keep the living scenario COUNT and still delete a scenario, by replacing one
-// name with another. openspec 1.8.0+ catches it (it has always compared names);
-// on 1.0.0-1.7.x, inside cospec's accepted range, nothing did, and the scenario
-// was merged away at exit 0. cospec now refuses it at its own gate, before the
-// binary is spawned, and names the scenario that would have been lost.
+// name with another. openspec 1.8.0+ catches it by comparing names; releases
+// before that merged the scenario away at exit 0. cospec refuses it at its own
+// gate, before the binary is spawned, and names the scenario that would be lost.
 
 /** Same requirement, same scenario COUNT — one scenario renamed. */
 const NAME_SWAP_DELTA = `## MODIFIED Requirements
@@ -273,8 +270,7 @@ describe('scenario NAME identity vs the pinned openspec binary', () => {
     buildWith(root, 'swap-widget', NAME_SWAP_DELTA)
     const res = await cospec(['archive', 'swap-widget'], { cwd: root })
     expect(res.exitCode).not.toBe(0)
-    // cospec's OWN gate, on stderr, before the binary is spawned — the defence
-    // that matters on the 1.0.0-1.7.x runtimes inside cospec's accepted range.
+    // cospec's OWN gate, on stderr, before the binary is spawned.
     expect(res.stderr).toContain('scenario-preservation gate refused')
     expect(res.stderr).toContain(
       'widgets: "Widget rendering" 2 -> 2 scenario(s); missing: "Render an empty widget"',

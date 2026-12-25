@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { detectShell } from '../../src/commands/completion.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import {
   CMD_EXE,
   CMD_EXE_FROM_POWERSHELL,

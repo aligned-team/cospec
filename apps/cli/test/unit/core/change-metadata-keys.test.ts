@@ -20,8 +20,8 @@ import {
   withCospecMetadataWarning,
 } from '../../../src/core/change-metadata.ts'
 import { readOpenspecYaml } from '../../../src/core/change.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import { openspecYamlIssues, unknownMetadataKeyIssues } from '../../../src/core/rules/meta.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 interface UpstreamMetadata {
   CHANGE_METADATA_KNOWN_KEYS: readonly string[]

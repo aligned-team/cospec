@@ -6,7 +6,6 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   adapterFor,
   HARNESS_TABLE,
@@ -26,6 +25,7 @@ import {
   zeroArtifactLine,
 } from '../../../src/harness/delivery.ts'
 import { readWorkflowManifest, skillByWorkflowId } from '../../../src/harness/render.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const surface = (await import(join(openspecPackageDir(), 'dist/core/command-surface.js'))) as {
   resolveCommandSurfaceCapability: (toolId: string) => string

@@ -6,8 +6,8 @@
 //
 // Bun's `terminal` spawn option treats a zero size as "default" (80 columns), so the pty is
 // opened at a normal size and `stty` shrinks it to zero before `exec`ing cospec in the same
-// session. A preload loaded into every Bun process of the run (through `BUN_OPTIONS`) records the
-// width each one saw, so the test proves the child really ran on a zero-column terminal rather
+// session. A preload loaded into cospec's process and into every wrapped one (`WRAPPED_PRELOAD`)
+// records the width each one saw, so the test proves the child really ran on a zero-column terminal rather
 // than trusting the setup.
 
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -23,6 +23,7 @@ import {
   mkTempRepo,
   ptyAvailable,
 } from '../fixtures/support.ts'
+import { WRAPPED_PRELOAD, WRAPPED_PRELOAD_ENV } from '../fixtures/wrapped-preload.ts'
 import { authorFeat } from './support.ts'
 
 // Commands run as child processes, imported so `bun test --changed` selects this file.
@@ -78,7 +79,7 @@ describe('4.5: validate --all on a zero-column pty', () => {
       const env: Record<string, string> = {
         ...envWithoutColorForcing(),
         NO_COLOR: '1',
-        BUN_OPTIONS: `--preload ${probe}`,
+        [WRAPPED_PRELOAD_ENV]: probe,
         COSPEC_TEST_PTY_LOG: log,
       }
       // A CI runner's own `CI` would make the binary non-interactive on its own and hide the case.
@@ -94,7 +95,7 @@ describe('4.5: validate --all on a zero-column pty', () => {
           '"$1" cols 0 rows 0 && shift && exec "$@"',
           'sh',
           stty!,
-          ...entryArgv(['validate', '--all']),
+          ...entryArgv(['validate', '--all'], process.execPath, [WRAPPED_PRELOAD, probe]),
         ],
         {
           cwd: root,

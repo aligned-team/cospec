@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { parseAdvisoryDelta, parseDeltaSpec } from '../../../src/core/deltas.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   DELTAS_DELEGATED_TWINS,
   deltasRules,
   skipSpecsConflictIssues,
   unreadDeltaFileIssues,
 } from '../../../src/core/rules/deltas.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 import { makeChange, rules } from './helpers.ts'
 
 function delta(path: string, capability: string, text: string) {

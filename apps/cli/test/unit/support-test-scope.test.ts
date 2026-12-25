@@ -108,12 +108,16 @@ describe('what a change selects', () => {
     // A root config file `cospec update` reads selects the test that runs it over the repository.
     ['CLAUDE.md', 'integration', { tests: ['test/integration/generate-self-home.test.ts'] }],
     ['CLAUDE.md', 'unit', { tests: [] }],
-    // The launcher is run from the tarball, never imported.
+    // The launcher is run, from the tarball or a copy of the layout, never imported.
     [
       'apps/cli/bin/cospec.js',
       'integration',
       {
-        tests: ['test/integration/pack-standalone.test.ts', 'test/integration/pack.test.ts'],
+        tests: [
+          'test/integration/embedded-openspec-only.test.ts',
+          'test/integration/pack-standalone.test.ts',
+          'test/integration/pack.test.ts',
+        ],
       },
     ],
     // Canon is in the graph (canon/embedded.ts imports every file), and read by some tests too.

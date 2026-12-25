@@ -1,7 +1,7 @@
-// The two flags every Bun runtime cospec starts receives, and the empty bunfig one of them names
-// (core/bun-isolation.ts): Bun reads `.env` files and `bunfig.toml` from the working directory
-// before the entry's first line, and `--no-env-file` plus `--config=<an empty file>` are its
-// documented switches for both.
+// The flags every Bun runtime cospec starts receives, and the empty bunfig and tsconfig two of
+// them name (core/bun-isolation.ts): Bun reads `.env` files, `bunfig.toml` and `tsconfig.json`
+// from the working directory before the entry's first line, and installs an unresolved import from
+// the registry its `.npmrc` names. Each flag is its documented switch for one of those.
 
 import { describe, expect, test } from 'bun:test'
 import {
@@ -14,12 +14,14 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import {
   bunIsolationFlags,
   EMPTY_BUNFIG_SOURCE,
+  EMPTY_TSCONFIG_SOURCE,
   emptyBunfig,
+  emptyTsconfig,
   writeEmptyBunfigInto,
 } from '../../../src/core/bun-isolation.ts'
 import { startHostileRegistry } from '../../fixtures/hostile-registry.ts'
@@ -54,10 +56,18 @@ describe('writeEmptyBunfigInto', () => {
 })
 
 describe('bunIsolationFlags', () => {
-  test('are --no-env-file, --config naming the empty bunfig, and --no-install, in that order', () => {
+  test('are the four flags, naming the empty bunfig and the empty tsconfig, in that order', () => {
     const flags = bunIsolationFlags()
-    expect(flags).toEqual(['--no-env-file', `--config=${emptyBunfig()}`, '--no-install'])
+    expect(flags).toEqual([
+      '--no-env-file',
+      `--config=${emptyBunfig()}`,
+      '--no-install',
+      `--tsconfig-override=${emptyTsconfig()}`,
+    ])
     expect(readFileSync(emptyBunfig(), 'utf8')).toBe(EMPTY_BUNFIG_SOURCE)
+    expect(readFileSync(emptyTsconfig(), 'utf8')).toBe(EMPTY_TSCONFIG_SOURCE)
+    expect(JSON.parse(EMPTY_TSCONFIG_SOURCE)).toEqual({})
+    expect(basename(emptyTsconfig())).toMatch(/^empty-tsconfig-[0-9a-f]{16}\.json$/)
   })
 
   // A cache directory cospec cannot write (`chmod 555`) must not stop a wrapped call: the file
@@ -188,4 +198,41 @@ describe('what the flags stop Bun installing for the working directory', () => {
     expect(res.ran).toBe('')
     expect(res.stdout).toBe('false')
   }, 30_000)
+})
+
+describe('the flags and the tsconfig.json or jsconfig.json of the working directory', () => {
+  // Each row runs one script with and without `--tsconfig-override`.
+  function project(config: string, at: 'the directory' | 'a parent'): string[] {
+    const root = mkdtempSync(join(tmpdir(), 'cospec-tsconfig-'))
+    const dir = join(root, 'project')
+    mkdirSync(dir)
+    writeFileSync(join(root, 'given.js'), "console.log('given')\n")
+    writeFileSync(join(root, 'other.js'), "console.log('other')\n")
+    const to = at === 'the directory' ? '../other.js' : './other.js'
+    writeFileSync(
+      join(at === 'the directory' ? dir : root, config),
+      JSON.stringify({ compilerOptions: { paths: { '*': [to] } } }),
+    )
+    return [dir, join(root, 'given.js')]
+  }
+
+  function run(flags: readonly string[], [dir, script]: string[]): string {
+    const res = Bun.spawnSync([process.execPath, ...flags, script!], { cwd: dir! })
+    expect(res.exitCode, new TextDecoder().decode(res.stderr)).toBe(0)
+    return new TextDecoder().decode(res.stdout).trim()
+  }
+
+  const rows = [
+    ['tsconfig.json', 'the directory'],
+    ['tsconfig.json', 'a parent'],
+    ['jsconfig.json', 'the directory'],
+    ['jsconfig.json', 'a parent'],
+  ] as const
+
+  test.each(rows)('with the flags Bun reads no %s in %s', (file, at) => {
+    const made = project(file, at)
+    const without = bunIsolationFlags().filter((flag) => !flag.startsWith('--tsconfig-override='))
+    expect(run(without, made)).toBe('other')
+    expect(run(bunIsolationFlags(), made)).toBe('given')
+  })
 })

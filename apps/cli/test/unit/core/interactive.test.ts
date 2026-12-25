@@ -6,7 +6,8 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { canRedraw, noRedrawEnv } from '../../../src/core/interactive.ts'
-import { buildWrappedSpawnEnv, openspecPackageDir } from '../../../src/core/openspec.ts'
+import { buildWrappedSpawnEnv } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const upstream = (await import(join(openspecPackageDir(), 'dist/utils/interactive.js'))) as {
   canRenderSpinner: (stream: { isTTY?: boolean; columns?: number }) => boolean

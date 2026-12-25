@@ -47,9 +47,8 @@ Works with Node, Deno, and Bun — the launcher execs the prebuilt binary for yo
 platform. The Node requirement for npm installs, and the installs that need no
 Node, are in the
 [installation guide](https://cospec.aligned.team/guide/installation#package-managers).
-With a project install, wrapped commands use your project's `node_modules`
-`@fission-ai/openspec` (any `>=1.0.0 <2.0.0`) as before; the embedded copy is
-the fallback when none is installed:
+Every install runs the OpenSpec cospec ships, at one version. A project's own
+OpenSpec is ignored, and an npm install brings no `openspec` command.
 
 ```sh
 npm  i -D @aligned-team/cospec && npx cospec init
@@ -99,13 +98,13 @@ a `## Surfaces` flag in the proposal soft-nudges it into the `apply` gate. Full
 matrix and per-type rationale: [docs/schemas.md](docs/schemas.md).
 
 cospec is an opinionated implementation of OpenSpec, functionally a drop-in
-replacement with compatibility upheld: it wraps the real, version-pinned binary
-(resolved by path, spawned, never `$PATH`) and adds typed schemas, real change
-validation with stable rule IDs, a deterministic `apply` gate, a
-filesystem-verified `archive`, a machine-parsed `verification` evidence ledger
-enforced by hard archive gates, `## Surfaces` proposal flags that soft-trigger
-verification and design sections, versioned schemas with `schemaVersion`
-grandfathering, and a blocking-changes ledger with auto-sync.
+replacement with compatibility upheld: it wraps the real, version-pinned
+OpenSpec CLI (the copy it ships, spawned, never one off `$PATH`) and adds typed
+schemas, real change validation with stable rule IDs, a deterministic `apply`
+gate, a filesystem-verified `archive`, a machine-parsed `verification` evidence
+ledger enforced by hard archive gates, `## Surfaces` proposal flags that
+soft-trigger verification and design sections, versioned schemas with
+`schemaVersion` grandfathering, and a blocking-changes ledger with auto-sync.
 
 ---
 
@@ -207,9 +206,8 @@ Details and a per-harness smoke checklist:
 
 ## How it relates to OpenSpec
 
-cospec pins `@fission-ai/openspec` `1.17.0` for its own dev/CI and accepts any
-`>=1.0.0 <2.0.0` at runtime (the range is asserted at startup; the pin is the
-build the contract suite is probed against) and adds, on top of it:
+cospec ships `@fission-ai/openspec` `1.17.0` and runs no other copy (its
+contract suite compares cospec with that build) and adds, on top of it:
 
 - **Typed schemas** — eleven schemas, one per conventional-commit type, with a
   required/optional/forbidden artifact matrix instead of one generic workflow.

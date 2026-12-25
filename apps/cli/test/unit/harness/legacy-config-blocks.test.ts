@@ -14,7 +14,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import { stripReleasedBlock } from '../../../src/harness/leftover-remove.ts'
 import {
   findLegacyConfigBlocks,
@@ -24,6 +23,7 @@ import {
   removeMarkerBlock,
 } from '../../../src/harness/legacy-config-blocks.ts'
 import { scanReads } from '../../../src/harness/scan-walk.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 import { releasedBlock } from '../../fixtures/released-leftovers.ts'
 
 const DIST = join(openspecPackageDir(), 'dist')

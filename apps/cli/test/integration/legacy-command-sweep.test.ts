@@ -7,10 +7,10 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { HARNESS_NAMES } from '../../src/harness/adapters.ts'
 import { isReleasedPath } from '../../src/harness/released-output.ts'
 import { newSandbox, pinnedInit, readTree } from '../contract/support/released-projects.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { corpusHomeFile, tryCorpusFile } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 

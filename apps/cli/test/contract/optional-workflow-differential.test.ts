@@ -6,8 +6,8 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import * as cospec from '../../src/harness/optional-workflow.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 
 type Module = typeof cospec
 

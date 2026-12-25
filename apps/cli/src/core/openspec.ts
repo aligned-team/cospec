@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { isBrokenPipe } from './broken-pipe.ts'
 import { bunIsolationFlags } from './bun-isolation.ts'
@@ -11,57 +11,11 @@ import { readdirPreload } from './readdir-preload.ts'
 import { respellRemedies } from './remedies.ts'
 
 /**
- * The exact `@fission-ai/openspec` version this repo pins for dev/CI (the
- * `package.json` dependency and the `mise.toml` tool). The contract suite runs
- * against exactly this build; the version tripwire holds it equal to the pin.
+ * The only `@fission-ai/openspec` version cospec runs, equal to the devDependency and the
+ * `mise.toml` tool. `mise run vendor:openspec` bundles that build, the contract suite runs
+ * against it, and the version tripwire holds them equal.
  */
 export const PINNED_OPENSPEC_VERSION = '1.17.0'
-
-/** Inclusive floor of the accepted runtime range. */
-export const OPENSPEC_VERSION_FLOOR = '1.0.0'
-/** Exclusive ceiling of the accepted runtime range (next major). */
-export const OPENSPEC_VERSION_CEILING = '2.0.0'
-/**
- * The semver range cospec accepts at runtime. Every release probed from the
- * floor through the current pin is contract-verified to leave the wrapped
- * surface (exit codes, JSON shapes, archive quirks) that cospec reads
- * unchanged; the ceiling stops at the next major, where breaking changes are
- * allowed. A version outside this range is refused before any wrapped call
- * (DESIGN §1) unless drift is explicitly overridden.
- */
-export const OPENSPEC_VERSION_RANGE = `>=${OPENSPEC_VERSION_FLOOR} <${OPENSPEC_VERSION_CEILING}`
-
-type SemverCore = [number, number, number]
-
-/** Parse the `x.y.z` core of a semver string, ignoring any pre-release/build. */
-function parseSemver(raw: string): SemverCore | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(raw.trim())
-  if (match === null) return null
-  return [Number(match[1]), Number(match[2]), Number(match[3])]
-}
-
-function compareSemver(a: SemverCore, b: SemverCore): number {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
-}
-
-function parseSemverOrThrow(raw: string): SemverCore {
-  const parsed = parseSemver(raw)
-  if (parsed === null) throw new Error(`unparseable semver constant: ${raw}`)
-  return parsed
-}
-
-/**
- * True when `version` satisfies the accepted range `>=FLOOR <CEILING`. An
- * unparseable version is never in range (fail closed).
- */
-export function satisfiesOpenspecRange(version: string): boolean {
-  const parsed = parseSemver(version)
-  if (parsed === null) return false
-  return (
-    compareSemver(parsed, parseSemverOrThrow(OPENSPEC_VERSION_FLOOR)) >= 0 &&
-    compareSemver(parsed, parseSemverOrThrow(OPENSPEC_VERSION_CEILING)) < 0
-  )
-}
 
 export interface OpenspecResult {
   stdout: string
@@ -137,77 +91,6 @@ export class OpenspecTextFailure extends OpenspecCallError {
   }
 }
 
-let cachedPackageDir: string | undefined
-
-/**
- * Directory of the bundled `@fission-ai/openspec` package, resolved by path (not
- * `$PATH`). Also the source of its `schemas/` for legacy-schema resolution.
- *
- * Resolution bases, in order: this module's dir (dev/from-source — inside a
- * compiled binary this is a $bunfs path with no node_modules, so it misses),
- * then the running executable's dir (the installed platform package sits in
- * the consumer's node_modules next to the main package's `@fission-ai/openspec`
- * dependency), then the invocation cwd (a consumer project that installed
- * openspec directly). Fails with an actionable error, never a raw resolve
- * throw.
- */
-export function openspecPackageDir(): string {
-  if (cachedPackageDir !== undefined) return cachedPackageDir
-  const bases = [import.meta.dir, dirname(process.execPath), process.cwd()]
-  for (const base of bases) {
-    try {
-      cachedPackageDir = dirname(Bun.resolveSync('@fission-ai/openspec/package.json', base))
-      return cachedPackageDir
-    } catch {
-      // try the next base
-    }
-  }
-  throw new Error(
-    'could not find the @fission-ai/openspec package from the executable or the current ' +
-      'directory. It installs automatically as a dependency of @aligned-team/cospec; for a ' +
-      'standalone (mise/GitHub-release) install, add it to the project: ' +
-      'npm i -D @fission-ai/openspec@' +
-      PINNED_OPENSPEC_VERSION,
-  )
-}
-
-/** Where a wrapped call resolves openspec from. */
-export type OpenspecResolution =
-  | { source: 'project'; packageDir: string }
-  | { source: 'embedded'; version: string }
-
-/**
- * The resolution a wrapped call would use, in order:
- *   1. the project's own `node_modules` copy (dev, and any consumer that
- *      installs openspec) — resolved by path via `openspecPackageDir()`. Its
- *      version is still asserted against the accepted range by `assertOpenspecVersion`.
- *   2. the embedded bundle. This is what makes a standalone (mise /
- *      GitHub-release) install self-contained: no node_modules, no bun, no npm.
- *      The embedded copy is by construction the pin, so it satisfies the
- *      version assertion.
- * Never extracts the bundle — shared with `cospec doctor`, whose report must
- * stay read-only and must name the same source a spawn would use.
- */
-export function resolveOpenspec(): OpenspecResolution {
-  try {
-    return { source: 'project', packageDir: openspecPackageDir() }
-  } catch {
-    return { source: 'embedded', version: PINNED_OPENSPEC_VERSION }
-  }
-}
-
-/**
- * Path to the wrapped openspec bin for the resolved source; the embedded
- * bundle is extracted under the extraction root (`extraction-root.ts`) and run
- * via the compiled binary's own bun runtime.
- */
-export function openspecBin(): string {
-  const resolved = resolveOpenspec()
-  return resolved.source === 'project'
-    ? join(resolved.packageDir, 'bin', 'openspec.js')
-    : extractEmbeddedOpenspec(resolved.version)
-}
-
 /**
  * Environment overrides forced onto EVERY wrapped openspec spawn. Exported so
  * the discipline is testable rather than buried in the spawn call.
@@ -219,15 +102,15 @@ export function openspecBin(): string {
  *   on stderr — which `runPassthrough` relays verbatim to a real user running
  *   e.g. `cospec config get` from a shell with `FORCE_COLOR` exported, and
  *   which also corrupts every parsed-stderr expectation in the test suites.
- *   `spawnRaw` strips these keys from the inherited env before applying
- *   `WRAPPED_ENV` so the child never sees a conflicting color signal.
+ *   `buildWrappedSpawnEnv` strips these keys from the inherited env before
+ *   applying `WRAPPED_ENV` so the child never sees a conflicting color signal.
  * - `NO_COLOR` / `BUN_BE_BUN`: deterministic, parseable output, and the child
  *   behaves as the bun runtime even under a compiled standalone binary.
  * - `OPENSPEC_TELEMETRY=0`: openspec prints a first-run "collects anonymous
  *   usage stats" notice to STDOUT (not stderr) on a HOME with no prior
  *   acknowledgment, which corrupts every `--json` read (status, list, apply
- *   instructions). A standalone/embedded user is always first-run, so this is
- *   load-bearing for the self-contained binary — and cospec wraps the tool
+ *   instructions). Someone who only ever ran cospec is always first-run, so
+ *   this is load-bearing — and cospec wraps the tool
  *   deterministically, so it opts the wrapped calls out of telemetry too. It is
  *   ALSO what disables openspec's own update check: that check is wired into
  *   openspec's CLI entry, so it runs on every command rather than just
@@ -238,8 +121,7 @@ export function openspecBin(): string {
  *   notice — "Tip: Run 'openspec completion install' for shell completions" —
  *   on stderr, behind its own env gate rather than the telemetry one.
  *   `runPassthrough` relays wrapped stderr verbatim, and cospec users must
- *   never be told to run a bare `openspec` command. Honoured only >=1.10.0; an
- *   unrecognised env var is inert on older runtimes in the accepted range.
+ *   never be told to run a bare `openspec` command.
  */
 export const WRAPPED_ENV: Readonly<Record<string, string>> = {
   NO_COLOR: '1',
@@ -262,15 +144,31 @@ export const COLOR_FORCING_ENV_KEYS: readonly string[] = [
 ]
 
 /**
+ * Variables no wrapped Bun receives, so nor does a program it starts (an editor, a workset tool).
+ * The rule covers what cospec starts, not cospec's own process.
+ */
+export const WITHHELD_BUN_ENV_KEYS: readonly string[] = ['BUN_OPTIONS', 'BUN_INSPECT_PRELOAD']
+
+/** `env` without `WITHHELD_BUN_ENV_KEYS`, in any case on Windows, where names have none. */
+export function withoutWithheldBunEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  const name = (key: string): string => (process.platform === 'win32' ? key.toUpperCase() : key)
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !WITHHELD_BUN_ENV_KEYS.includes(name(key))),
+  )
+}
+
+/**
  * `process.env` merged with `WRAPPED_ENV`, minus every `COLOR_FORCING_ENV_KEYS`
- * entry the parent shell may have exported. Extracted so the env-building
- * discipline is unit-testable independent of a real spawn.
+ * entry the parent shell may have exported and every `WITHHELD_BUN_ENV_KEYS` one. Extracted so
+ * the env-building discipline is unit-testable independent of a real spawn.
  */
 export function buildWrappedSpawnEnv(
   parentEnv: Readonly<Record<string, string | undefined>> = process.env,
   stdout: DrawTarget = process.stdout,
 ): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = { ...parentEnv }
+  const out = withoutWithheldBunEnv(parentEnv)
   for (const key of COLOR_FORCING_ENV_KEYS) delete out[key]
   // `CI` and `OPEN_SPEC_INTERACTIVE` ride through with the parent's env; a
   // zero-width terminal becomes `OPEN_SPEC_INTERACTIVE=0`, so no child redraws.
@@ -278,21 +176,25 @@ export function buildWrappedSpawnEnv(
 }
 
 /**
- * The argv of a piped wrapped call: the current executable as Bun, the readdir
- * preload first, an optional second preload, `bunIsolationFlags`, then the
- * binary with `--no-color` and `args`.
+ * The argv that starts the embedded OpenSpec with `args` under the current executable's Bun: the
+ * readdir preload first, an optional second preload, then `bunIsolationFlags`. Every wrapped call,
+ * piped or handed over, starts here, and nowhere else is the embedded copy resolved to be run.
  */
-export function wrappedBunArgv(args: string[], preload?: string): string[] {
+export function openspecArgv(args: readonly string[], preload?: string): string[] {
   return [
     process.execPath,
     '--preload',
     readdirPreload(),
     ...(preload === undefined ? [] : ['--preload', preload]),
     ...bunIsolationFlags(),
-    openspecBin(),
-    '--no-color',
+    extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION),
     ...args,
   ]
+}
+
+/** The argv of a piped wrapped call: `openspecArgv` with `--no-color` ahead of `args`. */
+export function wrappedBunArgv(args: string[], preload?: string): string[] {
+  return openspecArgv(['--no-color', ...args], preload)
 }
 
 /**
@@ -306,7 +208,8 @@ export function makeWrappedScratchDir(prefix: string): string {
 }
 
 /**
- * Raw spawn — no version assertion, no expectation enforcement.
+ * A spawn without expectation enforcement, for call sites (e.g. `archive`) that must inspect the
+ * raw exit code and output themselves.
  *
  * The interpreter is the CURRENT executable, not a `bun` looked up on $PATH:
  * under `bun run` that IS bun, and inside a compiled standalone binary
@@ -317,11 +220,11 @@ export function makeWrappedScratchDir(prefix: string): string {
  * The readdir preload runs first on every call, so the binary lists directories
  * in Node's order (`readdir-preload.ts`).
  *
- * Bun also reads `.env` files and `bunfig.toml` from the call's working
- * directory — the project's — which Node never does; `bunIsolationFlags` turns
- * both off, after the preloads (`bun-isolation.ts`).
+ * `bunIsolationFlags` (`bun-isolation.ts`), after the preloads, keeps Bun from
+ * reading the `.env` files, `bunfig.toml` and `tsconfig.json` of the call's working
+ * directory, the project's.
  */
-async function spawnRaw(
+export async function spawnOpenspec(
   args: string[],
   cwd: string,
   shape: SpawnShape = {},
@@ -382,83 +285,6 @@ async function forwardInput(
 }
 
 /**
- * Pure version gate (extracted for testing). Throws with the DESIGN §1 message
- * on mismatch unless drift is explicitly allowed.
- */
-export function checkVersion(actual: string, allowDrift: boolean): void {
-  if (allowDrift) return
-  const version = actual.trim()
-  if (!satisfiesOpenspecRange(version))
-    throw new Error(
-      `wrapped openspec is ${version || '<unknown>'}, expected a version satisfying ` +
-        `${OPENSPEC_VERSION_RANGE} — refusing to run (COSPEC_ALLOW_OPENSPEC_DRIFT=1 to override, ` +
-        'which makes cospec version-blind but does NOT make an out-of-range binary safe to wrap)',
-    )
-}
-
-/**
- * True only when `version` parses and is below `floor`: an unparseable
- * version (drift allowed) is never judged too old, so the wrapped call is
- * made and its own answer decides.
- */
-export function openspecBelow(version: string, floor: string): boolean {
-  const parsed = parseSemver(version)
-  return parsed !== null && compareSemver(parsed, parseSemverOrThrow(floor)) < 0
-}
-
-let versionRead: string | undefined
-
-/**
- * The version the wrapped binary's `--version` prints, read once per process (memoized) from where
- * the binary reads it: its package's own `package.json`, which cospec writes for the embedded copy.
- * Starting the binary to ask cost every command a second runtime startup.
- */
-export function wrappedOpenspecVersion(): string {
-  versionRead ??= readWrappedVersion()
-  return versionRead
-}
-
-function readWrappedVersion(): string {
-  const resolved = resolveOpenspec()
-  return resolved.source === 'embedded'
-    ? resolved.version
-    : manifestVersion(join(resolved.packageDir, 'package.json'))
-}
-
-/** The `version` of the `package.json` at `path`; empty when the file states none. */
-export function manifestVersion(path: string): string {
-  let manifest: unknown
-  try {
-    manifest = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    // The binary cannot start over a broken manifest either: its version is unknown.
-    if (error instanceof SyntaxError) return ''
-    throw error
-  }
-  const version = (manifest as { version?: unknown } | null)?.version
-  return typeof version === 'string' ? version : ''
-}
-
-/** Assert the wrapped version, which every wrapped call owes before it starts the binary. */
-export function assertOpenspecVersion(): void {
-  if (process.env.COSPEC_ALLOW_OPENSPEC_DRIFT === '1') return
-  checkVersion(wrappedOpenspecVersion(), false)
-}
-
-/**
- * Version-asserted spawn without expectation enforcement. Use for call sites
- * (e.g. `archive`) that must inspect the raw exit code and output themselves.
- */
-export async function spawnOpenspec(
-  args: string[],
-  cwd: string,
-  shape: SpawnShape = {},
-): Promise<OpenspecResult> {
-  assertOpenspecVersion()
-  return spawnRaw(args, cwd, shape)
-}
-
-/**
  * Pure expectation enforcement over exit code and stdout deny-list (extracted
  * for testing). Post-conditions are enforced separately in `runOpenspec`
  * because they may be async.
@@ -514,8 +340,8 @@ async function enforceRun(
 }
 
 /**
- * The wrapped-call front door (DESIGN §1). Asserts the version, spawns the
- * bundled binary, and enforces the declared expectations. Throws
+ * The wrapped-call front door (DESIGN §1). Spawns the embedded binary and
+ * enforces the declared expectations. Throws
  * `OpenspecCallError` on any violation. A call that asks the binary for
  * `--json` goes through `runOpenspecJson` (or `passthroughOpenspec`) instead,
  * never through here.
@@ -692,10 +518,8 @@ export async function openspecStoreList(cwd: string): Promise<StoreListJson> {
   return { stores: Array.isArray(parsed.stores) ? parsed.stores : [] }
 }
 
-// --- Typed JSON shapes for the wrapped commands (probed across the accepted
-// floor-through-pin span 1.0.0–1.13.1). Each declares only the fields cospec
-// reads; upstream emits more, and every release in the span has only added
-// fields to these payloads. ---
+// --- Typed JSON shapes for the wrapped commands. Each declares only the fields
+// cospec reads; upstream emits more. ---
 
 /**
  * Per-artifact status in `openspec status --json`. `'skipped'` was added in
@@ -712,10 +536,8 @@ export interface StatusArtifact {
 /**
  * Shape of `openspec status --change <id> --json`.
  *
- * 1.8.0 renamed `isComplete` to `isPlanningComplete` and kept `isComplete` as a
- * compatibility alias, so both are present across the whole accepted range;
- * `isComplete` is declared required and `isPlanningComplete` optional so a
- * reader is correct from the floor up.
+ * The binary prints `isPlanningComplete` and keeps its older name,
+ * `isComplete`, as an alias; `isComplete` is the one cospec requires.
  */
 export interface StatusJson {
   changeName: string
@@ -754,10 +576,9 @@ export interface ApplyTask {
 /**
  * Shape of `openspec instructions apply --change <id> --json`.
  *
- * Field names are unchanged across the accepted range, but 1.8.0 changed how
- * `progress` is counted: it now covers every checkbox line in `tasks.md`,
- * nested sub-tasks included, while `tasks[]` still lists only the entries with
- * a description. cospec's own `core/tasks.ts` counts top-level `- [ ] N.M`
+ * `progress` covers every checkbox line in `tasks.md`, nested sub-tasks
+ * included, while `tasks[]` lists only the entries with a description.
+ * cospec's own `core/tasks.ts` counts top-level `- [ ] N.M`
  * lines only, so the two can legitimately disagree on a file with nested
  * checkboxes — see the apply-command reconciliation.
  */
@@ -1087,9 +908,9 @@ export function stripSuppressedStderr(stderr: string): string {
 }
 
 /**
- * The disciplined passthrough front door (DESIGN §1, WI-1). Version-asserted
- * spawn via `runOpenspec` (which itself spawns through `spawnOpenspec`) of
- * `threadedArgv(call…)`, enforcing the declared `RunExpectation` — and, when
+ * The disciplined passthrough front door (DESIGN §1, WI-1). Spawns
+ * `threadedArgv(call…)` via `runOpenspec` (which itself spawns through
+ * `spawnOpenspec`), enforcing the declared `RunExpectation` — and, when
  * cospec threaded `--json`, the one-JSON-doc-on-failure invariant via
  * `enforcePassthroughJson`. A `--json` among the user's own `args` is theirs
  * (possibly another flag's value) and holds the call to nothing. Returns the

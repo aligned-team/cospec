@@ -26,9 +26,9 @@ import { basename, dirname, join } from 'node:path'
 
 import { computeStatus } from '../../src/commands/status.ts'
 import { COSPEC_TYPES, resolveChange } from '../../src/core/change.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { respellRemedies, respellWholeRemedy } from '../../src/core/remedies.ts'
 import { errnoShape } from '../fixtures/errno.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import {
   cleanupAll,
   cospec,

@@ -183,10 +183,10 @@ describe('generate-self runs off the real home', () => {
       )
       expect(seen.ENTRIES).toBe('0')
       // Bun's own flags keep the directory the script runs in from configuring the run (a `.env`,
-      // `bunfig.toml` or `.npmrc` there): `--no-env-file`, the repository's empty bunfig and
-      // `--no-install`.
+      // `bunfig.toml`, `.npmrc` or `tsconfig.json` there): `--no-env-file`, the repository's empty
+      // bunfig, `--no-install` and its empty tsconfig.
       expect(seen.ARGS).toBe(
-        `--no-env-file --config=${join(REPO_ROOT, 'bunfig.empty.toml')} --no-install run apps/cli/src/index.ts -- update --check`,
+        `--no-env-file --config=${join(REPO_ROOT, 'bunfig.empty.toml')} --no-install --tsconfig-override=${join(REPO_ROOT, 'tsconfig.empty.json')} run apps/cli/src/index.ts -- update --check`,
       )
       // The completion tip is off, and no oh-my-zsh root from the host reaches the run.
       expect(seen.OPENSPEC_NO_COMPLETIONS).toBe('1')

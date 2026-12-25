@@ -367,14 +367,22 @@ same checks whenever `flake.nix`, `flake.lock`, or `nix/**` change. Bump the
 
 ## Bumping the OpenSpec pin
 
-A bump of the OpenSpec pin (`PINNED_OPENSPEC_VERSION`) runs one step by hand,
-because no CI job runs it: the old-release tier of the leftover-cleanup
-differential test. It installs each listed OpenSpec release into a cache outside
-the repository and takes the `init --tools all` tree that release wrote and
-compares `cospec init --harness none --remove-opsx` with the pinned binary's
-`openspec update` over it, in every mode (untouched, CRLF, BOM, one edited file
-per class). Run it from `apps/cli`, with the release list below plus the release
-the pin is leaving if it is not listed:
+cospec runs the copy of OpenSpec committed under `apps/cli/src/vendor/`.
+`mise run vendor:openspec` builds it from the `@fission-ai/openspec`
+devDependency of `apps/cli`, so a bump changes that devDependency, the
+`mise.toml` tool and `PINNED_OPENSPEC_VERSION` (`core/openspec.ts`) together and
+then runs `mise run vendor:openspec`. Editing the manifest alone changes nothing
+cospec runs. An npm install of cospec carries no OpenSpec, so `engines.node`
+does not follow that package's Node floor. The `mise.toml` `node` pin runs the
+package in tests and must satisfy it.
+
+One step of a bump runs by hand, because no CI job runs it: the old-release tier
+of the leftover-cleanup differential test. It installs each listed OpenSpec
+release into a cache outside the repository and takes the `init --tools all`
+tree that release wrote and compares `cospec init --harness none --remove-opsx`
+with the pinned binary's `openspec update` over it, in every mode (untouched,
+CRLF, BOM, one edited file per class). Run it from `apps/cli`, with the release
+list below plus the release the pin is leaving if it is not listed:
 
 ```sh
 COSPEC_DIFFERENTIAL_RELEASES=0.12.0,0.23.0,1.0.0,1.2.0,1.5.0,1.8.0,1.11.0,1.15.0 \

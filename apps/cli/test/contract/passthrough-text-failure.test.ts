@@ -19,6 +19,7 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { respellRemedies } from '../../src/core/remedies.ts'
+import { samePackage } from '../fixtures/openspec-package.ts'
 import { cleanupAll, cospec, mkTempRepo, type SpawnResult } from '../fixtures/support.ts'
 import { oracle, oracleEnv, type OracleRun, scaffoldOracleRoot } from './support/upstream-oracle.ts'
 
@@ -129,7 +130,7 @@ describe('schema which --json relays the binary text answer (ledger 1.1, 1.2)', 
     const { up, co } = await differential(['schema', 'which', '--all', '--json'], root)
     expect(up.exitCode).toBe(0)
     expect(co.exitCode, detail(co)).toBe(0)
-    expect(JSON.parse(co.stdout)).toEqual(JSON.parse(up.stdout))
+    expect(JSON.parse(samePackage(co.stdout))).toEqual(JSON.parse(samePackage(up.stdout)))
     expect(co.stderr).toBe(up.stderr)
   }, 30_000)
 })

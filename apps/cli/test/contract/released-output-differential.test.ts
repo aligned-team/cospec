@@ -18,9 +18,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { removeMarkerBlock as cospecRemoveMarkerBlock } from '../../src/harness/legacy-config-blocks.ts'
 import { replaceFirstNewline } from '../fixtures/first-newline.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { cleanupAll } from '../fixtures/support.ts'
 import {
   readCorpus,

@@ -6,8 +6,8 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { adapterFor, commandPath, HARNESS_NAMES } from '../../src/harness/adapters.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 
 const DIST = join(openspecPackageDir(), 'dist')
 

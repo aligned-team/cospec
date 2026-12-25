@@ -2,10 +2,10 @@ import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'no
 import { basename, join, resolve } from 'node:path'
 
 import {
-  hasPackageSchema,
   LEGACY_SCHEMA_VERSION_KEY,
   loadSchema,
   type MetadataReadOptions,
+  packageSchema,
   parseMetadataYaml,
   SCHEMA_VERSION_KEY,
   trackedTasksGenerates,
@@ -310,7 +310,7 @@ export function resolveSchema(cwd: string, name: string): SchemaResolution {
   const userSchema = join(userSchemasDir(), name, 'schema.yaml')
   if (existsSync(userSchema)) return { name, kind: 'legacy', isCospecType: false, source: 'user' }
 
-  if (hasPackageSchema(name))
+  if (packageSchema(name) !== undefined)
     return { name, kind: 'legacy', isCospecType: false, source: 'package' }
 
   return { name, kind: 'unknown', isCospecType: false }

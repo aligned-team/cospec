@@ -4,8 +4,8 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import { HARNESS_TABLE, type HarnessAdapter } from '../../../src/harness/adapters.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 type UpstreamEntry =
   | { type: 'directory'; path: string; managedFileNames: string[] }

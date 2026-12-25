@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { parseDeltaSpec } from '../../../src/core/deltas.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   describeUnaccountedContent,
   findRequirementSplits,
   rebuildSpec,
   validateRebuiltSpec,
 } from '../../../src/core/rebuilt-spec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const LIVING = `# X Specification
 

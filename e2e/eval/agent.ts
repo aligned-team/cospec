@@ -228,13 +228,14 @@ export function makeRunCommandTool(sandbox: string, repoRoot: string): AgentTool
       }
       let spawnArgv: string[]
       if (cmd === 'cospec') {
-        // Bun's own flags keep the sandbox's `.env`, `bunfig.toml` and `.npmrc` from configuring
-        // the run.
+        // Bun's own flags keep the sandbox's `.env`, `bunfig.toml`, `.npmrc` and `tsconfig.json`
+        // from configuring the run.
         spawnArgv = [
           'bun',
           '--no-env-file',
           `--config=${join(repoRoot, 'bunfig.empty.toml')}`,
           '--no-install',
+          `--tsconfig-override=${join(repoRoot, 'tsconfig.empty.json')}`,
           'run',
           join(repoRoot, 'apps/cli/src/index.ts'),
           '--',

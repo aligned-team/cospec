@@ -7,9 +7,9 @@ import { join } from 'node:path'
 
 import { parse } from 'yaml'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import { readWorkflowManifest } from '../../../src/harness/render.ts'
 import { isProfile, profileWorkflows } from '../../../src/harness/workflow-set.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const { getProfileWorkflows, ALL_WORKFLOWS } = (await import(
   join(openspecPackageDir(), 'dist/core/profiles.js')

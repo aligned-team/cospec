@@ -17,7 +17,7 @@ import type { CommandContext } from '../../src/cli.ts'
 import * as configModule from '../../src/commands/config.ts'
 import * as doctorModule from '../../src/commands/doctor.ts'
 import * as worksetModule from '../../src/commands/workset.ts'
-import { localRoot, OpenspecCallError } from '../../src/core/openspec.ts'
+import { localRoot, OpenspecCallError, WITHHELD_BUN_ENV_KEYS } from '../../src/core/openspec.ts'
 import * as remediesModule from '../../src/core/remedies.ts'
 import { REMEDIES } from '../../src/core/remedies.ts'
 import { notRelayed } from '../contract/support/remedy-sources.ts'
@@ -72,7 +72,7 @@ interface Spawned {
   }[]
   /** Every spawn whose first `--preload` is not the readdir preload, whole. */
   withoutReaddirPreload: string[][]
-  /** Every spawn that lacks `--no-env-file`, `--config=<bunfig>` and `--no-install` after its preloads, whole. */
+  /** Every spawn that lacks one of `bunIsolationFlags` after its preloads, whole. */
   withoutIsolationFlags: string[][]
   stdout: string
   stderr: string
@@ -81,8 +81,8 @@ interface Spawned {
 /**
  * A spawn's `--preload <file>` pairs ahead of the bin path: whether the first is the readdir
  * preload, the one after it (a handover preload), whether the runtime flags that keep the working
- * directory's `.env` files and `bunfig.toml` from configuring Bun follow them, and the argv from
- * the bin path on.
+ * directory's `.env` files, `bunfig.toml` and `tsconfig.json` from configuring Bun follow them,
+ * and the argv from the bin path on.
  */
 function splitPreload(cmd: string[]): {
   readdirFirst: boolean
@@ -97,7 +97,7 @@ function splitPreload(cmd: string[]): {
     at += 2
   }
   const isolated = isolationFlagsAt(cmd, at)
-  if (isolated) at += 3
+  if (isolated) at += 4
   const readdirFirst = basename(preloads[0] ?? '').startsWith('readdir-preload-')
   return {
     readdirFirst,
@@ -107,10 +107,7 @@ function splitPreload(cmd: string[]): {
   }
 }
 
-/**
- * Runs `fn` with `Bun.spawn` answered by `answer` (the version probe answered
- * with the pin) and process output captured.
- */
+/** Runs `fn` with `Bun.spawn` answered by `answer` and process output captured. */
 async function stubbed<T>(
   answer: (argv: string[]) => Answer | Error,
   fn: () => Promise<T>,
@@ -170,10 +167,10 @@ async function stubbed<T>(
       spawned.withoutReaddirPreload,
       'a wrapped spawn without the readdir preload first',
     ).toEqual([])
-    // And none lets the project's `.env` files or `bunfig.toml` configure the Bun it runs in.
+    // And none lets the project's files configure the Bun it runs in.
     expect(
       spawned.withoutIsolationFlags,
-      'a wrapped spawn without --no-env-file, --config and --no-install after its preloads',
+      'a wrapped spawn without the isolation flags after its preloads',
     ).toEqual([])
   }
 }
@@ -742,6 +739,38 @@ describe('workset open: the handover environment', () => {
     expect(env.OPENSPEC_NO_COMPLETIONS).toBe('1')
     expect(env.OPENSPEC_TELEMETRY).toBe('0')
     expect(env.BUN_BE_BUN).toBe('1')
+  })
+
+  test('carries neither BUN_OPTIONS nor BUN_INSPECT_PRELOAD to workset open or a config handover', async () => {
+    const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
+    const handover = exported<RunHandover>(configModule, 'runHandover')
+    const member = mkdtempSync(join(tmpdir(), 'cospec-member-'))
+    const list = {
+      worksets: [{ name: 'w1', members: [{ name: 'm', path: member }] }],
+      status: [],
+    }
+    const edit = configModule.planConfigCall(['edit'], { json: false })
+    if (edit.kind !== 'handover') throw new Error('config edit did not plan as a handover')
+    const saved = WITHHELD_BUN_ENV_KEYS.map((key) => [key, process.env[key]] as const)
+    for (const key of WITHHELD_BUN_ENV_KEYS) process.env[key] = './other.js'
+    try {
+      const workset = await stubbed(
+        () => ({ stdout: JSON.stringify(list) }),
+        () => open(ctxFor('/repo'), ['w1'], { interactive: true }),
+      )
+      const config = await stubbed(
+        () => new Error('no piped call expected'),
+        () => handover(ctxFor('/repo'), edit, { stdoutIsTTY: true, stdinIsTTY: true }),
+      )
+      const handovers = [...workset.spawned.handovers, ...config.spawned.handovers]
+      expect(handovers).toHaveLength(2)
+      for (const { env } of handovers)
+        for (const key of WITHHELD_BUN_ENV_KEYS) expect(env).not.toHaveProperty(key)
+    } finally {
+      for (const [key, value] of saved)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
   })
 
   test('notRelayed.TIP states every spawn turns the completions tip off', () => {

@@ -68,10 +68,10 @@ annotation SHALL excuse a drop.
 
 #### Scenario: Refusal precedes a green openspec archive
 
-- **WHEN** a scenario-thinning delta runs against a wrapped binary in the
-  1.0.0–1.7.x part of the accepted range, which returns exit 0 for it
-- **THEN** cospec refuses first, and a contract test against the pinned binary
-  asserts this refusal
+- **WHEN** a scenario-thinning delta is archived, which OpenSpec 1.0.0 to 1.7.x
+  merged with exit 0
+- **THEN** cospec refuses before it starts the wrapped archive, and a contract
+  test against the pinned binary asserts this refusal
 
 #### Scenario: Gate resolves a nested capability correctly
 
@@ -139,10 +139,10 @@ annotation SHALL excuse a drop.
 
 #### Scenario: cospec's gate runs ahead of the binary's own check
 
-- **WHEN** a scenario-dropping delta is archived with a wrapped binary at
-  OpenSpec 1.8.0 or later, which carries its own overlapping check
+- **WHEN** a scenario-dropping delta is archived, which the wrapped binary's own
+  overlapping check would refuse too
 - **THEN** cospec's gate still runs first and refuses with cospec's own message
-  and rule id, as it does on 1.0.0 through 1.7.x where it is the only defence
+  and rule id
 
 ### Requirement: Hard gates are explicit command steps
 
@@ -172,10 +172,10 @@ unchanged.
 
 `cospec archive`'s post-delegation move check SHALL derive the expected archive
 directory name from the **local** date the wrapped binary stamps, not a UTC
-date. It SHALL accept both forms across the accepted range: `YYYY-MM-DD-<id>`
-and, for an id already prefixed `YYYY-MM-DD-`, the id verbatim (openspec 1.7.0
-and later). A successful archive SHALL never be reported as a failure over a
-date or prefix mismatch.
+date. It SHALL accept both forms: `YYYY-MM-DD-<id>` and, for an id already
+prefixed `YYYY-MM-DD-`, the id verbatim, as the pinned binary writes it. A
+successful archive SHALL never be reported as a failure over a date or prefix
+mismatch.
 
 #### Scenario: Archive succeeds in a timezone ahead of UTC
 

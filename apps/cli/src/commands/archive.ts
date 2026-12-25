@@ -1,9 +1,9 @@
 // `cospec archive <change>` — validate → required artifacts → tasks gate →
 // `openspec archive` → filesystem verification → post-merge spot-check →
 // blocker fan-out (DESIGN §5.2). The numbered steps below are the core product
-// promise: an openspec below 1.7.0 can exit 0 while silently aborting an
-// archive (probe §5.5) — and cospec accepts >=1.0.0 <2.0.0 — so cospec never
-// trusts the exit code. It verifies the move on disk (date-agnostically, MF2),
+// promise: OpenSpec has exited 0 while silently aborting an archive (probe §5.5,
+// below 1.7.0), so cospec never trusts the exit code. It verifies the move on
+// disk (date-agnostically, MF2),
 // spot-checks the spec merge, relays the wrapped binary's non-blocking
 // warnings, then fans blocker check-offs out across sibling changes and prints
 // the flywheel summary.
@@ -168,10 +168,9 @@ const DATE_PREFIXED_RE = /^\d{4}-\d{2}-\d{2}-/
  * create? Date-agnostic on purpose (MF2): the archive can cross midnight
  * between the spawn and the check.
  *
- * Both accepted forms are real binary behaviour inside cospec's `>=1.0.0
- * <2.0.0` range: from 1.7.0 a change whose id already carries a date prefix
- * archives under that id verbatim (#1309), while older binaries re-prefix it.
- * `cospec new` (`CHANGE_ID_RE`) never creates a date-prefixed id and
+ * Both forms are real binary behaviour: since 1.7.0 a change whose id already
+ * carries a date prefix archives under that id verbatim (#1309), where earlier
+ * releases prefixed it again. `cospec new` (`CHANGE_ID_RE`) never creates a date-prefixed id and
  * `meta/name-kebab` fails one before archive moves anything, so the verbatim
  * arm is defence for a change created outside cospec, not a path
  * `cospec archive` can reach on its own.
@@ -668,10 +667,9 @@ export async function run(ctx: CommandContext): Promise<number> {
   const preSpecs = skipSpecs ? undefined : specFingerprint(base, preOps)
 
   // Step 7b: scenario-preservation gate (DESIGN §3.5 step 2) — before delegating
-  // to `openspec archive`, specs-bearing changes only. Below openspec 1.8.0 the
-  // binary has no notion of scenario thinning and merges a MODIFIED delta that
-  // drops scenarios at exit 0 (the atlas regression); 1.8.0+ refuses the merge
-  // itself. cospec refuses first either way, with its own message.
+  // to `openspec archive`, specs-bearing changes only. The binary refuses a
+  // MODIFIED delta that drops scenarios too (OpenSpec before 1.8.0 merged it at
+  // exit 0, the atlas regression); cospec refuses first, with its own message.
   //
   // `livingCaps` doubles as step 10's record of which capabilities had a living
   // spec BEFORE the merge, so a spec that disappears can be told apart from one
@@ -789,8 +787,8 @@ export async function run(ctx: CommandContext): Promise<number> {
   const { checkedOff, nowUnblocked } = fanOutBlockers(base)
 
   // Step 12: flywheel summary. What the binary applied comes from its own
-  // `Totals:` and in-sync lines; a binary in range that prints neither leaves
-  // `totals` out and `specsUpdated` to what the disk shows.
+  // `Totals:` and in-sync lines; an answer that prints neither leaves `totals`
+  // out and `specsUpdated` to what the disk shows.
   const counts = countOps(preOps)
   const summary = readArchiveSummary(
     res.stdout,

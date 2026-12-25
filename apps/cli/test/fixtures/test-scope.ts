@@ -201,6 +201,10 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/compiled-module-lookup.test.ts': {
     reads: ['apps/cli/THIRD-PARTY-LICENSES.md'],
   },
+  // It lays out an npm install from the launcher and the platform manifests.
+  'test/integration/embedded-openspec-only.test.ts': {
+    reads: ['apps/cli/bin/**', 'apps/cli/npm/**'],
+  },
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
@@ -236,6 +240,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
       'packages/**/*.ts',
       'e2e/**/*.ts',
       'bunfig.empty.toml',
+      'tsconfig.empty.json',
     ],
   },
   'test/unit/commands/apply-relay-guard.test.ts': {

@@ -239,9 +239,9 @@ override:
   `REMOVED` and an `ADDED` of one requirement name in the _same_ delta is not a
   remedy: openspec refuses it with
   `Requirement present in both ADDED and REMOVED`. cospec's own gate still fires
-  first, under its own rule id, and stays the sole defence on openspec
-  1.0.0–1.7.x inside the accepted `>=1.0.0 <2.0.0` range — 1.8.0+ runs its own
-  overlapping check, making cospec's gate defence-in-depth from there on.
+  first, under its own rule id. For a dropped scenario it is a second check
+  beside OpenSpec's. Only cospec refuses a scenario left as a heading with no
+  body.
 
   :::
 

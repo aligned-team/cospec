@@ -1,11 +1,12 @@
 // Nothing from the invocation directory is auto-loaded by a Bun runtime cospec runs on: a
 // compiled binary reads `.env` and `bunfig.toml` from the working directory unless it was built
-// with `--no-compile-autoload-*`, and `bun <entry>` reads them — and installs an unresolved
-// import from the registry its `.npmrc` names — unless started with
-// `--no-env-file --config=<an empty bunfig> --no-install`. These are static scans over the build
-// and release scripts, the workflows, every way of running cospec from source and every spawn of
-// Bun in the tests, scripts and harnesses, so a new platform target or a new spawn cannot drop the
-// flags unnoticed. The behaviour the flags buy is proved by
+// with `--no-compile-autoload-*`, and `bun <entry>` reads them, installs an unresolved import
+// from the registry its `.npmrc` names and reads its `tsconfig.json`,
+// unless started with `--no-env-file --config=<an empty bunfig> --no-install
+// --tsconfig-override=<an empty tsconfig>`. These are static scans over the build and release
+// scripts, the workflows, every way of running cospec from source and every spawn of Bun in the
+// tests, scripts and harnesses, so a new platform target or a new spawn cannot drop the flags
+// unnoticed. The behaviour the flags buy is proved by
 // `test/contract/no-cwd-autoload.test.ts` and `test/integration/pack-standalone.test.ts`.
 
 import { describe, expect, test } from 'bun:test'
@@ -22,7 +23,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { BUN_VALUE_FLAGS, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
+import { BUN_VALUE_FLAGS, THREE_FLAG_DIR, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
 
 const ROOT = resolve(import.meta.dir, '../../../..')
 const SELF = 'apps/cli/test/unit/compile-autoload-flags.test.ts'
@@ -216,9 +217,13 @@ describe('every compile invocation carries the four autoload flags', () => {
   })
 })
 
-/** The flags a source run of the entry carries, and the empty bunfig one of them names. */
-const RUN_FLAGS = ['--no-env-file', '--config=', '--no-install']
+/** The flags a source run of the entry carries, and the empty files two of them name. */
+const RUN_FLAGS = ['--no-env-file', '--config=', '--no-install', '--tsconfig-override=']
 const EMPTY_BUNFIG = 'bunfig.empty.toml'
+const EMPTY_TSCONFIG = 'tsconfig.empty.json'
+
+/** Whether `file` must name `--tsconfig-override` too: `packages/bench` builds its argv without. */
+const needsTsconfig = (file: string): boolean => !file.startsWith(THREE_FLAG_DIR)
 
 /** Each place cospec is started from `apps/cli/src/index.ts`, with the text that must hold the flags. */
 function sourceEntrySpawns(file: string): { at: number; text: string }[] {
@@ -247,11 +252,12 @@ describe('every source run of the entry carries the runtime flags', () => {
       expect(spawners, file).toContain(file)
   })
 
-  test('every spawn of the entry names --no-env-file and the empty bunfig', () => {
+  test('every spawn of the entry names --no-env-file and the empty files', () => {
     for (const file of spawners)
       for (const { text } of sourceEntrySpawns(file)) {
-        for (const flag of RUN_FLAGS) expect(text, file).toContain(flag)
+        for (const flag of RUN_FLAGS.slice(0, 3)) expect(text, file).toContain(flag)
         expect(text, file).toContain(EMPTY_BUNFIG)
+        if (needsTsconfig(file)) expect(text, file).toContain(EMPTY_TSCONFIG)
       }
   })
 
@@ -266,11 +272,13 @@ describe('every source run of the entry carries the runtime flags', () => {
     expect(run, `${file} has no ${task} task`).toBeDefined()
     for (const flag of RUN_FLAGS) expect(run).toContain(flag)
     expect(run).toContain(EMPTY_BUNFIG)
+    expect(run).toContain(EMPTY_TSCONFIG)
     // mise runs a task with the config root as its working directory, so the paths are relative
     // and need no interpolation: nothing in the command depends on where the checkout lives.
     expect(run, `${file}'s ${task} task must not interpolate a path`).not.toContain('{{')
     expect(run, `${file}'s ${task} task must not quote a path`).not.toMatch(/['"]/)
     expect(run).toMatch(/--config=(\.\.\/)*bunfig\.empty\.toml(?=\s)/)
+    expect(run).toMatch(/--tsconfig-override=(\.\.\/)*tsconfig\.empty\.json(?=\s)/)
   })
 
   // The task as mise runs it: the string handed to `sh -c` with the config root as the working
@@ -291,6 +299,7 @@ describe('every source run of the entry carries the runtime flags', () => {
     const configRoot = join(checkout, root)
     mkdirSync(join(checkout, 'apps/cli'), { recursive: true })
     copyFileSync(join(ROOT, EMPTY_BUNFIG), join(checkout, EMPTY_BUNFIG))
+    copyFileSync(join(ROOT, EMPTY_TSCONFIG), join(checkout, EMPTY_TSCONFIG))
     symlinkSync(join(ROOT, 'apps/cli/src'), join(checkout, 'apps/cli/src'), 'dir')
     const res = Bun.spawnSync(['sh', '-c', `${run} --version`], { cwd: configRoot })
     expect(new TextDecoder().decode(res.stderr), run).not.toContain('bunfig')
@@ -298,8 +307,9 @@ describe('every source run of the entry carries the runtime flags', () => {
     expect(new TextDecoder().decode(res.stdout).trim().length).toBeGreaterThan(0)
   })
 
-  test('the committed empty bunfig exists, relative to the repository root, and configures nothing', () => {
+  test('the committed empty bunfig and tsconfig exist at the repository root and configure nothing', () => {
     expect(Bun.TOML.parse(read(EMPTY_BUNFIG))).toEqual({})
+    expect(JSON.parse(read(EMPTY_TSCONFIG))).toEqual({})
   })
 })
 
@@ -307,8 +317,8 @@ describe('every source run of the entry carries the runtime flags', () => {
 // `SOURCE_RUN_FLAGS`, then a path, so the scan looks at the program that starts an argv or a
 // command line, not at the name of the entry. It reads the TypeScript under `apps/cli/test`,
 // `packages` and `e2e`, and every file under `scripts`. A spawn whose program is Bun must name the
-// three flags among Bun's own arguments, before the script path, or sit in `BUN_SPAWNS` with the
-// reason it needs none and how many such spawns each file holds.
+// four flags (three under `packages/bench`) among Bun's own arguments, before the script path, or
+// sit in `BUN_SPAWNS` with the reason it needs none and how many such spawns each file holds.
 //
 // The program is Bun when it is spelled `'bun'`, `process.execPath`, `process.argv0`,
 // `Bun.argv[0]`, `process.argv[0]` or `Bun.which('bun')`, with or without a `!`, an `as <type>`,
@@ -489,43 +499,48 @@ function headOf(rest: readonly string[]): string {
 }
 
 /**
- * Whether `text` holds a `--config=` whose value names the empty bunfig. The value runs to the
- * first space, quote or comma outside a `${...}`, so `--config=${join(root, 'bunfig.empty.toml')}`
- * is read whole.
+ * Whether `text` holds a `flag=` whose value names `file`. The value runs to the first space,
+ * quote or comma outside a `${...}`, so `--config=${join(root, 'bunfig.empty.toml')}` is read
+ * whole.
  */
-function namesEmptyBunfig(text: string): boolean {
-  for (const at of indexesOf(text, '--config=')) {
+function namesFile(text: string, flag: '--config' | '--tsconfig-override', file: string): boolean {
+  for (const at of indexesOf(text, `${flag}=`)) {
     let depth = 0
-    let end = at + '--config='.length
+    let end = at + flag.length + 1
     for (; end < text.length; end++) {
       const c = text[end]!
       if (c === '{') depth++
       else if (c === '}') depth--
       else if (depth <= 0 && /[\s'"`,\]]/.test(c)) break
     }
-    if (text.slice(at, end).includes(EMPTY_BUNFIG)) return true
+    if (text.slice(at, end).includes(file)) return true
   }
   return false
 }
 
 /**
- * The three flags of a source run, spelled out or through the helpers that carry them. A
- * `--config=` counts only when it names the empty bunfig: a bunfig with a `preload` runs code.
+ * The flags of a source run, spelled out or through the helpers that carry them. A `--config=`
+ * counts only when it names the empty bunfig, and a `--tsconfig-override=` the empty tsconfig:
+ * another file does not count. `file` is where the spawn is written.
  */
-function carriesFlags(text: string): boolean {
+function carriesFlags(text: string, file: string): boolean {
   return (
     text.includes('SOURCE_RUN_FLAGS') ||
     text.includes('bunIsolationFlags(') ||
-    (text.includes('--no-env-file') && text.includes('--no-install') && namesEmptyBunfig(text))
+    (text.includes('--no-env-file') &&
+      text.includes('--no-install') &&
+      namesFile(text, '--config', EMPTY_BUNFIG) &&
+      (!needsTsconfig(file) || namesFile(text, '--tsconfig-override', EMPTY_TSCONFIG)))
   )
 }
 
 /**
- * Whether the three flags sit among Bun's own arguments in `rest` (the argv after the runtime):
+ * Whether the flags sit among Bun's own arguments in `rest` (the argv after the runtime):
  * the flags, a flag's value, `run`, and a spread of the flag helpers or of a flagged argv, up to
  * the first other element, which is the script. After the script they are its arguments.
  */
 function flagsBeforeScript(
+  file: string,
   rest: readonly string[],
   flaggedArray: (name: string) => boolean = () => false,
 ): boolean {
@@ -545,7 +560,7 @@ function flagsBeforeScript(
     if (word.startsWith('-') || word === 'run' || BUN_VALUE_FLAGS.has(previous)) own.push(word)
     else break
   }
-  return carriesFlags(own.join(' '))
+  return carriesFlags(own.join(' '), file)
 }
 
 /** The names an `=` assignment on the text before `index` gives the value that starts there. */
@@ -663,8 +678,8 @@ function scriptSpawns(file: string, code: string, exported: ReadonlySet<string>)
   /** Whether an argv literal carries the flags before its script. */
   const literalFlagged = (elements: readonly string[], spread: string | undefined): boolean =>
     spread === undefined
-      ? flagsBeforeScript(elements.slice(1), flaggedArray)
-      : flaggedArray(spread) || flagsBeforeScript(elements.slice(1), flaggedArray)
+      ? flagsBeforeScript(file, elements.slice(1), flaggedArray)
+      : flaggedArray(spread) || flagsBeforeScript(file, elements.slice(1), flaggedArray)
   for (let pass = 0; pass < 3; pass++)
     for (const { index, elements, spread } of argvLiterals())
       for (const name of assignedNames(code, index, (text) => text.trim() === ''))
@@ -684,7 +699,7 @@ function scriptSpawns(file: string, code: string, exported: ReadonlySet<string>)
       if (elements[0] === undefined || !isRuntime(elements[0])) continue
       const args = elements[1]
       const rest = args?.startsWith('[') ? splitList(args, 0).elements : elements.slice(1, 2)
-      add(at, rest, flagsBeforeScript(rest, flaggedArray))
+      add(at, rest, flagsBeforeScript(file, rest, flaggedArray))
     }
   // An SDK option that names the runtime it will spawn: `executable: 'bun'`.
   for (const spelling of RUNTIME_SPELLINGS)
@@ -694,14 +709,14 @@ function scriptSpawns(file: string, code: string, exported: ReadonlySet<string>)
       if (code[colon] !== ':') continue
       const key = lastSolid(code, colon)
       if (code.slice(Math.max(0, key - 9), key + 1) === 'executable')
-        add(index, [], carriesFlags(code.slice(index, index + 200)))
+        add(index, [], carriesFlags(code.slice(index, index + 200), file))
     }
   // A command line a shell runs: Bun's shell, the first argument of an exec-style call, `sh -c`.
   for (const { at, quote } of shellCommandStrings(code)) {
     const end = code.indexOf(quote, at + 1)
     const content = code.slice(at + 1, end === -1 ? code.length : end)
     for (const found of commandWords(content, isRuntime))
-      add(at + 1 + found.at, found.rest, flagsBeforeScript(found.rest))
+      add(at + 1 + found.at, found.rest, flagsBeforeScript(file, found.rest))
   }
   return spawns
 }
@@ -795,7 +810,7 @@ function shellSpawns(file: string, code: string): BunSpawn[] {
     file,
     line: lineOf(code, at),
     head: headOf(rest),
-    flagged: flagsBeforeScript(rest),
+    flagged: flagsBeforeScript(file, rest),
   }))
 }
 
@@ -848,7 +863,7 @@ const guardTestRows = (heads: Readonly<Record<string, number>>): BunSpawnRow[] =
   }))
 
 /**
- * Every spawn of Bun the repository makes without the three flags. A source run of the entry is
+ * Every spawn of Bun the repository makes without the isolation flags. A source run of the entry is
  * never a row: it carries them (`entryArgv`, `SOURCE_RUN_FLAGS`, `bunIsolationFlags()`). A row is
  * a run of something else, or a run that leaves them out on purpose, and says which. Its count
  * per file is exact, so a second spawn with the same head fails until the row says so.
@@ -857,15 +872,17 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
   ...guardTestRows({
     'bun entry --version': 1,
     'bun CLI_ENTRY_PATH --version': 9,
-    'bun CLI_ENTRY_PATH': 1,
+    'bun CLI_ENTRY_PATH': 2,
+    'bun ...flags': 2,
+    'bun ...SOURCE_RUN_FLAGS.slice(0,': 1,
     'bun script --version': 2,
     'bun script': 1,
     'bun ...rest': 1,
     'bun run src/index.ts': 1,
     'bun openspecBinPath() --version': 1,
+    'bun embedded --version': 1,
     'bun --preload readdirPreload()': 1,
     'bun CLI_ENTRY_PATH ...SOURCE_RUN_FLAGS': 1,
-    'bun --no-env-file --no-install': 1,
     'bun --version': 1,
     'bun build --no-bundle': 1,
     'bun test CLI_ENTRY_PATH': 1,
@@ -915,7 +932,7 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
       'the flags under test arrive as `argv`: the test runs a probe script once without them, to prove they matter',
   },
   {
-    files: { 'apps/cli/test/unit/core/bun-isolation.test.ts': 1 },
+    files: { 'apps/cli/test/unit/core/bun-isolation.test.ts': 2 },
     head: 'bun ...flags',
     reason: 'the flags under test arrive as `flags`; the script run is a probe, not the entry',
   },
@@ -1155,7 +1172,7 @@ describe('every spawn of Bun carries the runtime flags or is classified', () => 
     const flags = support.slice(support.indexOf('export const SOURCE_RUN_FLAGS'))
     for (const flag of RUN_FLAGS) expect(flags.slice(0, 300), flag).toContain(flag)
     expect(support).toContain('export function entryArgv')
-    expect(support).toContain("spawn(entryArgv(args, 'bun')")
+    expect(support).toContain("spawn(entryArgv(args, 'bun', opts.preloads)")
   })
 })
 
@@ -1183,6 +1200,9 @@ const PLANTED = [
   // A `--config` that names some other bunfig, which may run a `preload`.
   "Bun.spawnSync(['bun', '--no-env-file', '--config=/real/bunfig.toml', '--no-install', realConfigEntry])",
   "Bun.spawnSync(['bun', '--no-env-file', `--config=${join(root, 'bunfig.toml')}`, '--no-install', tplConfigEntry])",
+  // Every flag but `--tsconfig-override`, and one that names a project's tsconfig.
+  "Bun.spawnSync(['bun', '--no-env-file', '--config=bunfig.empty.toml', '--no-install', threeFlagEntry])",
+  "Bun.spawnSync(['bun', '--no-env-file', '--config=bunfig.empty.toml', '--no-install', '--tsconfig-override=tsconfig.json', entry])",
   // The runtime in a variable, an argv in a variable, a parameter default, a spread.
   'const runtime = process.execPath',
   'const viaVariable = [runtime, helperEntry]',
@@ -1216,15 +1236,15 @@ const PLANTED = [
   // What must pass: the helper, the flags spelled out or spread, a variable that carries them.
   "const ok1 = entryArgv(['x'])",
   "const ok2 = ['bun', ...SOURCE_RUN_FLAGS, entry]",
-  "const ok3 = [process.execPath, '--no-env-file', `--config=${root}/bunfig.empty.toml`, '--no-install', entry]",
-  "const ok7 = ['bun', '--no-env-file', `--config=${join(root, 'bunfig.empty.toml')}`, '--no-install', entry]",
+  "const ok3 = [process.execPath, '--no-env-file', `--config=${root}/bunfig.empty.toml`, '--no-install', `--tsconfig-override=${root}/tsconfig.empty.json`, entry]",
+  "const ok7 = ['bun', '--no-env-file', `--config=${join(root, 'bunfig.empty.toml')}`, '--no-install', `--tsconfig-override=${join(root, 'tsconfig.empty.json')}`, entry]",
   "const ok4 = [process.execPath, '--preload', p, ...bunIsolationFlags(), entry]",
   "const okBase = ['bun', ...SOURCE_RUN_FLAGS]",
   'const ok5 = [...okBase, entry]',
-  'execSync(`bun --no-env-file --config=${root}/bunfig.empty.toml --no-install ${entry}`)',
+  'execSync(`bun --no-env-file --config=${root}/bunfig.empty.toml --no-install --tsconfig-override=${root}/tsconfig.empty.json ${entry}`)',
   'Bun.spawnSync([Bun.argv[0]!, ...SOURCE_RUN_FLAGS, entry])',
   'spawnSync(runtime, [...SOURCE_RUN_FLAGS, entry])',
-  "const ok6 = ['bun', '--preload', p, '--no-env-file', '--config=bunfig.empty.toml', '--no-install', 'run', entry]",
+  "const ok6 = ['bun', '--preload', p, '--no-env-file', '--config=bunfig.empty.toml', '--no-install', '--tsconfig-override=tsconfig.empty.json', 'run', entry]",
   // What is no spawn: a lookup, a path, a comparison, a message, a comment, an index.
   "const n1 = Bun.which('bun', { PATH })",
   "const n2 = join(bin, 'bun')",
@@ -1256,6 +1276,8 @@ const PLANTED_HEADS = [
   'bun lateEntry --no-env-file',
   'bun --no-env-file --config=/real/bunfig.toml',
   "bun --no-env-file --config=${join(root, 'bunfi",
+  'bun --no-env-file --config=bunfig.empty.toml',
+  'bun --no-env-file --config=bunfig.empty.toml',
   'bun forkEntry',
   'bun helperEntry',
   'bun --preload basePreload',
@@ -1288,7 +1310,7 @@ const PLANTED_SHELL = [
   '# bun run commented.ts',
   'bun run apps/cli/src/index.ts -- "$@"',
   'mise exec -- bun apps/cli/src/index.ts',
-  'bun --no-env-file --config="$ROOT/bunfig.empty.toml" --no-install run apps/cli/src/index.ts',
+  'bun --no-env-file --config="$ROOT/bunfig.empty.toml" --no-install --tsconfig-override="$ROOT/tsconfig.empty.json" run apps/cli/src/index.ts',
   'bunx --bun commitlint --edit "$1"',
   'echo "see @types/bun and bun-types"',
   '',

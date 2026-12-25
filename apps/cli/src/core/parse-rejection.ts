@@ -5,8 +5,8 @@
  * Every refusal the pinned binary's commander (14.x, `lib/command.js`) raises
  * while it parses, before any action runs. The pin itself reaches the first
  * five (it declares no `.choices()`, `.conflicts()`, required option, custom
- * argument parser or env-backed option); the rest keep a newer in-range
- * binary's refusals relayed too.
+ * argument parser or env-backed option); the rest are commander's other
+ * refusals, listed so a pin bump that reaches one relays it too.
  */
 const COMMANDER_REFUSAL = new RegExp(
   `^error: (?:${[

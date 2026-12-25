@@ -99,9 +99,9 @@ cospec's issue shape, exiting 1 when any item fails. Validation without
 
 #### Scenario: An older runtime relays a clean error
 
-- **WHEN** the resolved wrapped binary predates `validate --archived`
-- **THEN** cospec relays the wrapped unknown-flag error and exits non-zero
-  rather than reporting a clean archive
+- **WHEN** the wrapped binary answers `validate --archived` with a plain error
+- **THEN** cospec relays that error and exits non-zero rather than reporting a
+  clean archive
 
 ### Requirement: Each validation lane keeps its own severities
 
@@ -347,16 +347,14 @@ Every issue message `cospec validate` relays from the binary, and each message
 and fix of the failure document the binary answers `--archived` with, SHALL
 spell each allowlisted upstream remedy through cospec, every other byte
 unchanged. That failure document SHALL be the answer: one document with the
-binary's exit code under `--json`, else `cospec: <message>` on stderr. Whether
-the binary is too old for `--archived` SHALL be read from its version.
+binary's exit code under `--json`, else `cospec: <message>` on stderr.
 
 #### Scenario: An unreadable archive's --archived failure is the binary's
 
 - **WHEN** `cospec validate --archived --json` runs with
   `openspec/changes/archive/` at mode 000
 - **THEN** it prints the binary's one `validate_error` document and exits 1, as
-  the binary does, and the text form prints `cospec: <message>` with no "needs
-  OpenSpec >=1.9.0" attribution
+  the binary does, and the text form prints `cospec: <message>` alone
 
 #### Scenario: The no-deltas tip names cospec
 

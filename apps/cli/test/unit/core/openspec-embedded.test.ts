@@ -41,11 +41,9 @@ function chmodDirs(dir: string, mode: number): void {
     if (entry.isDirectory()) chmodDirs(join(dir, entry.name), mode)
 }
 
-describe('extractEmbeddedOpenspec (memoized entry)', () => {
-  // The module memoizes the extracted path per process, so this whole block
-  // observes a single extraction — point XDG_CACHE_HOME at a temp dir first,
-  // and restore it afterward so the mutation doesn't leak into other test
-  // files sharing this process.
+describe('extractEmbeddedOpenspec', () => {
+  // Point XDG_CACHE_HOME at a temp dir, and restore it afterward so the mutation
+  // doesn't leak into other test files sharing this process.
   const cache = mkdtempSync(join(tmpdir(), 'cospec-embed-'))
   const originalXdgCacheHome = process.env.XDG_CACHE_HOME
 
@@ -87,9 +85,23 @@ describe('extractEmbeddedOpenspec (memoized entry)', () => {
       extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION),
     )
   })
+
+  // Test files share a process in CI, and one may name its own cache and remove it afterwards.
+  test('follows the cache folder, and writes a removed copy again', () => {
+    const other = mkdtempSync(join(tmpdir(), 'cospec-embed-other-'))
+    process.env.XDG_CACHE_HOME = other
+    const there = extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
+    expect(dirname(versionFolder(there))).toBe(join(other, 'cospec'))
+    rmSync(other, { recursive: true, force: true })
+    process.env.XDG_CACHE_HOME = cache
+    const back = extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
+    expect(dirname(versionFolder(back))).toBe(join(cache, 'cospec'))
+    rmSync(cache, { recursive: true, force: true })
+    expect(existsSync(extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION))).toBe(true)
+  })
 })
 
-describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
+describe('extractEmbeddedOpenspecInto', () => {
   test('returns an absolute path for a relative root', () => {
     const root = mkdtempSync(join(tmpdir(), 'cospec-embed-relative-'))
     const binPath = extractEmbeddedOpenspecInto(

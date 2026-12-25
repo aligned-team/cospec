@@ -59,6 +59,11 @@ describe('pack smoke', () => {
     // The launcher ships no runtime source: the tarball must not contain src/.
     expect(existsSync(join(consumer, 'node_modules/@aligned-team/cospec/src'))).toBe(false)
     expect(existsSync(join(consumer, 'node_modules/@aligned-team/cospec/bin/cospec.js'))).toBe(true)
+
+    // The binary carries OpenSpec, so the install brings no package of its own. Dot entries are
+    // the package manager's.
+    const installed = readdirSync(join(consumer, 'node_modules')).filter((f) => !f.startsWith('.'))
+    expect(installed).toEqual(['@aligned-team'])
   }, 120_000)
 
   test('npm publish --dry-run accepts the tarball and lists its key files', async () => {

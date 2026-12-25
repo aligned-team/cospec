@@ -1,7 +1,8 @@
 // The files Bun preloads ahead of the wrapped binary (`--preload <file>`): the
 // readdir preload on every wrapped call (`readdir-preload.ts`) and the handover
 // preload wherever the binary may prompt (`handover-preload.ts`), and the empty
-// bunfig the wrapped Bun reads instead of the project's (`bun-isolation.ts`).
+// bunfig and tsconfig the wrapped Bun reads instead of the project's
+// (`bun-isolation.ts`).
 // Each is a small file cospec writes content-addressed under the extraction root
 // (`extraction-root.ts`), so a read-only cache never stops a wrapped call.
 
@@ -14,8 +15,8 @@ import { withExtractionRoot, writeExtracted } from './extraction-root.ts'
 export interface PreloadFile {
   /** The file name's stem, e.g. `handover-preload`; the content digest follows it. */
   stem: string
-  /** `mjs` for an ES module, `cjs` for CommonJS, `toml` for a bunfig. */
-  extension: 'mjs' | 'cjs' | 'toml'
+  /** `mjs` for an ES module, `cjs` for CommonJS, `toml` for a bunfig, `json` for a tsconfig. */
+  extension: 'mjs' | 'cjs' | 'toml' | 'json'
   source: string
 }
 

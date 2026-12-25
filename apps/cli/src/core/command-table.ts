@@ -15,7 +15,7 @@
 // wrapper hands the remaining argv to the wrapped binary, which stays the
 // unknown-option authority for the surfaces it owns (`openspec show` sets
 // `allowUnknownOption(true)`, so a local rejection there would be a
-// regression, and a newer in-range binary's new flag must keep working).
+// regression, and a flag a pin bump adds must work with no row here).
 // `parse: 'forward'` is the marker the reachability test reads: a forward
 // row's surfaces count as reached by delegation to the binary.
 //
@@ -489,7 +489,7 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       upstream({ name: '--specs', description: 'Validate specs only' }),
       upstream({
         name: '--archived',
-        description: 'Validate already-archived changes instead (delegated; openspec >=1.9.0)',
+        description: 'Validate already-archived changes instead (delegated)',
       }),
       upstream({
         name: '--no-interactive',

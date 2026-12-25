@@ -32,7 +32,7 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
-import { openspecPackageDir, STORE_ERROR_CODES } from '../../src/core/openspec.ts'
+import { STORE_ERROR_CODES } from '../../src/core/openspec.ts'
 import {
   type ResolvedRoot,
   resolveRoot,
@@ -40,6 +40,7 @@ import {
   RootSelectionError,
 } from '../../src/core/root.ts'
 import { errnoShape } from '../fixtures/errno.ts'
+import { openspecPackageDir, samePackage } from '../fixtures/openspec-package.ts'
 import { cleanupAll, cospec, hashTree, writeFiles } from '../fixtures/support.ts'
 import {
   captureStderr,
@@ -101,6 +102,16 @@ function respell(text: string): string {
 const BARE_OPENSPEC_COMMAND = /(^|[^/\w.-])openspec\s+[a-z]/
 
 const canonical = (path: string): string => realpathSync(path)
+
+/**
+ * `run`'s output with a built-in schema's folder named alike: cospec and the oracle read it from
+ * their own copies of the package.
+ */
+const alike = <T extends { stdout: string; stderr: string }>(run: T): T => ({
+  ...run,
+  stdout: samePackage(run.stdout),
+  stderr: samePackage(run.stderr),
+})
 
 async function runResolver(
   sb: Sandbox,
@@ -1073,7 +1084,7 @@ describe('store suggestion through the CLI (pinned binary beside cospec)', () =>
           env: { ...sb.env, PATH: `${bin}${delimiter}${sb.env['PATH'] ?? ''}` },
         })
         expect(co.exitCode).toBe(up.exitCode)
-        expect(co.stdout).toBe(up.stdout)
+        expect(samePackage(co.stdout)).toBe(samePackage(up.stdout))
         expect(co.stderr).toBe(up.stderr)
         expect(existsSync(log)).toBe(false)
       },
@@ -2529,7 +2540,7 @@ describe('templates and schema run in the cwd when selection fails without --sto
           restoreTree(cwd, pristine)
           expect(up.exitCode).toBe(0)
           expect(res.exitCode).toBe(up.exitCode)
-          expect(res.stdout).toBe(up.stdout)
+          expect(samePackage(res.stdout)).toBe(samePackage(up.stdout))
           expect(res.stderr).toBe(up.stderr)
           expect(tree).toEqual(upTree)
         })
@@ -2886,7 +2897,9 @@ describe("only upstream's StoreError codes become resolver diagnostics (ledger 5
         const res = await cospec([...argv, ...storeFlag()], { cwd: fx.cwd, env: sb.env })
         if (fx.store === undefined) {
           expect(up.exitCode).toBe(0)
-          expect(res).toEqual({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr })
+          expect(alike(res)).toEqual(
+            alike({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr }),
+          )
         } else {
           // An explicit --store keeps its selection failure (ledger 5.15).
           expect(res.exitCode).toBe(1)
@@ -3076,7 +3089,7 @@ describe('a global config that cannot be read or parsed reads as defaults (ledge
             // warns; nor does cospec, though it reads the file to select a
             // root (design D8).
             expect(up.stderr).not.toContain('Warning: Invalid JSON')
-            expect(res).toEqual(up)
+            expect(alike(res)).toEqual(alike(up))
           })
         }
 
@@ -3147,11 +3160,11 @@ describe('a global config that cannot be read or parsed reads as defaults (ledge
           const up = await binary('valid', argv, cwd)
           const res = await ours('valid', argv, cwd)
           expect(up.exitCode).toBe(0)
-          if (cwdIndex === 1) expect(res).toEqual(up)
+          if (cwdIndex === 1) expect(alike(res)).toEqual(alike(up))
           else {
             // cospec spawns in the defaultStore root (design D8's superset); the binary reads its cwd.
             expect(res.exitCode).toBe(0)
-            expect(res.stdout).toBe(up.stdout)
+            expect(samePackage(res.stdout)).toBe(samePackage(up.stdout))
           }
         })
   })
@@ -3201,7 +3214,9 @@ describe('a global config that cannot be read or parsed reads as defaults (ledge
         const res = await cospec([...argv], { cwd, env: bareSb.env })
         expect(up.exitCode).toBe(0)
         expect(up.stderr).not.toContain('Warning: Invalid JSON')
-        expect(res).toEqual({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr })
+        expect(alike(res)).toEqual(
+          alike({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr }),
+        )
       })
   })
 })
@@ -3443,7 +3458,7 @@ describe('every file the resolver reads fails as the binary does (ledger 5.22)',
                 const bin = up.get(key(argv))!
                 expect(bin.exitCode).toBe(0)
                 if (cell.store.length === 0) {
-                  expect(res).toEqual(bin)
+                  expect(alike(res)).toEqual(alike(bin))
                   return
                 }
                 // An explicit --store keeps its selection failure (ledger 5.15).
@@ -3572,7 +3587,9 @@ describe('templates and schema print no resolver line (ledger 5.25)', () => {
           const res = await cospec([...argv, ...flag()], { cwd, env: sb.env })
           expect(up.exitCode).toBe(0)
           expect(lineCount(up.stderr, route.line(sb, dir))).toBe(0)
-          expect(res).toEqual({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr })
+          expect(alike(res)).toEqual(
+            alike({ exitCode: up.exitCode, stdout: up.stdout, stderr: up.stderr }),
+          )
         })
     })
 })

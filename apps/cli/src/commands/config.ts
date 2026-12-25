@@ -9,8 +9,8 @@
 //   1. `openspec config` has no `--store` — it has `--scope`, and it is
 //      machine-global, so `resolveRoot`/`root.storeArgs` never apply.
 //   2. `--json` exists on `config list` only — upstream rejects it outright on
-//      `config path`/`get`/`set`/`unset`/`reset` (verified against the pinned
-//      1.11.0 binary: `openspec config path --json` -> `error: unknown option
+//      `config path`/`get`/`set`/`unset`/`reset` (probed at
+//      1.11.0: `openspec config path --json` -> `error: unknown option
 //      '--json'`, exit 1). cospec still owes a `--json` caller exactly one JSON
 //      document, so the other subcommands get a cospec-owned envelope built
 //      from the text run.
@@ -28,7 +28,7 @@
 //      negative result here (unset key, invalid key, invalid config), not a
 //      wrapped-call violation.
 //   B. terminal handover (inherited stdio, exit code propagated verbatim,
-//      version-asserted first — the `workset open` pattern): `edit` (spawns
+//      the `workset open` pattern): `edit` (spawns
 //      $EDITOR), `profile` with no preset (inquirer menus behind an isTTY
 //      check), and `reset --all` without `-y` (inquirer confirm) with a
 //      terminal on stdin — with none, it runs piped. cospec's
@@ -61,12 +61,11 @@ import {
 import { handoverPreload, preloadedArgv } from '../core/handover-preload.ts'
 import { commandHelpText } from '../core/help-text.ts'
 import {
-  assertOpenspecVersion,
-  openspecBin,
   type OpenspecResult,
   passthroughOpenspec,
   type RunExpectation,
   threadedArgv,
+  withoutWithheldBunEnv,
   type WrappedCall,
 } from '../core/openspec.ts'
 import { REMEDIES, respellLines, respellRemedies } from '../core/remedies.ts'
@@ -592,17 +591,14 @@ export async function runHandover(
   }
   if (call.sub === 'reset' && !(terminal.stdinIsTTY ?? process.stdin.isTTY === true))
     return resetPiped(ctx, call, terminal.input?.() ?? Bun.stdin.stream())
-  // The version assertion every wrapped call owes, made before the child takes the terminal.
-  assertOpenspecVersion()
-  const bin = openspecBin()
   const start = (cwd: string, env: Record<string, string>) =>
-    Bun.spawn(preloadedArgv(bin, call.argv), {
+    Bun.spawn(preloadedArgv(call.argv), {
       cwd,
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
       env: {
-        ...process.env,
+        ...withoutWithheldBunEnv(process.env),
         ...env,
         BUN_BE_BUN: '1',
         OPENSPEC_TELEMETRY: '0',

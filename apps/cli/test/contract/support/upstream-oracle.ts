@@ -14,7 +14,7 @@
 // - `oracleSpawn(argv, root)` is the command, cwd and env a run spawns, so the
 //   spawn discipline below is testable (`../upstream-oracle.test.ts`).
 //
-// The binary runs the way cospec's own wrapped calls run it (`spawnRaw` in
+// The binary runs the way cospec's own wrapped calls run it (`spawnOpenspec` in
 // `src/core/openspec.ts`), so the oracle and the product share a runtime: the
 // running executable (`process.execPath`, Bun under `bun test`) on the
 // package's `bin/openspec.js`, under `buildWrappedSpawnEnv` — the product's
@@ -28,7 +28,7 @@
 // oracle's child sees.
 //
 // argv reaches the binary untouched — the one deliberate difference from
-// `spawnRaw`, which prepends `--no-color`: a pre-command token such as
+// `wrappedBunArgv`, which prepends `--no-color`: a pre-command token such as
 // `--store-path /x list` is only meaningful when nothing else precedes it
 // (`NO_COLOR=1` already turns color off).
 //
@@ -86,8 +86,8 @@ export interface OracleSpawn {
 /**
  * What `oracle(argv, root, opts)` spawns: the pinned binary (resolved by
  * package path, never `$PATH`) under the running executable behind the readdir
- * preload and the flags that keep the directory's `.env` and `bunfig.toml` from configuring
- * Bun (`bunIsolationFlags`) — as `spawnRaw` does — or under `node` from PATH for
+ * preload and the flags that keep the directory's files from configuring Bun
+ * (`bunIsolationFlags`) — as `openspecArgv` does — or under `node` from PATH for
  * `{ runtime: 'node' }`, which lists directories in that order itself, with
  * `argv` untouched, in `root` (or `opts.cwd`), under
  * `buildWrappedSpawnEnv(oracleEnv(root))`, with `TZ` pinned to the suite's zone

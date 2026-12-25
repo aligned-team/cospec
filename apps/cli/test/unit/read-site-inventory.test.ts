@@ -51,9 +51,9 @@ const ROOTS: readonly string[] = [
  */
 const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   'apps/cli/src/core/change.ts':
-    'update and init use only `openspecDir`, a path join; doctor lists the change folders (`listChanges`, written by `cospec new`, never by generation) and names a change’s schema source by `existsSync`, or `hasPackageSchema` for a built-in one (`resolveSchema`); its other reads serve status, validate and archive',
+    'update and init use only `openspecDir`, a path join; doctor lists the change folders (`listChanges`, written by `cospec new`, never by generation) and names a change’s schema source by `existsSync`, or `packageSchema` for a built-in one (`resolveSchema`); its other reads serve status, validate and archive',
   'apps/cli/src/core/change-metadata.ts':
-    'reached through `core/change.ts`, for change metadata and schema loading that no update, init or doctor path calls; `resolveSchema`, which doctor calls, uses `userSchemasDir` (a path) and `hasPackageSchema` (the built-in schemas: the installed package’s folder, or texts cospec carries), never a project file',
+    'reached through `core/change.ts`, for change metadata and schema loading that no update, init or doctor path calls; `resolveSchema`, which doctor calls, uses `userSchemasDir` (a path) and `packageSchema` (the built-in schemas: texts cospec carries), never a project file',
   'apps/cli/src/core/git-hooks.ts':
     'doctor’s `gate-hooks` probe: the executable bit of a git hook, a file git owns and generation never writes',
   'apps/cli/src/core/extraction-root.ts':
@@ -863,13 +863,6 @@ const ROWS: readonly Row[] = [
     via: { exempt: `${PROJECT_ROOT}; reads no managed file` },
   },
   {
-    site: `${SRC}/commands/doctor.ts:checkOpenspecVersion`,
-    call: 'readFileSync',
-    count: 1,
-    reads: 'the wrapped OpenSpec package’s `package.json`',
-    via: { exempt: 'not a project file: the installed binary’s own manifest' },
-  },
-  {
     site: `${SRC}/commands/doctor.ts:checkStaleSidecars`,
     call: 'walkProjectFiles',
     count: 1,
@@ -1287,21 +1280,6 @@ const ROWS: readonly Row[] = [
     count: 1,
     reads: 'a `.git` entry in a directory the walk listed: the nested-worktree boundary',
     via: 'walker',
-  },
-  // --- core/openspec.ts ---
-  {
-    site: `${SRC}/core/openspec.ts:manifestVersion`,
-    call: 'readFileSync',
-    count: 1,
-    reads: 'the version in the wrapped OpenSpec package’s `package.json`',
-    via: { exempt: 'not a project file: the installed binary’s own manifest' },
-  },
-  {
-    site: `${SRC}/core/openspec.ts:openspecPackageDir`,
-    call: 'Bun.resolveSync',
-    count: 1,
-    reads: 'the wrapped OpenSpec package’s `package.json`, resolved from the install locations',
-    via: { exempt: 'not a project file: the installed binary’s own manifest' },
   },
   // --- core/project-config-read.ts ---
   {

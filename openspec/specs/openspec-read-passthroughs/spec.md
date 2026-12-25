@@ -140,9 +140,9 @@ spelled through cospec, structurally; every other byte SHALL be the binary's.
 `cospec workset create|list|remove` SHALL wrap `openspec workset`, keeping
 `--member`/`--tool`/`--yes`/`--json` and the one-document failure mirror.
 `cospec workset open` SHALL found the **terminal-handover class**: wrapped calls
-whose child owns the terminal for an editor or prompt. Each member SHALL
-version-assert first, spawn with inherited stdio and `shell: false`, propagate
-the child's exit code unchanged (`130` included), emit no JSON, and declare no
+whose child owns the terminal for an editor or prompt. Each member SHALL spawn
+the embedded copy with inherited stdio and `shell: false`, propagate the child's
+exit code unchanged (`130` included), emit no JSON, and declare no
 `RunExpectation`.
 
 #### Scenario: Create then list shows the workset
@@ -166,9 +166,8 @@ the child's exit code unchanged (`130` included), emit no JSON, and declare no
 #### Scenario: A handover call declares no run expectation
 
 - **WHEN** any terminal-handover member hands the terminal over
-- **THEN** it asserts the wrapped binary's version, spawns with inherited stdio
-  and `shell: false`, declares no `RunExpectation`, and emits no JSON document
-  of its own
+- **THEN** it spawns the embedded copy with inherited stdio and `shell: false`,
+  declares no `RunExpectation`, and emits no JSON document of its own
 
 #### Scenario: A missing or unknown workset subcommand is one document
 
@@ -346,9 +345,9 @@ and pass through read-only, never aliased to `cospec archive`.
 
 #### Scenario: An older runtime relays a clean error
 
-- **WHEN** the resolved wrapped binary predates the `archive` artifact
-- **THEN** cospec relays the wrapped unknown-artifact error and exits non-zero,
-  without a stack trace or partial JSON
+- **WHEN** the wrapped binary does not know the artifact that was asked for
+- **THEN** cospec relays its unknown-artifact error and exits non-zero, without
+  a stack trace or partial JSON
 
 #### Scenario: The schema override reaches the wrapped call
 

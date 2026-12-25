@@ -1,134 +1,36 @@
-import { beforeAll, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
+import { extractEmbeddedOpenspec } from '../../../src/core/openspec-embedded.ts'
 import {
-  assertOpenspecVersion,
   buildWrappedSpawnEnv,
-  checkVersion,
   COLOR_FORCING_ENV_KEYS,
   enforceExpectation,
   localRoot,
-  manifestVersion,
   openspecApplyInstructions,
+  openspecArgv,
   openspecArtifactInstructions,
-  openspecBelow,
   OpenspecCallError,
   openspecList,
-  openspecPackageDir,
   type OpenspecResult,
   openspecStatus,
   PINNED_OPENSPEC_VERSION,
   runOpenspec,
-  satisfiesOpenspecRange,
   threadedArgv,
+  WITHHELD_BUN_ENV_KEYS,
+  withoutWithheldBunEnv,
   WRAPPED_ENV,
   wrappedBunArgv,
   wrappedCallLabel,
-  wrappedOpenspecVersion,
 } from '../../../src/core/openspec.ts'
 import { readdirPreload } from '../../../src/core/readdir-preload.ts'
 
 function result(partial: Partial<OpenspecResult>): OpenspecResult {
   return { stdout: '', stderr: '', exitCode: 0, ...partial }
 }
-
-describe('openspecBelow', () => {
-  test('a parseable version below the floor is below it', () => {
-    expect(openspecBelow('1.8.9', '1.9.0')).toBe(true)
-    expect(openspecBelow('1.0.0', '1.9.0')).toBe(true)
-  })
-  test('the floor and anything above it are not below it', () => {
-    expect(openspecBelow('1.9.0', '1.9.0')).toBe(false)
-    expect(openspecBelow('1.13.1', '1.9.0')).toBe(false)
-    expect(openspecBelow('2.0.0-beta.1', '1.9.0')).toBe(false)
-  })
-  test('an unparseable version is never judged too old', () => {
-    expect(openspecBelow('', '1.9.0')).toBe(false)
-    expect(openspecBelow('dev', '1.9.0')).toBe(false)
-  })
-})
-
-describe('satisfiesOpenspecRange', () => {
-  test('accepts the floor, the pin, and everything up to the ceiling', () => {
-    expect(satisfiesOpenspecRange('1.0.0')).toBe(true) // inclusive floor
-    expect(satisfiesOpenspecRange('1.4.0')).toBe(true)
-    expect(satisfiesOpenspecRange(PINNED_OPENSPEC_VERSION)).toBe(true) // the exact pin
-    expect(satisfiesOpenspecRange('1.99.99')).toBe(true)
-  })
-
-  test('rejects below the floor and at/above the ceiling', () => {
-    expect(satisfiesOpenspecRange('0.23.0')).toBe(false) // last 0.x, just below floor
-    expect(satisfiesOpenspecRange('0.9.0')).toBe(false)
-    expect(satisfiesOpenspecRange('2.0.0')).toBe(false) // exclusive ceiling
-    expect(satisfiesOpenspecRange('2.1.0')).toBe(false)
-  })
-
-  test('fails closed on an unparseable version', () => {
-    expect(satisfiesOpenspecRange('')).toBe(false)
-    expect(satisfiesOpenspecRange('not-a-version')).toBe(false)
-  })
-})
-
-describe('checkVersion', () => {
-  test('passes on any in-range version, trimming trailing whitespace', () => {
-    expect(() => checkVersion(`${PINNED_OPENSPEC_VERSION}\n`, false)).not.toThrow()
-    expect(() => checkVersion('1.0.0', false)).not.toThrow()
-  })
-
-  test('throws the range-naming message below the floor', () => {
-    expect(() => checkVersion('0.23.0', false)).toThrow(
-      /wrapped openspec is 0\.23\.0, expected a version satisfying >=1\.0\.0 <2\.0\.0 — refusing to run/,
-    )
-  })
-
-  test('throws at the 2.x ceiling', () => {
-    expect(() => checkVersion('2.0.0', false)).toThrow(
-      /expected a version satisfying >=1\.0\.0 <2\.0\.0/,
-    )
-  })
-
-  test('drift override skips the check even for an out-of-range version', () => {
-    expect(() => checkVersion('9.9.9', true)).not.toThrow()
-  })
-})
-
-describe('wrappedOpenspecVersion', () => {
-  test('answers the pin without starting a process', () => {
-    const spawns = [spyOn(Bun, 'spawn'), spyOn(Bun, 'spawnSync')]
-    try {
-      expect(wrappedOpenspecVersion()).toBe(PINNED_OPENSPEC_VERSION)
-      expect(() => assertOpenspecVersion()).not.toThrow()
-      for (const spawn of spawns) expect(spawn).not.toHaveBeenCalled()
-    } finally {
-      for (const spawn of spawns) spawn.mockRestore()
-    }
-  })
-
-  test('a manifest that states no version, or cannot be parsed, has none: the check refuses it', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cospec-manifest-'))
-    const at = (text: string): string => {
-      const path = join(dir, 'package.json')
-      writeFileSync(path, text)
-      return manifestVersion(path)
-    }
-    try {
-      expect(at('{"name":"x","version":"1.2.3"}')).toBe('1.2.3')
-      for (const text of ['{"name":"x"}', '{"version":1}', 'null', '{ not json']) {
-        expect(at(text), text).toBe('')
-      }
-      expect(() => checkVersion('', false)).toThrow(/wrapped openspec is <unknown>/)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  test('an unreadable manifest is its own error, not an unknown version', () => {
-    expect(() => manifestVersion('/nonexistent/package.json')).toThrow(/^ENOENT: /)
-  })
-})
 
 describe('WRAPPED_ENV — the env every wrapped spawn forces', () => {
   test('silences openspec first-run stdout/stderr notices and its update check', () => {
@@ -186,6 +88,25 @@ describe('buildWrappedSpawnEnv — strips color-forcing env before applying WRAP
     expect(built.HOME).toBe('/home/x')
     for (const key of COLOR_FORCING_ENV_KEYS) expect(built).not.toHaveProperty(key)
   })
+
+  test('deletes BUN_OPTIONS and BUN_INSPECT_PRELOAD', () => {
+    expect(WITHHELD_BUN_ENV_KEYS).toEqual(['BUN_OPTIONS', 'BUN_INSPECT_PRELOAD'])
+    const built = buildWrappedSpawnEnv({
+      BUN_OPTIONS: './other.js',
+      BUN_INSPECT_PRELOAD: './other.js',
+      HOME: '/home/x',
+    })
+    for (const key of WITHHELD_BUN_ENV_KEYS) expect(built).not.toHaveProperty(key)
+    expect(built.HOME).toBe('/home/x')
+  })
+})
+
+describe('withoutWithheldBunEnv', () => {
+  // Windows names variables without case, and a copy of `process.env` keeps the case given.
+  test('matches a name in any case on Windows only', () => {
+    const built = withoutWithheldBunEnv({ Bun_Options: './other.js' })
+    expect(Object.keys(built)).toEqual(process.platform === 'win32' ? [] : ['Bun_Options'])
+  })
 })
 
 describe('enforceExpectation', () => {
@@ -206,13 +127,6 @@ describe('enforceExpectation', () => {
         denyStdout: [/\bAborted\b/],
       }),
     ).toThrow(/forbidden pattern/)
-  })
-})
-
-describe('binary resolution', () => {
-  test('resolves the bundled openspec package by path', () => {
-    const dir = openspecPackageDir()
-    expect(dir).toContain('@fission-ai')
   })
 })
 
@@ -241,7 +155,7 @@ describe('wrapped calls against the real binary', () => {
     )
   })
 
-  test('version assertion passes so wrapped calls run', async () => {
+  test('a wrapped call runs the pin', async () => {
     const res = await runOpenspec(['--version'], { cwd, expect: { exitCodes: [0] } })
     expect(res.stdout.trim()).toBe(PINNED_OPENSPEC_VERSION)
   }, 30_000)
@@ -334,24 +248,31 @@ describe('threading flags onto a wrapped call', () => {
   })
 })
 
-describe('wrappedBunArgv — the argv of every piped wrapped call', () => {
+describe('openspecArgv — the one place the embedded OpenSpec is started from', () => {
   // The wrapped call runs in the project's directory under the executable's Bun, which reads
   // `.env` files and `bunfig.toml` there unless `--no-env-file` and `--config` say otherwise; the
   // readdir preload stays the first `--preload`, whatever else the argv carries.
-  test('carries the runtime flags after the preload, ahead of the binary', () => {
-    expect(wrappedBunArgv(['list', '--json'])).toEqual([
+  const bundle = (): string => extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
+
+  test('names the extracted bundle, the runtime flags between the preload and it', () => {
+    expect(openspecArgv(['config', 'edit'])).toEqual([
       process.execPath,
       '--preload',
       readdirPreload(),
       ...bunIsolationFlags(),
-      join(openspecPackageDir(), 'bin', 'openspec.js'),
-      '--no-color',
-      'list',
-      '--json',
+      bundle(),
+      'config',
+      'edit',
     ])
   })
 
-  test('keeps the readdir preload first and a handover preload second, the flags after both', () => {
+  test('a piped wrapped call is that argv with --no-color ahead of its arguments', () => {
+    expect(wrappedBunArgv(['list', '--json'])).toEqual(
+      openspecArgv(['--no-color', 'list', '--json']),
+    )
+  })
+
+  test('keeps the readdir preload first and a second preload next, the flags after both', () => {
     const argv = wrappedBunArgv(['config', 'reset'], '/p/handover.mjs')
     expect(argv.slice(0, 5)).toEqual([
       process.execPath,
@@ -361,5 +282,6 @@ describe('wrappedBunArgv — the argv of every piped wrapped call', () => {
       '/p/handover.mjs',
     ])
     expect(argv.slice(5, 5 + bunIsolationFlags().length)).toEqual(bunIsolationFlags())
+    expect(argv[5 + bunIsolationFlags().length]).toBe(bundle())
   })
 })
