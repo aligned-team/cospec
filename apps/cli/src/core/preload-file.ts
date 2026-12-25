@@ -38,7 +38,8 @@ export interface PreloadFile {
  */
 export function writePreloadInto(root: string, file: PreloadFile): string {
   const digest = createHash('sha256').update(file.source).digest('hex')
-  const path = join(root, `${file.stem}-${digest.slice(0, 16)}.${file.extension}`)
+  // Absolute: Bun reads a relative path that starts with neither `./` nor `../` as a package name.
+  const path = resolve(root, `${file.stem}-${digest.slice(0, 16)}.${file.extension}`)
   if (existsSync(path) && readFileSync(path, 'utf8') === file.source) return path
   mkdirSync(root, { recursive: true })
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`

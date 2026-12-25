@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 
 import {
   extractEmbeddedOpenspec,
@@ -40,8 +40,8 @@ describe('extractEmbeddedOpenspec (memoized entry)', () => {
     // Bundle exists and is non-trivial (the whole openspec CLI).
     expect(statSync(binPath).size).toBeGreaterThan(100_000)
 
-    // The synthesized manifest is 2 levels up from the bundle (satisfies the
-    // bundle's runtime `../../package.json` version read) and carries the pin.
+    // The synthesized manifest is 2 levels up from the bundle (openspec's
+    // `getInstallDir` tests that it exists) and carries the pin.
     const manifest = JSON.parse(readFileSync(join(verDir, 'package.json'), 'utf8')) as {
       name: string
       version: string
@@ -58,6 +58,16 @@ describe('extractEmbeddedOpenspec (memoized entry)', () => {
 })
 
 describe('extractEmbeddedOpenspecInto (non-memoized primitive)', () => {
+  test('returns an absolute path for a relative root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cospec-embed-relative-'))
+    const binPath = extractEmbeddedOpenspecInto(
+      relative(process.cwd(), root),
+      PINNED_OPENSPEC_VERSION,
+    )
+    expect(isAbsolute(binPath)).toBe(true)
+    expect(dirname(dirname(dirname(dirname(binPath))))).toBe(root)
+  })
+
   test('re-extracts when the cached bundle is corrupt but the same byte length', () => {
     const root = mkdtempSync(join(tmpdir(), 'cospec-embed-corrupt-'))
     const binPath = extractEmbeddedOpenspecInto(root, PINNED_OPENSPEC_VERSION)

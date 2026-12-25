@@ -192,7 +192,7 @@ describe('every compile invocation carries the four autoload flags', () => {
     for (const file of [
       '.github/workflows/release.yml',
       'apps/cli/mise.toml',
-      'apps/cli/test/integration/pack-standalone.test.ts',
+      'apps/cli/test/fixtures/compiled-binary.ts',
     ])
       expect(where.get(file), file).toBeGreaterThan(0)
   })
@@ -946,7 +946,7 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     reason: 'the formatter, run on a verification.md: not cospec’s entry',
   },
   {
-    files: { 'apps/cli/test/integration/pack-standalone.test.ts': 1 },
+    files: { 'apps/cli/test/fixtures/compiled-binary.ts': 1 },
     head: 'bun build --compile',
     reason: 'a compile, which carries the four `--no-compile-autoload-*` flags (scanned above)',
   },

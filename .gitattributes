@@ -3,3 +3,5 @@
 # `vendor:openspec:check`. Pin its working-tree EOL to LF so the drift check is
 # deterministic regardless of a checkout's core.autocrlf setting.
 apps/cli/THIRD-PARTY-LICENSES.md text eol=lf
+# A checkout must give Bun the patch as committed, or it does not apply.
+patches/*.patch text eol=lf

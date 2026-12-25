@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 
 import {
   bunIsolationFlags,
@@ -34,6 +34,14 @@ describe('writeEmptyBunfigInto', () => {
     expect(Bun.TOML.parse(EMPTY_BUNFIG_SOURCE)).toEqual({})
     expect(writeEmptyBunfigInto(root)).toBe(path)
     expect(readdirSync(root)).toEqual([path.slice(root.length + 1)])
+  })
+
+  // Bun reads a relative path that does not start with `./` or `../` as a package name.
+  test('returns an absolute path for a relative root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cospec-bunfig-'))
+    const path = writeEmptyBunfigInto(relative(process.cwd(), root))
+    expect(isAbsolute(path)).toBe(true)
+    expect(dirname(path)).toBe(root)
   })
 
   test('repairs a file whose content is not the source', () => {
@@ -129,9 +137,9 @@ describe('what the flags stop Bun reading from the working directory', () => {
 })
 
 describe('what the flags stop Bun installing for the working directory', () => {
-  // The OpenSpec bundle's optional `picomatch` import is the real case: Bun, finding no
-  // `node_modules`, installs it from the registry the working directory's `.npmrc` names and
-  // runs it — `--config` does not stop that, and a Node run of the same program fetches nothing.
+  // An import Bun cannot resolve, in a directory with no `node_modules`, is installed from the
+  // registry the working directory's `.npmrc` names and run. `--config` does not stop that, and a
+  // Node run of the same program fetches nothing.
   async function runProbe(
     flags: string[],
   ): Promise<{ stdout: string; hits: string[]; ran: string; stderr: string }> {

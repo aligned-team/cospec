@@ -1,0 +1,30 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 5c37e09..a30fe80 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1,11 +1,7 @@
+-import { createRequire } from "module";
++import pm from "picomatch";
+ import { basename, dirname, normalize, relative, resolve, sep } from "path";
+ import * as nativeFs from "fs";
+ 
+-//#region rolldown:runtime
+-var __require = /* @__PURE__ */ createRequire(import.meta.url);
+-
+-//#endregion
+ //#region src/utils.ts
+ function cleanPath(path) {
+ 	let normalized = normalize(path);
+@@ -437,12 +433,6 @@ var APIBuilder = class {
+ 
+ //#endregion
+ //#region src/builder/index.ts
+-let pm = null;
+-/* c8 ignore next 6 */
+-try {
+-	__require.resolve("picomatch");
+-	pm = __require("picomatch");
+-} catch {}
+ var Builder = class {
+ 	globCache = {};
+ 	options = {

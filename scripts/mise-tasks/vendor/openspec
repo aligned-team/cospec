@@ -17,7 +17,8 @@
 #
 # The bundle is one platform-independent JS file produced with
 # `bun build --target=bun --minify` from the pinned openspec's bin entry (via
-# openspec-bundle.ts, which keeps the bundle to one CLI run). It is
+# openspec-bundle.ts, which keeps the bundle to one CLI run, resolves every
+# module the bundle loads at build time and fails on a lookup left for run time). It is
 # a GENERATED, committed, drift-gated asset: the static `{ type: 'file' }` import
 # that embeds it (apps/cli/src/core/openspec-embedded.ts) must resolve on disk at
 # both `bun run` (dev module-load) and `bun build --compile` time, so it is
@@ -59,8 +60,9 @@ if [[ ! -f "${BIN_ENTRY}" ]]; then
 fi
 
 # `bun build --target=bun --minify` of the bin entry, through a load transform
-# that strips openspec's main-module self-run so the bundle runs the CLI once
-# (see openspec-bundle.ts).
+# that strips openspec's main-module self-run, so the bundle runs the CLI once,
+# and turns openspec's `createRequire` calls into `require` calls (see
+# openspec-build.ts). A lookup the bundle still makes at run time fails the build.
 BUNDLE_GEN="${ROOT}/scripts/mise-tasks/vendor/openspec-bundle.ts"
 
 build() {

@@ -39,14 +39,14 @@ let extracted: string | undefined
  * `extractEmbeddedOpenspec`), so it is safe to call repeatedly — the primitive
  * the unit tests exercise directly.
  *
- * Layout (deliberate — satisfies the bundle's runtime relative reads):
+ * Layout:
  *   <root>/openspec-<version>-<hash>/package.json           synthesized manifest
  *   <root>/openspec-<version>-<hash>/vendor/bin/openspec.js  the bundle
- * The bundle reads `../../package.json` (relative to its own file) at load time
- * for the openspec version; from `vendor/bin/` that resolves to the synthesized
- * manifest carrying the pin. openspec's built-in `schemas/` are NOT needed: a
- * cospec-managed project always has project-local `openspec/schemas/`, which
- * wins openspec's resolution order.
+ * The bundle carries every module it loads, openspec's `../../package.json`
+ * among them, so it loads nothing beside itself. The synthesized manifest stays
+ * because openspec's `getInstallDir` tests that `../../package.json` exists.
+ * openspec's built-in `schemas/` are NOT needed: a cospec-managed project always
+ * has project-local `openspec/schemas/`, which wins openspec's resolution order.
  *
  * The cache dir is keyed on the embedded bundle's content hash, not the openspec
  * version alone: a re-vendored bundle at the SAME pinned version (a bun-toolchain
@@ -54,9 +54,7 @@ let extracted: string | undefined
  * reusing a byte-length-equal stale copy, and on-disk corruption that preserves
  * length is caught by re-hashing the extracted file. The manifest is written
  * (and repaired) independently of the bundle, so a bin-good/manifest-missing
- * cache from an interrupted first run self-heals instead of handing back a path
- * whose sibling manifest is absent (which crashes the spawned openspec with
- * "Cannot find module ../../package.json").
+ * cache from an interrupted first run self-heals.
  *
  * Post-condition: the extracted bundle exists at the expected path and its
  * content hash equals the embedded bundle's; otherwise this throws (the
@@ -65,14 +63,14 @@ let extracted: string | undefined
 export function extractEmbeddedOpenspecInto(root: string, version: string): string {
   const source = readFileSync(openspecBundlePath)
   const digest = sha256(source)
-  const verDir = join(root, `openspec-${version}-${digest.slice(0, 16)}`)
+  // Absolute: Bun reads a relative path that starts with neither `./` nor `../` as a package name.
+  const verDir = resolve(root, `openspec-${version}-${digest.slice(0, 16)}`)
   const binPath = join(verDir, 'vendor', 'bin', 'openspec.js')
   const manifestPath = join(verDir, 'package.json')
 
   mkdirSync(dirname(binPath), { recursive: true })
 
-  // Write or repair the manifest whenever it is missing or wrong — the bundle's
-  // load-time `../../package.json` read must always resolve, even on a warm
+  // Write or repair the manifest whenever it is missing or wrong, even on a warm
   // cache whose bin is present but whose manifest never landed.
   const manifest = `${JSON.stringify({ name: '@fission-ai/openspec', version, type: 'module' })}\n`
   if (!existsSync(manifestPath) || readFileSync(manifestPath, 'utf8') !== manifest) {
