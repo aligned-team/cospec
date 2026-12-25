@@ -1550,7 +1550,7 @@ const NO_OPENSPEC_ROOT = new RootSelectionError({
  * once per process. Production callers omit it and get the real read.
  */
 export interface ValidateDeps {
-  wrappedOpenspecVersion?: () => Promise<string>
+  wrappedOpenspecVersion?: () => string
 }
 
 /**
@@ -1670,7 +1670,7 @@ async function validate(ctx: CommandContext, deps: ValidateDeps): Promise<number
   // changes/archive/, which active-change discovery deliberately excludes, and
   // it must never quietly alter an ordinary invocation.
   if (wantArchived) {
-    const version = await (deps.wrappedOpenspecVersion ?? wrappedOpenspecVersion)()
+    const version = (deps.wrappedOpenspecVersion ?? wrappedOpenspecVersion)()
     const refusal = archivedUnsupportedRefusal(version)
     if (refusal !== undefined) {
       if (flags.json) process.stdout.write(rootSelectionDocument(refusal))

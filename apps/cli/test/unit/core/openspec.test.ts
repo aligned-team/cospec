@@ -1,15 +1,17 @@
-import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
 import {
+  assertOpenspecVersion,
   buildWrappedSpawnEnv,
   checkVersion,
   COLOR_FORCING_ENV_KEYS,
   enforceExpectation,
   localRoot,
+  manifestVersion,
   openspecApplyInstructions,
   openspecArtifactInstructions,
   openspecBelow,
@@ -25,6 +27,7 @@ import {
   WRAPPED_ENV,
   wrappedBunArgv,
   wrappedCallLabel,
+  wrappedOpenspecVersion,
 } from '../../../src/core/openspec.ts'
 import { readdirPreload } from '../../../src/core/readdir-preload.ts'
 
@@ -89,6 +92,41 @@ describe('checkVersion', () => {
 
   test('drift override skips the check even for an out-of-range version', () => {
     expect(() => checkVersion('9.9.9', true)).not.toThrow()
+  })
+})
+
+describe('wrappedOpenspecVersion', () => {
+  test('answers the pin without starting a process', () => {
+    const spawns = [spyOn(Bun, 'spawn'), spyOn(Bun, 'spawnSync')]
+    try {
+      expect(wrappedOpenspecVersion()).toBe(PINNED_OPENSPEC_VERSION)
+      expect(() => assertOpenspecVersion()).not.toThrow()
+      for (const spawn of spawns) expect(spawn).not.toHaveBeenCalled()
+    } finally {
+      for (const spawn of spawns) spawn.mockRestore()
+    }
+  })
+
+  test('a manifest that states no version, or cannot be parsed, has none: the check refuses it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cospec-manifest-'))
+    const at = (text: string): string => {
+      const path = join(dir, 'package.json')
+      writeFileSync(path, text)
+      return manifestVersion(path)
+    }
+    try {
+      expect(at('{"name":"x","version":"1.2.3"}')).toBe('1.2.3')
+      for (const text of ['{"name":"x"}', '{"version":1}', 'null', '{ not json']) {
+        expect(at(text), text).toBe('')
+      }
+      expect(() => checkVersion('', false)).toThrow(/wrapped openspec is <unknown>/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('an unreadable manifest is its own error, not an unknown version', () => {
+    expect(() => manifestVersion('/nonexistent/package.json')).toThrow(/^ENOENT: /)
   })
 })
 

@@ -17,7 +17,7 @@ import type { CommandContext } from '../../src/cli.ts'
 import * as configModule from '../../src/commands/config.ts'
 import * as doctorModule from '../../src/commands/doctor.ts'
 import * as worksetModule from '../../src/commands/workset.ts'
-import { localRoot, OpenspecCallError, PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
+import { localRoot, OpenspecCallError } from '../../src/core/openspec.ts'
 import * as remediesModule from '../../src/core/remedies.ts'
 import { REMEDIES } from '../../src/core/remedies.ts'
 import { notRelayed } from '../contract/support/remedy-sources.ts'
@@ -140,10 +140,8 @@ async function stubbed<T>(
     const argv = fromBin.slice(2)
     if (preload !== undefined) spawned.pipedPreloaded.push(argv)
     if (opts?.stdin === 'pipe') spawned.pipedWithInput.push(argv)
-    const reply: Answer | Error =
-      argv.length === 1 && argv[0] === '--version'
-        ? { stdout: `${PINNED_OPENSPEC_VERSION}\n` }
-        : (spawned.piped.push(argv), answer(argv))
+    spawned.piped.push(argv)
+    const reply = answer(argv)
     if (reply instanceof Error) throw reply
     return {
       stdout: new Response(reply.stdout ?? '').body,

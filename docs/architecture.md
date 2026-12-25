@@ -167,20 +167,22 @@ cospec spawns OpenSpec; it never imports it.
   `program.parse()` as a side effect. Deep-importing its `dist/*` internals is
   also forbidden — those are not a stable interface.
 - **Version assertion.** Before the first wrapped call in a process, cospec
-  asserts `openspec --version` satisfies the accepted range `>=1.0.0 <2.0.0`
-  (the `OPENSPEC_VERSION_RANGE` constant). An out-of-range version exits 1 with
-  a refusal message naming the range and a `COSPEC_ALLOW_OPENSPEC_DRIFT=1`
-  override for the brave (which makes cospec version-blind but does not make an
-  out-of-range binary safe to wrap). Separately, the repo pins one exact build
-  for dev/CI — `PINNED_OPENSPEC_VERSION` (`1.17.0`), the version the contract
-  suite is probed against. The dep pin, the `mise.toml` pin, that constant, and
-  the live binary are held coherent by the version tripwire contract test (the
-  pin is exact and in range; the binary reports it and satisfies the range), so
-  a bump breaks the test suite first. The floor of the accepted range
-  (`>=1.0.0`) is deliberately not raised alongside the pin — every per-surface
-  runtime minimum below (`instructions archive` needs `>=1.7.0`,
-  `validate --archived` needs `>=1.9.0`) is enforced as its own runtime check,
-  not by narrowing what version cospec will wrap at all.
+  asserts that the version `openspec --version` prints satisfies the accepted
+  range `>=1.0.0 <2.0.0` (the `OPENSPEC_VERSION_RANGE` constant). It reads that
+  version where the binary does, in the resolved package's `package.json`, and
+  starts no process to ask. An out-of-range version exits 1 with a refusal
+  message naming the range and a `COSPEC_ALLOW_OPENSPEC_DRIFT=1` override for
+  the brave (which makes cospec version-blind but does not make an out-of-range
+  binary safe to wrap). Separately, the repo pins one exact build for dev/CI —
+  `PINNED_OPENSPEC_VERSION` (`1.17.0`), the version the contract suite is probed
+  against. The dep pin, the `mise.toml` pin, that constant, and the live binary
+  are held coherent by the version tripwire contract test (the pin is exact and
+  in range; the binary reports it and satisfies the range), so a bump breaks the
+  test suite first. The floor of the accepted range (`>=1.0.0`) is deliberately
+  not raised alongside the pin — every per-surface runtime minimum below
+  (`instructions archive` needs `>=1.7.0`, `validate --archived` needs
+  `>=1.9.0`) is enforced as its own runtime check, not by narrowing what version
+  cospec will wrap at all.
 - **The contract oracle runs the binary as cospec does.** Differential contract
   rows ask the pinned binary for the expected answer at test time — through
   `oracle()` (`test/contract/support/upstream-oracle.ts`) or through

@@ -20,6 +20,7 @@ import {
   PINNED_OPENSPEC_VERSION,
   satisfiesOpenspecRange,
   WRAPPED_ENV,
+  wrappedOpenspecVersion,
 } from '../../src/core/openspec.ts'
 import { openspec, REPO_ROOT } from '../fixtures/support.ts'
 
@@ -75,6 +76,8 @@ describe('openspec version tripwire', () => {
     expect(res.exitCode).toBe(0)
     const version = res.stdout.trim()
     expect(version).toBe(PINNED_OPENSPEC_VERSION)
+    // cospec reads the version from the package's manifest instead of asking the binary.
+    expect(wrappedOpenspecVersion()).toBe(version)
     expect(satisfiesOpenspecRange(version)).toBe(true)
     expect(() => checkVersion(version, false)).not.toThrow()
   })

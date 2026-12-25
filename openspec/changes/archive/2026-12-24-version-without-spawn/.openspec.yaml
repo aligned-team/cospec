@@ -1,0 +1,4 @@
+schema: perf
+created: 2026-12-24
+x-cospec-schema-version: 2
+skip_specs: true

@@ -11,7 +11,6 @@ import { join } from 'node:path'
 
 import { formatLocalDate, run as archiveRun } from '../../../src/commands/archive.ts'
 import { ARCHIVE_REFUSAL_REASONS } from '../../../src/core/archive-output.ts'
-import { PINNED_OPENSPEC_VERSION } from '../../../src/core/openspec.ts'
 import { fromBinPath } from '../../fixtures/wrapped-argv.ts'
 import {
   ctx,
@@ -260,13 +259,11 @@ async function archiveJson(
     const argv = fromBinPath(cmd).slice(2)
     // Revalidation's delegated `validate` is the real binary's.
     if (argv[0] === 'validate') return originalSpawn(cmd, opts)
-    const version = argv.length === 1 && argv[0] === '--version'
-    if (!version) spawned++
-    const exitCode = version ? 0 : (binary?.(cwd, id) ?? 0)
+    spawned++
     return {
-      stdout: new Response(version ? `${PINNED_OPENSPEC_VERSION}\n` : '').body,
-      stderr: new Response(version ? '' : stderr).body,
-      exited: Promise.resolve(exitCode),
+      stdout: new Response('').body,
+      stderr: new Response(stderr).body,
+      exited: Promise.resolve(binary?.(cwd, id) ?? 0),
     }
   }
   try {

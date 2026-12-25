@@ -427,7 +427,7 @@ describe("validate --archived: the command's own refusal branch below the versio
     roots.push(dir)
     return dir
   }
-  const oldVersion = { wrappedOpenspecVersion: () => Promise.resolve('1.8.0') }
+  const oldVersion = { wrappedOpenspecVersion: () => '1.8.0' }
 
   test('--json: exactly one parseable refusal document on stdout, nothing on stderr', async () => {
     const cwd = repo()

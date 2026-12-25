@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { isBrokenPipe } from './broken-pipe.ts'
@@ -178,7 +179,7 @@ export type OpenspecResolution =
  * The resolution a wrapped call would use, in order:
  *   1. the project's own `node_modules` copy (dev, and any consumer that
  *      installs openspec) — resolved by path via `openspecPackageDir()`. Its
- *      version is still asserted against the accepted range by `assertVersion`.
+ *      version is still asserted against the accepted range by `assertOpenspecVersion`.
  *   2. the embedded bundle. This is what makes a standalone (mise /
  *      GitHub-release) install self-contained: no node_modules, no bun, no npm.
  *      The embedded copy is by construction the pin, so it satisfies the
@@ -394,24 +395,43 @@ export function openspecBelow(version: string, floor: string): boolean {
   return parsed !== null && compareSemver(parsed, parseSemverOrThrow(floor)) < 0
 }
 
-let versionRead: Promise<string> | undefined
+let versionRead: string | undefined
 
-/** The wrapped binary's `--version`, read once per process (memoized). */
-export function wrappedOpenspecVersion(): Promise<string> {
-  versionRead ??= spawnRaw(['--version'], process.cwd()).then((res) => res.stdout.trim())
+/**
+ * The version the wrapped binary's `--version` prints, read once per process (memoized) from where
+ * the binary reads it: its package's own `package.json`, which cospec writes for the embedded copy.
+ * Starting the binary to ask cost every command a second runtime startup.
+ */
+export function wrappedOpenspecVersion(): string {
+  versionRead ??= readWrappedVersion()
   return versionRead
 }
 
-let versionAsserted: Promise<void> | undefined
+function readWrappedVersion(): string {
+  const resolved = resolveOpenspec()
+  return resolved.source === 'embedded'
+    ? resolved.version
+    : manifestVersion(join(resolved.packageDir, 'package.json'))
+}
 
-/** Assert the wrapped version once per process (memoized). */
-function assertVersion(): Promise<void> {
-  versionAsserted ??= (async () => {
-    const allowDrift = process.env.COSPEC_ALLOW_OPENSPEC_DRIFT === '1'
-    if (allowDrift) return
-    checkVersion(await wrappedOpenspecVersion(), false)
-  })()
-  return versionAsserted
+/** The `version` of the `package.json` at `path`; empty when the file states none. */
+export function manifestVersion(path: string): string {
+  let manifest: unknown
+  try {
+    manifest = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    // The binary cannot start over a broken manifest either: its version is unknown.
+    if (error instanceof SyntaxError) return ''
+    throw error
+  }
+  const version = (manifest as { version?: unknown } | null)?.version
+  return typeof version === 'string' ? version : ''
+}
+
+/** Assert the wrapped version, which every wrapped call owes before it starts the binary. */
+export function assertOpenspecVersion(): void {
+  if (process.env.COSPEC_ALLOW_OPENSPEC_DRIFT === '1') return
+  checkVersion(wrappedOpenspecVersion(), false)
 }
 
 /**
@@ -423,7 +443,7 @@ export async function spawnOpenspec(
   cwd: string,
   shape: SpawnShape = {},
 ): Promise<OpenspecResult> {
-  await assertVersion()
+  assertOpenspecVersion()
   return spawnRaw(args, cwd, shape)
 }
 
