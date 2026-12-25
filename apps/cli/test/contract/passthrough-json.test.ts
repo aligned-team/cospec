@@ -727,18 +727,6 @@ describe('config relays the binary’s own answer and reason (review round 2)', 
 // --- 7. a missing working directory ------------------------------------------
 
 /**
- * cospec run from source with Bun's transpiler cache off: the cache would
- * otherwise land in the fixture's sandboxed home, and the rows assert the
- * refusal writes nothing there.
- */
-function runUncached(argv: string[], root: string): Promise<SpawnResult> {
-  return cospec(argv, {
-    cwd: root,
-    env: { ...oracleEnv(root), BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' },
-  })
-}
-
-/**
  * The fixture's tree with cospec's cache already holding the readdir preload and the empty
  * bunfig every wrapped spawn names, as after any earlier cospec run: a forward row (`schemas`)
  * asks the binary in a scratch directory before it refuses, and that spawn finds both in place
@@ -775,7 +763,7 @@ describe('a --cwd that does not exist is refused before any spawn (ledger 7.1, 7
       const root = plainRoot()
       const missing = join(root, 'no-such-dir')
       const tree = warmTree(root)
-      const co = await runUncached([...command, '--cwd', missing], root)
+      const co = await runCospec([...command, '--cwd', missing], root)
       expect(co.exitCode, detail(co)).toBe(1)
       expect(co.stdout, detail(co)).toBe('')
       expect(co.stderr, detail(co)).toBe(`cospec: directory not found: ${missing}\n`)
@@ -786,7 +774,7 @@ describe('a --cwd that does not exist is refused before any spawn (ledger 7.1, 7
       const root = plainRoot()
       const missing = join(root, 'no-such-dir')
       const tree = warmTree(root)
-      const co = await runUncached([...command, '--cwd', missing, '--json'], root)
+      const co = await runCospec([...command, '--cwd', missing, '--json'], root)
       expect(co.exitCode, detail(co)).toBe(1)
       expect(documentCount(co.stdout), detail(co)).toBe(1)
       expect(JSON.parse(co.stdout)).toEqual({

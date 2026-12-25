@@ -33,6 +33,9 @@
 //    it). `node:child_process`'s `spawnSync` turns a throw from `Bun.spawnSync` into its
 //    result's `error`, so it is wrapped to throw the refusal instead. The opt-out variable is
 //    deleted from `process.env` first: only a spawn's own `env` counts.
+// 8. Bun's transpiler cache: Bun keeps it under the home, and a test's CLI runs each get a fresh
+//    one, so each would compile the CLI's modules again: a fifth of the CPU time of an
+//    `init`. All of them share one in the sandbox instead (entries are keyed by content).
 
 import { afterAll, beforeEach, mock } from 'bun:test'
 import type * as ChildProcess from 'node:child_process'
@@ -101,6 +104,7 @@ if (registry[REAL_HOMES_KEY] === undefined) {
   }
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
   Object.assign(process.env, dirs)
+  process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = join(root, 'transpiler-cache')
 
   // Bun's `os.homedir()` is the home the process started with, whatever `process.env.HOME` is
   // assigned afterwards, so every in-process `homedir()` call (the completion and schema
