@@ -6,13 +6,15 @@
 // (scripts/install/test/install-ps1.Tests.ps1) injects both CPU sources, but needs Windows, so
 // this file holds the same facts where any machine can check them: the constructs the script
 // must contain, and the workflow steps that run the installer under `shell: powershell` (5.1)
-// beside `shell: pwsh`.
+// beside `shell: pwsh`. It also holds the script's text rules for replacing cospec.exe.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { parse } from 'yaml'
+
+import { PACKAGE_NAME } from '../../src/commands/version.ts'
 
 const ROOT = resolve(import.meta.dir, '../../../..')
 const INSTALLER = readFileSync(resolve(ROOT, 'scripts/install/install.ps1'), 'utf8')
@@ -96,6 +98,28 @@ describe('install.ps1 CPU detection matches OpenSpec 1.17.0', () => {
     expect(body).toContain("return 'x64'")
     expect(body).toContain("return 'arm64'")
     expect(body).toContain('unsupported Windows architecture')
+  })
+})
+
+// --- replacing cospec.exe --------------------------------------------------------------------------
+
+describe('install.ps1 text that the Pester rows cannot hold on every machine', () => {
+  // Windows PowerShell 5.1 reads a script file with no BOM in the ANSI code page.
+  test('is ASCII', () => {
+    expect([...INSTALLER].filter((char) => char.codePointAt(0)! > 0x7f)).toEqual([])
+  })
+
+  test('names the published package in its npm install command', () => {
+    const body = functionBody(INSTALLER, 'Get-CospecAntivirusAdvice')
+    expect(body, 'function Get-CospecAntivirusAdvice').toBeDefined()
+    expect(body).toContain(`npm install -g ${PACKAGE_NAME}'`)
+  })
+
+  // On an existing target `Move-Item -Force` deletes it before the move that can still fail.
+  test('no Move-Item uses -Force', () => {
+    const moves = CODE.match(/Move-Item\b[^\n;|}]*/g) ?? []
+    expect(moves.length).toBeGreaterThan(0)
+    expect(moves.filter((move) => /\s-Force\b/i.test(move))).toEqual([])
   })
 })
 
