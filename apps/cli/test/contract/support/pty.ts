@@ -32,7 +32,7 @@ export type PtyKey = { after: string } & (
   | { signal: NodeJS.Signals; send?: never }
 )
 
-/** How long a run may take before the driver kills it and fails with what it saw. */
+/** How long a run may take, unless its caller says, before the driver kills it and fails. */
 const DEADLINE_MS = 20_000
 
 /** How long the driver waits after the prompt's text, so the whole prompt is drawn. */
@@ -47,8 +47,14 @@ const SETTLE_MS = 250
  */
 export async function ptyRun(
   cmd: readonly string[],
-  opts: { cwd: string; env: Record<string, string>; key?: PtyKey | readonly PtyKey[] },
+  opts: {
+    cwd: string
+    env: Record<string, string>
+    key?: PtyKey | readonly PtyKey[]
+    deadlineMs?: number
+  },
 ): Promise<PtyRun> {
+  const deadlineMs = opts.deadlineMs ?? DEADLINE_MS
   const chunks: Uint8Array[] = []
   const decoder = new TextDecoder()
   let seen = ''
@@ -87,7 +93,7 @@ export async function ptyRun(
   const timer = setTimeout(() => {
     timedOut = true
     proc.kill('SIGKILL')
-  }, DEADLINE_MS)
+  }, deadlineMs)
   const text = (): string => new TextDecoder().decode(Buffer.concat(chunks))
   try {
     let from = 0
@@ -106,7 +112,7 @@ export async function ptyRun(
     await Promise.race([eof, Bun.sleep(2_000)])
     if (timedOut)
       throw new Error(
-        `pty: ${cmd.join(' ')} outlived ${DEADLINE_MS}ms; terminal: ${JSON.stringify(text())}`,
+        `pty: ${cmd.join(' ')} outlived ${deadlineMs}ms; terminal: ${JSON.stringify(text())}`,
       )
     return { exitCode, output: text() }
   } finally {
