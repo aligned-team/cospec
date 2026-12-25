@@ -6,6 +6,7 @@ import { parse } from 'yaml'
 
 import pkg from '../../package.json'
 import { canonFile } from '../canon/embedded.ts'
+import { canonYaml } from '../canon/yaml.ts'
 import {
   adapterFor,
   buildSkillFrontmatter,
@@ -116,9 +117,10 @@ export interface WorkflowManifest {
  * canon dir on disk) reads it too.
  */
 export function readWorkflowManifest(canonDir?: string): WorkflowManifest {
-  const file =
-    canonDir === undefined ? canonFile('workflows/harness.yaml') : join(canonDir, 'harness.yaml')
-  const manifest = parse(readFileSync(file, 'utf8')) as WorkflowManifest
+  const manifest =
+    canonDir === undefined
+      ? canonYaml<WorkflowManifest>('workflows/harness.yaml')
+      : (parse(readFileSync(join(canonDir, 'harness.yaml'), 'utf8')) as WorkflowManifest)
   for (const w of manifest.workflows) checkPorted(w)
   return manifest
 }
