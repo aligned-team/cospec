@@ -64,6 +64,16 @@ your `PATH`, it says so and you add it yourself. `install.ps1` adds the
 directory to your user `PATH` unless `COSPEC_NO_MODIFY_PATH=1`; open a new
 terminal to pick it up.
 
+On Windows, `install.ps1` starts the new `cospec.exe` before it replaces the old
+one. If another program holds a file it needs (the download, the new
+`cospec.exe` or the old one), it tries again for about five seconds. A
+`cospec.exe` that is running can be replaced: the old copy stays beside it as
+`cospec.exe.old-<id>` until a later install can remove it. If the download or
+the new file disappears, or the new file does not start, the script says that
+antivirus software is the likely cause and shows the npm command; a file built
+for another machine is reported as that instead. When an install fails, the
+`cospec.exe` you had is kept.
+
 `install.sh` is POSIX `sh` and needs `curl` or `wget`, `tar`, and `sha256sum` or
 `shasum`. `install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7 (CI
 installs under both). On Apple silicon, a shell running under Rosetta still gets
