@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
 import { COSPEC_TYPES, findNestedChangesIn } from '../../src/core/change.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { cleanupAll, mkTempRepo, REPO_ROOT } from '../fixtures/support.ts'
 
 afterAll(cleanupAll)

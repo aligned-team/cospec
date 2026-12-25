@@ -1002,17 +1002,12 @@ describe('resolveRoot — quiet (ledger 5.25, design D7, D8)', () => {
   }, 15_000)
 })
 
-/**
- * The wrapped-binary argv (after `<bun> [--preload <file>…] <openspec bin> --no-color`) of every
- * spawn `fn` makes, minus the memoized version assertion.
- */
+/** The wrapped-binary argv (what follows `<openspec bin> --no-color`) of every spawn `fn` makes. */
 async function spawnedArgs(fn: () => Promise<unknown>): Promise<string[][]> {
   const spy = spyOn(Bun, 'spawn')
   try {
     await fn()
-    return spy.mock.calls
-      .map((call) => fromBinPath(call[0] as string[]).slice(2))
-      .filter((args) => !(args.length === 1 && args[0] === '--version'))
+    return spy.mock.calls.map((call) => fromBinPath(call[0] as string[]).slice(2))
   } finally {
     spy.mockRestore()
   }

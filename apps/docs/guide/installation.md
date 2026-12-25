@@ -194,11 +194,10 @@ bun run cospec init
 
 :::
 
-npm installs want Node 22.12 or newer — the floor the wrapped
-`@fission-ai/openspec` package declares, and the `engines.node` cospec
-publishes. On an older Node, npm warns (`EBADENGINE`), and it refuses the
-install under `engine-strict`. The standalone binary, mise and Nix installs need
-no Node.
+npm installs want Node 22.12 or newer to start the launcher, and that is the
+`engines.node` cospec publishes. On an older Node, npm warns (`EBADENGINE`), and
+it refuses the install under `engine-strict`. The standalone binary, mise and
+Nix installs need no Node.
 
 ## Standalone binary
 
@@ -209,22 +208,33 @@ the same and checks the archive's checksum for you. The binary is fully
 self-contained — no JS runtime, no `node_modules`, no separate install step. The
 binary embeds a pinned build of the OpenSpec CLI and runs it with its own
 bundled runtime, so every wrapped command (`new`, `validate`, `apply`,
-`archive`, …) works out of the box. Run `cospec doctor` to see which OpenSpec
-build is actually in effect, including when it's the embedded one.
+`archive`, …) works out of the box.
 
 ## Resolving OpenSpec
 
-cospec never runs `openspec` off your `$PATH`. On every wrapped call it resolves
-the real binary in order: first, a project dependency — if your project has
-`@fission-ai/openspec` installed (any version in the accepted range), that copy
-is used; otherwise it falls back to the pinned copy embedded in the cospec
-binary itself. This means a project-level install always wins, letting you pin
-your own OpenSpec version, while the standalone binary still works with zero
-setup. See [How it relates to OpenSpec](/concepts/how-it-relates-to-openspec)
-for the exact version pin and accepted range.
+cospec always runs the copy of OpenSpec it ships, at one version. This holds for
+every install (standalone, npm global or project, `npx`, `bunx`, mise and Nix)
+and for a run from a source checkout. Nothing in your project, its parent
+directories, `node_modules` or your environment chooses another copy, and cospec
+never runs `openspec` off your `$PATH`.
 
-The embedded copy includes OpenSpec's built-in `spec-driven` schema, so changes
-started with OpenSpec can be finished with the standalone binary.
+A project's own OpenSpec is ignored. If you installed `@fission-ai/openspec` at
+another version, cospec does not run it; your own `openspec` command still does.
+The `COSPEC_ALLOW_OPENSPEC_DRIFT` setting is gone, and setting it has no effect.
+
+An npm install of cospec brings no `@fission-ai/openspec` package and no
+`openspec` command. A script that ran the `openspec` command that came with
+cospec must install `@fission-ai/openspec` itself.
+
+`cospec version` prints the OpenSpec version cospec runs. The copy includes
+OpenSpec's built-in `spec-driven` schema, so changes started with OpenSpec can
+be finished with cospec. cospec writes the copy into
+[its cache directory](/reference/configuration#the-cache-directory), so the
+paths that `cospec schema which` and `cospec templates` print for a built-in
+schema are in that folder.
+
+See [How it relates to OpenSpec](/concepts/how-it-relates-to-openspec) for the
+version pin.
 
 ## Scaffolding a project
 

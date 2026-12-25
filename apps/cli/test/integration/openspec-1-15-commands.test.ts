@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 
 import pkg from '../../package.json'
 import { NAME_WIDTH } from '../../src/commands/view.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
 import { cleanupAll, cospec, mkTempRepo, writeFiles } from '../fixtures/support.ts'
 import { authorCi, authorFeat, blockersHard } from './support.ts'
 
@@ -187,7 +188,7 @@ describe('cospec version', () => {
     })
     expect(res.exitCode).toBe(0)
     expect(res.stdout).toContain(`cospec ${pkg.version} (source)`)
-    expect(res.stdout).toMatch(/^OpenSpec \d+\.\d+\.\d+ \((package|embedded), in range/m)
+    expect(res.stdout).toContain(`\nOpenSpec ${PINNED_OPENSPEC_VERSION} (embedded)\n`)
     expect(res.stdout).not.toContain('Update')
   }, 30_000)
 

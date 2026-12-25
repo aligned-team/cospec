@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { installCompletion } from '../../../src/core/completions/install.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 import {
   COSPEC_ON,
   OPENSPEC_ON,

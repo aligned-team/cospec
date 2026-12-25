@@ -12,7 +12,8 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { openspecPackageDir, PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 
 /** What `src/harness/released-fingerprints.ts` exports (design T1). */
 interface VendoredTable {

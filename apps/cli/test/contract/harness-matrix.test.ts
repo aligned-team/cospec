@@ -26,7 +26,6 @@ import { dirname, join } from 'node:path'
 
 import { parse } from 'yaml'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import {
   adapterFor,
   commandPath,
@@ -34,6 +33,7 @@ import {
   type HarnessAdapter,
 } from '../../src/harness/adapters.ts'
 import { type HarnessName, renderHarnessFiles } from '../../src/harness/render.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { cleanupAll, cospec, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 import { TEST_VERSION, TYPE_TABLE } from '../unit/harness/fixtures.ts'
 import { cutHead, readFixture, type UpstreamInitCapture } from './support/upstream-init-capture.ts'

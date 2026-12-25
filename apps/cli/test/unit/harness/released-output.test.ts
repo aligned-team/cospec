@@ -16,7 +16,6 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   decodeGenerated,
   fingerprintGeneratedContent,
@@ -29,6 +28,7 @@ import {
   RELEASED_OUTPUT_DIR,
 } from '../../contract/support/released-corpus-capture.ts'
 import { replaceFirstNewline } from '../../fixtures/first-newline.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 interface SkillGeneration {
   getSkillTemplates(): { template: unknown; dirName: string }[]

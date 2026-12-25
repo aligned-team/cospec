@@ -22,7 +22,7 @@ import {
   scenarioNameFromHeader,
   type UnappliedContent,
 } from '../../../src/core/deltas.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 describe('parseDeltaSpec', () => {
   test('parses an ADDED requirement with SHALL and a scenario', () => {
@@ -387,7 +387,7 @@ The system SHALL do something.
   })
 
   // The gap this arm closes: on the count arm alone a same-count name swap is a
-  // silent scenario deletion, and openspec 1.0.0–1.7.x merges it at exit 0.
+  // silent scenario deletion, which openspec before 1.8.0 merged at exit 0.
   test('a same-count scenario NAME swap is a drop, naming the lost scenario', () => {
     const p = parseDeltaSpec(
       `## MODIFIED Requirements

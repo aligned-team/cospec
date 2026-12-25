@@ -165,7 +165,8 @@ describe('the wrapped binary sees the shell environment only', () => {
     const bun = oracleSpawn(['config', 'path'], root, { cwd: hostile.dir })
     expect(bun.cmd[0]).toBe(process.execPath)
     for (const flag of ['--no-env-file', '--no-install']) expect(bun.cmd).toContain(flag)
-    expect(bun.cmd.some((a) => a.startsWith('--config='))).toBe(true)
+    for (const flag of ['--config=', '--tsconfig-override='])
+      expect(bun.cmd.some((a) => a.startsWith(flag))).toBe(true)
     expect(bun.cmd.indexOf('--preload')).toBeLessThan(bun.cmd.indexOf('--no-env-file'))
   })
 

@@ -24,12 +24,7 @@ import {
 } from '../core/forward-relay.ts'
 import { preloadedArgv } from '../core/handover-preload.ts'
 import { isInteractive } from '../core/interactive.ts'
-import {
-  assertOpenspecVersion,
-  isTextFailure,
-  openspecBin,
-  passthroughOpenspec,
-} from '../core/openspec.ts'
+import { isTextFailure, passthroughOpenspec, withoutWithheldBunEnv } from '../core/openspec.ts'
 import { respellLines } from '../core/remedies.ts'
 import { assertInvocationDirectory } from '../core/root.ts'
 
@@ -220,16 +215,13 @@ export async function runWorksetOpen(
   const name = parsed.ok ? parsed.parsed.positionals[0] : undefined
   if (name === undefined) throw new Error('cospec workset open: a parsed argv named no workset')
   if (await openIsRefused(ctx, name)) return openPiped(ctx, rest)
-  // The version assertion every wrapped call owes, made before the child takes the terminal.
-  assertOpenspecVersion()
-  const bin = openspecBin()
-  const proc = Bun.spawn(preloadedArgv(bin, ['workset', 'open', ...rest]), {
+  const proc = Bun.spawn(preloadedArgv(['workset', 'open', ...rest]), {
     cwd: ctx.cwd,
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
     env: {
-      ...process.env,
+      ...withoutWithheldBunEnv(process.env),
       BUN_BE_BUN: '1',
       OPENSPEC_TELEMETRY: '0',
       OPENSPEC_NO_COMPLETIONS: '1',

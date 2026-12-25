@@ -19,7 +19,6 @@ import {
   checkForUpdate,
   compareVersions,
   DEFAULT_REGISTRY_URL,
-  describeWrapped,
   detectChannel,
   detectInstall,
   type InstallInfo,
@@ -33,8 +32,10 @@ import {
   renderText,
   upgradeAdvice,
   upgradeCommand,
+  WRAPPED_OPENSPEC,
 } from '../../../src/commands/version.ts'
 import { commandRow } from '../../../src/core/command-table.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../../src/core/openspec.ts'
 import { OPT_OUT_NAMES, optOutCases } from '../../fixtures/opt-out-matrix.ts'
 
 const COMPILED: InstallProbe = {
@@ -316,19 +317,19 @@ describe('the version document', () => {
     scope: 'standalone',
     type: 'standalone',
   }
-  const wrapped = describeWrapped('1.15.0', 'embedded')
+  const wrapped = WRAPPED_OPENSPEC
 
   test("without --check: upstream's keys, no update, the wrapped binary under openspec", () => {
     const doc = buildDocument('0.12.0', install, wrapped)
     expect(Object.keys(doc)).toEqual(['schemaVersion', 'version', 'install', 'openspec'])
     expect(doc.openspec).toEqual({
-      version: '1.15.0',
+      version: PINNED_OPENSPEC_VERSION,
       source: 'embedded',
       inRange: true,
-      range: '>=1.0.0 <2.0.0',
+      range: PINNED_OPENSPEC_VERSION,
     })
     expect(renderText(doc)).toBe(
-      'cospec 0.12.0 (standalone)\nOpenSpec 1.15.0 (embedded, in range >=1.0.0 <2.0.0)\n',
+      `cospec 0.12.0 (standalone)\nOpenSpec ${PINNED_OPENSPEC_VERSION} (embedded)\n`,
     )
   })
 
@@ -362,7 +363,7 @@ describe('the version document', () => {
     })
     expect(renderText(doc)).toBe(
       'cospec 0.12.0 (nix)\n' +
-        'OpenSpec 1.15.0 (embedded, in range >=1.0.0 <2.0.0)\n' +
+        `OpenSpec ${PINNED_OPENSPEC_VERSION} (embedded)\n` +
         'Update available: 0.13.0\n' +
         '  Installed through Nix: update the flake input or the package that provides cospec.\n',
     )
@@ -395,14 +396,6 @@ describe('the version document', () => {
     expect(upgradeCommand('mise')).toBe('mise upgrade')
     expect(upgradeCommand('standalone')).toBe('cospec install')
     expect(upgradeCommand('source')).toBeNull()
-  })
-
-  test('a wrapped binary outside the range is flagged and names the remedy', () => {
-    const out = describeWrapped('2.1.0', 'package')
-    expect(out.inRange).toBe(false)
-    expect(out.remedy).toContain('outside >=1.0.0 <2.0.0')
-    expect(renderText(buildDocument('1.0.0', install, out))).toContain('OUT OF RANGE')
-    expect(describeWrapped('unknown', 'package').inRange).toBe(false)
   })
 })
 
@@ -456,15 +449,5 @@ describe('cospec install helpers', () => {
   test('only a package-manager copy has a removal command', () => {
     expect(removeCommandFor(npm)).toBe('npm uninstall -g @aligned-team/cospec')
     expect(removeCommandFor(standalone)).toBeNull()
-  })
-})
-
-describe('list --archived floor', () => {
-  test('a wrapped OpenSpec below 1.14.0 is refused; the pin and an unparseable version are not', async () => {
-    const { listArchivedUnsupported } = await import('../../../src/commands/list.ts')
-    expect(listArchivedUnsupported('1.13.2')).toContain('need OpenSpec >=1.14.0')
-    expect(listArchivedUnsupported('1.14.0')).toBeUndefined()
-    expect(listArchivedUnsupported('1.15.0')).toBeUndefined()
-    expect(listArchivedUnsupported('garbage')).toBeUndefined()
   })
 })

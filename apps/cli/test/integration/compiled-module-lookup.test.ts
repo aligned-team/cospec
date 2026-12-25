@@ -26,10 +26,7 @@ const PACKAGES = [
   ...readFileSync(join(REPO_ROOT, 'apps/cli/THIRD-PARTY-LICENSES.md'), 'utf8').matchAll(
     /^## (@?[^@\s]+)@/gm,
   ),
-]
-  .map((match) => match[1]!)
-  // The one package a project may bring itself (`openspecPackageDir`).
-  .filter((name) => name !== '@fission-ai/openspec')
+].map((match) => match[1]!)
 
 let project = ''
 let loaded = ''

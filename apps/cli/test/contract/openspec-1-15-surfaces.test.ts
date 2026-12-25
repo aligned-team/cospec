@@ -178,9 +178,9 @@ describe('5.1 cospec version keeps upstream document shape', () => {
     expect(cs.json.update).toBeUndefined()
     expect(cs.json.openspec).toEqual({
       version: PINNED_OPENSPEC_VERSION,
-      source: 'package',
+      source: 'embedded',
       inRange: true,
-      range: '>=1.0.0 <2.0.0',
+      range: PINNED_OPENSPEC_VERSION,
     })
     expect((cs.json.install as Row).type).toBe('source')
   }, 30_000)

@@ -68,8 +68,8 @@ describe('isArchiveTargetFor', () => {
   })
 
   test('accepts BOTH forms for a slug that already carries a date prefix', () => {
-    // openspec 1.7.0+ keeps the prefix verbatim (#1309); older binaries in
-    // cospec's accepted range re-prefix it. Both are the same successful archive.
+    // openspec 1.7.0+ keeps the prefix verbatim (#1309); releases before that
+    // prefixed it again. Both are the same successful archive.
     expect(isArchiveTargetFor('2026-07-04-thing', '2026-07-04-thing')).toBe(true)
     expect(isArchiveTargetFor('2026-07-04-thing', '2026-09-01-2026-07-04-thing')).toBe(true)
   })

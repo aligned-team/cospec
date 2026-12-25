@@ -170,12 +170,8 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(existsSync(join(target, 'openspec/schemas/feat/schema.yaml'))).toBe(true)
     expect(existsSync(join(target, 'commitlint.config.mjs'))).toBe(true)
 
-    // `new` spawns the WRAPPED openspec binary: proves the compiled executable
-    // resolves the consumer-installed @fission-ai/openspec dependency and runs
-    // it via BUN_BE_BUN=1 self-spawn — the full bun-less wrapped-call path.
-    // openspec must be reachable from the target repo, so link the consumer's
-    // node_modules into it (as a real project installing cospec would have).
-    symlinkSync(join(consumer, 'node_modules'), join(target, 'node_modules'))
+    // `new` runs the WRAPPED openspec: the compiled executable extracts the copy it embeds and
+    // runs it via a BUN_BE_BUN=1 self-spawn, the full bun-less wrapped-call path.
     const created = run([bin, 'new', 'chore', 'smoke-change'], target, path)
     expect(created.code, created.stderr).toBe(0)
     expect(existsSync(join(target, 'openspec/changes/smoke-change/.openspec.yaml'))).toBe(true)
@@ -259,9 +255,7 @@ describe('standalone pack smoke (bun-less)', () => {
         env: { ...process.env, HOME: home, PATH: path, NO_COLOR: '1', XDG_CACHE_HOME: cache },
       })
 
-    // No openspec resolvable: binDir has no node_modules, target has no
-    // node_modules, and $bunfs (import.meta.dir) misses — so every wrapped call
-    // below MUST come from the embedded bundle.
+    // Every wrapped call below comes from the embedded bundle.
     const init = env([bin, 'init', '--harness', 'none', '--yes'])
     expect(init.exitCode, new TextDecoder().decode(init.stderr)).toBe(0)
 
@@ -322,8 +316,7 @@ describe('standalone pack smoke (bun-less)', () => {
     )
 
     // Post-condition: the embedded bundle was extracted into the per-version
-    // cache — proof the calls above went through the embedded path, not a
-    // stray node_modules copy.
+    // cache — proof the calls above went through it.
     const extracted = readdirSync(join(cache, 'cospec')).find((d) => d.startsWith('openspec-'))
     expect(extracted, 'embedded openspec bundle was not extracted').toBeDefined()
     const bundle = join(cache, 'cospec', extracted!, 'cli', 'vendor', 'bin', 'openspec.js')

@@ -33,13 +33,13 @@ const NOT_A_CALLER: Readonly<Record<string, string>> = {
   'core/passthrough-command.ts': 'binaryParseRefusal reads only the binary parse refusal',
 }
 
-/** The files whose code spawns the wrapped binary raw (`runOpenspec(`, `spawnOpenspec(`, `spawnRaw(`) and names `--json`. */
+/** The files whose code spawns the wrapped binary raw (`runOpenspec(`, `spawnOpenspec(`) and names `--json`. */
 export function rawJsonCallers(files: Record<string, string>): string[] {
   return Object.entries(files)
     .filter(([name]) => name !== 'core/openspec.ts' && !(name in NOT_A_CALLER))
     .filter(([, source]) => {
       const code = transpiler.transformSync(source)
-      return /\b(?:runOpenspec|spawnOpenspec|spawnRaw)\(/.test(code) && /["']--json["']/.test(code)
+      return /\b(?:runOpenspec|spawnOpenspec)\(/.test(code) && /["']--json["']/.test(code)
     })
     .map(([name]) => name)
 }

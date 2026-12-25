@@ -2,10 +2,9 @@
 
 ## Purpose
 
-Make the standalone compiled cospec binary fully self-contained: it embeds a
-single-file bundle of the pinned OpenSpec CLI and can extract and run it with no
-node_modules, no bun, and no npm, while still preferring a project-installed
-in-range openspec when one exists.
+Make every install of cospec run the one OpenSpec it ships. The compiled binary
+embeds a single-file bundle of the pinned OpenSpec CLI and can extract and run
+it with no node_modules, no bun, and no npm. No project or machine copy is run.
 
 ## Requirements
 

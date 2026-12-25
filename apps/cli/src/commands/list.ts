@@ -45,13 +45,11 @@ import { relayTextFailure } from '../core/forward-relay.ts'
 import { artifactOutputExists } from '../core/glob.ts'
 import {
   isTextFailure,
-  openspecBelow,
   OpenspecCallError,
   passthroughOpenspec,
   rejectTextFailure,
   type Root,
   wrappedCallLabel,
-  wrappedOpenspecVersion,
 } from '../core/openspec.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { type CospecType, enforcedApplyRequires } from '../core/rules/type-facts.ts'
@@ -408,16 +406,6 @@ async function delegatedList(root: Root, args: string[]): Promise<Record<string,
 const LIST_FAILURE_PAYLOAD = { changes: [], root: null } as const
 const SPECS_FAILURE_PAYLOAD = { specs: [], root: null } as const
 
-/** The first openspec release whose `list` takes `--archived` and `--all`. */
-export const LIST_ARCHIVED_SINCE = '1.14.0'
-
-/** The refusal when the wrapped OpenSpec predates `list --archived`, else undefined (pure). */
-export function listArchivedUnsupported(version: string): string | undefined {
-  return openspecBelow(version, LIST_ARCHIVED_SINCE)
-    ? `list --archived and --all need OpenSpec >=${LIST_ARCHIVED_SINCE}; the wrapped OpenSpec is ${version}`
-    : undefined
-}
-
 /** The binary's refusal of `--specs` beside `--archived`/`--all`, raised before any root. */
 const SPECS_ARCHIVED_MESSAGE = '--archived and --all can only be used when listing changes.'
 
@@ -444,15 +432,6 @@ export async function run(ctx: CommandContext): Promise<number> {
   const base = root.base
 
   if (specsMode) return runSpecs(ctx, root)
-
-  const tooOld = includeArchived ? listArchivedUnsupported(wrappedOpenspecVersion()) : undefined
-  if (tooOld !== undefined) {
-    if (flags.json) {
-      const status = [{ severity: 'error', code: 'openspec_version_too_old', message: tooOld }]
-      process.stdout.write(`${JSON.stringify({ ...LIST_FAILURE_PAYLOAD, status }, null, 2)}\n`)
-    } else process.stderr.write(`cospec list: ${tooOld}\n`)
-    return EXIT.failure
-  }
 
   const onlyBlocked = hasFlag(parsed, '--blocked')
   const upstream = await delegatedList(root, [

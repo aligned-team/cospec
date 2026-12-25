@@ -525,7 +525,8 @@ ran it passed. The directory you run it in changes neither: a project's `.env`,
 `.env.local` or `.env.<mode>` file sets no variable for cospec or for anything
 it starts, a project's `bunfig.toml` runs no script and sets no option, and a
 project's `.npmrc` names no registry cospec fetches code from. The OpenSpec
-binary cospec wraps answers as it does when you run it yourself under Node,
+binary cospec wraps reads no `tsconfig.json` or `jsconfig.json` of that
+directory either. It answers as it does when you run it yourself under Node,
 which reads none of those files and installs nothing.
 
 cospec is built on Bun, whose runtime would otherwise load `.env` and
@@ -539,33 +540,37 @@ switches, on every way it runs:
   `package-json`.
 - **Every wrapped OpenSpec call**, and the terminal handovers (`config edit`,
   `config profile`, `config reset`, `workset open`), start Bun with
-  `--no-env-file`, `--config=<an empty file cospec writes into its cache>` and
-  `--no-install`, so the project's files configure neither the wrapped binary
-  nor the processes it starts, and an import that does not resolve fails, as it
-  does under Node, instead of being installed from a registry the project names.
+  `--no-env-file`, `--config=<an empty file cospec writes into its cache>`,
+  `--no-install` and `--tsconfig-override=<an empty file cospec writes there>`,
+  so the project's files configure neither the wrapped binary nor the processes
+  it starts, and an import that does not resolve fails, as it does under Node,
+  instead of being installed from a registry the project names. The wrapped
+  runtime reads no `tsconfig.json` or `jsconfig.json` of the working directory.
 - **Running cospec from source** (a contributor's `mise run cospec`) passes the
-  same three flags.
+  same four flags.
 
-One exception, by design: a project's own `@fission-ai/openspec` install (a
-`node_modules/@fission-ai/openspec` in the directory you run cospec from or one
-of its parents) is resolved before the embedded copy, so cospec runs that copy
-as the wrapped binary. That is cospec's resolution order, not a file Bun loads,
-and it is the only thing in the invocation directory that chooses what cospec
-runs; the order is owned by
-[How cospec relates to OpenSpec](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec).
+The OpenSpec cospec starts does not receive `BUN_OPTIONS` or
+`BUN_INSPECT_PRELOAD`, so a program it starts (your editor, a `workset open`
+tool) does not see them either. This covers what cospec starts, not cospec's own
+process, which is itself a Bun program.
+
+Nothing in the directory you run cospec from, its parents or `node_modules`
+chooses which OpenSpec cospec runs, a project's own `@fission-ai/openspec`
+install included. See
+[Resolving OpenSpec](/guide/installation#resolving-openspec).
 
 What cospec deliberately sets for the wrapped binary (`NO_COLOR`,
 `OPENSPEC_TELEMETRY=0` and the other forced keys) is unchanged, and your own
-exported variables reach cospec and its children as before. The `npm` launcher
-(`cospec` on your `PATH` after `npm install`) is started by Node, which reads
-nothing from the directory. What is outside cospec's reach is any way of
-starting the launcher under Bun instead: `bun path/to/cospec.js`,
-`bun run --bun cospec`, `bunx --bun cospec`, and `bunx cospec` or
-`bun run cospec` on a machine without Node. The shell chose Bun as the runtime
-there, and Bun runs the project's `bunfig.toml` `preload` before any launcher
-code runs (and, for `bun path/to/cospec.js`, loads the project's `.env` too,
-which the launcher hands on to the binary). Install the standalone binary, or
-run the launcher under Node, to avoid it.
+exported variables reach cospec and its children as before, apart from the two
+above. The `npm` launcher (`cospec` on your `PATH` after `npm install`) is
+started by Node, which reads nothing from the directory. What is outside
+cospec's reach is any way of starting the launcher under Bun instead:
+`bun path/to/cospec.js`, `bun run --bun cospec`, `bunx --bun cospec`, and
+`bunx cospec` or `bun run cospec` on a machine without Node. The shell chose Bun
+as the runtime there, and Bun runs the project's `bunfig.toml` `preload` before
+any launcher code runs (and, for `bun path/to/cospec.js`, loads the project's
+`.env` too, which the launcher hands on to the binary). Install the standalone
+binary, or run the launcher under Node, to avoid it.
 
 ### The cache directory
 
@@ -574,12 +579,10 @@ cospec writes the files OpenSpec runs from into
 the directory you run cospec in. The directory holds:
 
 - the embedded copy of OpenSpec and its built-in schema files, in an
-  `openspec-<version>-<hash>/` folder. Only a standalone binary writes it, and
-  only when no
-  [project install](/concepts/how-it-relates-to-openspec#cospec-is-an-opinionated-implementation-of-openspec)
-  is found;
+  `openspec-<version>-<hash>/` folder. Every install writes it, the first time a
+  command needs it;
 - the small preload files OpenSpec runs behind;
-- the empty `bunfig.toml` replacement named above.
+- the empty `bunfig.toml` and `tsconfig.json` replacements named above.
 
 cospec checks each file's content before it uses it. A file that is already
 right is not written again, so a read-only cache with a good copy is used as it
@@ -594,11 +597,11 @@ under the system temp directory (`TMPDIR`) instead. That directory has a fresh
 name for every process (mode `0700` on macOS and Linux) and is removed when
 cospec exits, so each such run writes its files again. A run that is killed
 leaves the directory behind. Commands otherwise behave as they do with a
-writable cache, and nothing is printed about the change. One difference shows
-with the standalone binary's embedded copy: the paths that `cospec schema which`
-and `cospec templates` print for a built-in schema are in that private
-directory, so they are gone once the command ends. `cospec schema fork` and
-`cospec instructions` are done with the files before then.
+writable cache, and nothing is printed about the change. One difference shows:
+the paths that `cospec schema which` and `cospec templates` print for a built-in
+schema are in that private directory, so they are gone once the command ends.
+`cospec schema fork` and `cospec instructions` are done with the files before
+then.
 
 When the temp directory cannot be written either, the command exits `1` with one
 line that names both paths and both errors:

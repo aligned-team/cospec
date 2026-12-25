@@ -35,9 +35,9 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { isOpsxLeftover } from '../../src/commands/init.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { LEGACY_CONFIG_FILES } from '../../src/harness/legacy-config-blocks.ts'
 import { replaceFirstNewline } from '../fixtures/first-newline.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { releasedOpsx } from '../fixtures/released-leftovers.ts'
 import { cleanupAll, cospec } from '../fixtures/support.ts'
 import {

@@ -1,6 +1,7 @@
 // Every bundled module is resolved at build time. A lookup left for run time resolves against the
 // place the program runs in, so the two bundles a release ships, cospec's own and the OpenSpec one
-// it embeds, may hold none but a builtin's and the documented one of `openspecPackageDir`.
+// it embeds, may hold none but a builtin's. A lookup in cospec's own would be a way to run an
+// OpenSpec other than the one it embeds.
 //
 // It fails when a dependency bump brings a lookup back: `fdir` has one, which
 // `patches/fdir@<version>.patch` turns into an import (`patchedDependencies` names one version),
@@ -152,12 +153,8 @@ describe('a scanned or vendored build is the one a release makes', () => {
 })
 
 describe('no bundled module is looked up at run time', () => {
-  test("cospec's bundle looks up the project's own OpenSpec and nothing else", async () => {
-    const bundle = await releaseBundle(join(cliDir, 'src/index.ts'))
-    // The line around the call holds names Bun numbers, so only the call is compared.
-    expect(runtimeLookups(bundle)).toEqual([
-      expect.stringContaining('Bun.resolveSync("@fission-ai/openspec/package.json", base)'),
-    ])
+  test("cospec's bundle looks up nothing", async () => {
+    expect(runtimeLookups(await releaseBundle(join(cliDir, 'src/index.ts')))).toEqual([])
   })
 
   test('the embedded OpenSpec bundle looks up nothing', async () => {

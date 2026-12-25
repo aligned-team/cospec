@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import { buildWrappedSpawnEnv } from '../../src/core/openspec.ts'
 import { readdirPreload } from '../../src/core/readdir-preload.ts'
+import { openspecPackageDir } from './openspec-package.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -95,10 +96,9 @@ export interface SpawnResult {
   exitCode: number
 }
 
-/** Resolved path to the bundled openspec binary (by package, never `$PATH`). */
+/** The installed package's openspec binary (by package, never `$PATH`). */
 export function openspecBinPath(): string {
-  const pkgJson = Bun.resolveSync('@fission-ai/openspec/package.json', resolve(here, '../../src'))
-  return join(dirname(pkgJson), 'bin', 'openspec.js')
+  return join(openspecPackageDir(), 'bin', 'openspec.js')
 }
 
 async function spawn(
@@ -136,9 +136,9 @@ async function run(
 /**
  * The sandbox environment for `root`, the parent env of every oracle run (and
  * of a cospec run that must match it): color forcing stripped, `NO_COLOR=1`,
- * `OPENSPEC_TELEMETRY=0`, and HOME, the XDG config/data/state/cache dirs,
+ * `OPENSPEC_TELEMETRY=0`, and HOME, the XDG config/data/state dirs,
  * CODEX_HOME and ZDOTDIR redirected under `root/.oracle-home`, and
- * `EDITOR`/`VISUAL` set to `true`. The binary itself runs under
+ * `EDITOR`/`VISUAL` set to `true`. `XDG_CACHE_HOME` stays the run's shared one. The binary itself runs under
  * `buildWrappedSpawnEnv(oracleEnv(root))`, as cospec's child does when cospec
  * is handed this env. Exported (and re-exported by the contract oracle) so a
  * differential test can hand cospec the identical environment.
@@ -150,7 +150,6 @@ export function oracleEnv(root: string): Record<string, string> {
     XDG_CONFIG_HOME: join(home, '.config'),
     XDG_DATA_HOME: join(home, '.local', 'share'),
     XDG_STATE_HOME: join(home, '.local', 'state'),
-    XDG_CACHE_HOME: join(home, '.cache'),
     CODEX_HOME: join(home, '.codex'),
     ZDOTDIR: home,
     // The pinned binary's home skills root reads `USERPROFILE` before `HOME`, so a `USERPROFILE`
@@ -184,7 +183,7 @@ export function oracleEnv(root: string): Record<string, string> {
 }
 
 /**
- * Run the pinned binary the way cospec's wrapped calls do (`spawnRaw` in
+ * Run the pinned binary the way cospec's wrapped calls do (`spawnOpenspec` in
  * `src/core/openspec.ts`): the running executable on the package bin, under
  * `buildWrappedSpawnEnv`. The parent env is a private `oracleEnv` sandbox,
  * made for this one run and removed after it, so the binary never reads or
@@ -219,23 +218,30 @@ async function runBinary(
 
 /**
  * Bun's runtime flags for a source run of the entry, as `mise run cospec` passes them: the
- * working directory's `.env` files, `bunfig.toml` and `.npmrc` (a test project's) configure
- * nothing. `test/unit/compile-autoload-flags.test.ts` scans the tasks, scripts and every test for
- * the same flags.
+ * working directory's `.env` files, `bunfig.toml`, `.npmrc` and `tsconfig.json` (a test
+ * project's) configure nothing. `test/unit/compile-autoload-flags.test.ts` scans the tasks,
+ * scripts and every test for the same flags.
  */
 export const SOURCE_RUN_FLAGS = [
   '--no-env-file',
   `--config=${join(REPO_ROOT, 'bunfig.empty.toml')}`,
   '--no-install',
+  `--tsconfig-override=${join(REPO_ROOT, 'tsconfig.empty.json')}`,
 ] as const
 
 /**
  * The argv that runs the cospec entry from source with `args`: `runtime` (the running Bun by
- * default), `SOURCE_RUN_FLAGS`, the entry. Every test that spawns the entry builds its argv here,
- * so none leaves the directory it runs in to configure the Bun it runs under.
+ * default), `SOURCE_RUN_FLAGS`, a `--preload` per file of `preloads`, the entry. Every test that
+ * spawns the entry builds its argv here, so none leaves the directory it runs in to configure the
+ * Bun it runs under.
  */
-export function entryArgv(args: readonly string[], runtime: string = process.execPath): string[] {
-  return [runtime, ...SOURCE_RUN_FLAGS, CLI_ENTRY, ...args]
+export function entryArgv(
+  args: readonly string[],
+  runtime: string = process.execPath,
+  preloads: readonly string[] = [],
+): string[] {
+  const preloaded = preloads.flatMap((file) => ['--preload', file])
+  return [runtime, ...SOURCE_RUN_FLAGS, ...preloaded, CLI_ENTRY, ...args]
 }
 
 /** Run the cospec CLI from source in `cwd`. */
@@ -246,9 +252,11 @@ export function cospec(
     env?: Record<string, string>
     /** Variables the child runs without, whatever the suite's own environment holds. */
     unset?: readonly string[]
+    /** Scripts cospec's own process preloads. */
+    preloads?: readonly string[]
   },
 ): Promise<SpawnResult> {
-  return spawn(entryArgv(args, 'bun'), opts.cwd, opts.env, opts.unset)
+  return spawn(entryArgv(args, 'bun', opts.preloads), opts.cwd, opts.env, opts.unset)
 }
 
 /** Run the packed-tarball `cospec` binary at `binPath` from `cwd`. */
@@ -426,7 +434,8 @@ const HOME_UNSET = [
 
 /**
  * A temporary home for a test that installs, uninstalls or prints the tip
- * (design §13). `env` holds every home-like variable under `home`; `unset` is
+ * (design §13). `env` holds every home-like variable under `home`, so the child
+ * keeps the run's shared `XDG_CACHE_HOME`; `unset` is
  * the list `cospec()` removes from the child's inherited environment. Removed
  * by `cleanup(sandbox.root)`.
  */
@@ -471,7 +480,6 @@ export function homeSandbox(): HomeSandbox {
     XDG_CONFIG_HOME: join(home, '.config'),
     XDG_DATA_HOME: join(home, '.local', 'share'),
     XDG_STATE_HOME: join(home, '.local', 'state'),
-    XDG_CACHE_HOME: join(home, '.cache'),
     CODEX_HOME: join(home, '.codex'),
   }
   for (const dir of [home, ...Object.values(dirs)]) mkdirSync(dir, { recursive: true })

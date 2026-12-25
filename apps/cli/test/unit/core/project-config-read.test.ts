@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import { readConfigContext } from '../../../src/core/project-config-read.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const upstream = (await import(join(openspecPackageDir(), 'dist/core/project-config.js'))) as {
   readProjectConfig: (projectRoot: string) => unknown

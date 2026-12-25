@@ -1,13 +1,12 @@
-// cospec's published `engines.node` must not promise a Node older than the one the wrapped
-// @fission-ai/openspec package requires (npm prints EBADENGINE for the dependency otherwise), and
-// the tests-only node pin in mise.toml must satisfy both. Read from the installed package, through
-// the resolver the product uses, so a pin bump that raises the wrapped floor fails here first.
+// cospec's published `engines.node` is the floor of the Node that starts the npm launcher
+// (`bin/cospec.js`). An install carries no OpenSpec, so it does not follow that package's floor.
+// The tests-only node pin in mise.toml also runs the installed package, so it satisfies both.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 type Version = readonly [number, number, number]
 
@@ -26,13 +25,6 @@ function compare(a: Version, b: Version): number {
   return 0
 }
 
-/** Why `ours` is not high enough, or undefined when it is. */
-function floorProblem(ours: string, wrapped: string): string | undefined {
-  return compare(minimumOf(ours), minimumOf(wrapped)) >= 0
-    ? undefined
-    : `cospec engines.node "${ours}" is lower than the wrapped package's "${wrapped}"`
-}
-
 function enginesNode(path: string): string {
   const pkg = JSON.parse(readFileSync(path, 'utf-8')) as { engines?: { node?: string } }
   const node = pkg.engines?.node
@@ -44,15 +36,8 @@ const ours = enginesNode(join(CLI_DIR, 'package.json'))
 const wrapped = enginesNode(join(openspecPackageDir(), 'package.json'))
 
 describe('the Node floor', () => {
-  test("cospec's engines.node is at least the wrapped package's", () => {
-    expect(floorProblem(ours, wrapped)).toBeUndefined()
-  })
-
-  test('a higher wrapped floor fails, naming both ranges', () => {
-    expect(floorProblem('>=22.12.0', '>=24.0.0')).toBe(
-      `cospec engines.node ">=22.12.0" is lower than the wrapped package's ">=24.0.0"`,
-    )
-    expect(floorProblem('>=18', '>=22.12.0')).toContain('">=18"')
+  test("cospec's engines.node is the launcher's floor", () => {
+    expect(ours).toBe('>=22.12.0')
   })
 
   test("mise.toml's tests-only node pin satisfies both floors", () => {

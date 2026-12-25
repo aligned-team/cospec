@@ -6,8 +6,9 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { openspecPackageDir, PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
 import { readWorkflowManifest } from '../../src/harness/render.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 
 const entries = readWorkflowManifest().workflows.flatMap((w) =>
   (w.ported ?? []).map((p) => ({ workflow: w.id, ...p })),

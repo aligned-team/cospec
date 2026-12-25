@@ -42,9 +42,8 @@
 // handover whose output reader has exited carries on and exits as the binary
 // leaves it.
 
-import { bunIsolationFlags } from './bun-isolation.ts'
+import { openspecArgv } from './openspec.ts'
 import { materializePreload, type PreloadFile, writePreloadInto } from './preload-file.ts'
-import { readdirPreload } from './readdir-preload.ts'
 
 /**
  * Every console method the pinned binary calls, and the process stream Node's
@@ -105,21 +104,7 @@ export function handoverPreload(): string {
   return materializePreload(HANDOVER_PRELOAD)
 }
 
-/**
- * The argv that runs `bin` with `argv` under the current executable's Bun: the
- * readdir preload first (it must patch `fs` before anything imports it), then
- * the handover preload, then the flags that keep the working directory's `.env`
- * files and `bunfig.toml` from configuring that Bun (`bun-isolation.ts`).
- */
-export function preloadedArgv(bin: string, argv: readonly string[]): string[] {
-  return [
-    process.execPath,
-    '--preload',
-    readdirPreload(),
-    '--preload',
-    handoverPreload(),
-    ...bunIsolationFlags(),
-    bin,
-    ...argv,
-  ]
+/** The argv of a terminal handover: `openspecArgv` with the handover preload. */
+export function preloadedArgv(argv: readonly string[]): string[] {
+  return openspecArgv(argv, handoverPreload())
 }

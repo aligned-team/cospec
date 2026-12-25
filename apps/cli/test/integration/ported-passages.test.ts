@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { openspecPackageDir } from '../../src/core/openspec.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import {
   ARCHIVE_INPUTS_LOOKUP,
   ASCII_DIAGRAMS,

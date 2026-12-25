@@ -20,7 +20,7 @@ import { parse as parseYaml } from 'yaml'
 
 import { sanitizeInline } from './inline-text.ts'
 import { embeddedSchemaNames, embeddedSchemaText } from './openspec-embedded.ts'
-import { PINNED_OPENSPEC_VERSION, resolveOpenspec } from './openspec.ts'
+import { PINNED_OPENSPEC_VERSION } from './openspec.ts'
 import { realPathByName } from './real-path.ts'
 import { respellRemedies } from './remedies.ts'
 
@@ -376,15 +376,6 @@ export function userSchemasDir(
   return join(home, '.local', 'share', 'openspec', 'schemas')
 }
 
-/**
- * The installed package's `schemas/`. Undefined when cospec runs the embedded
- * copy, whose built-in schemas are read from the texts cospec carries.
- */
-function installedSchemasDir(): string | undefined {
-  const resolved = resolveOpenspec()
-  return resolved.source === 'project' ? join(resolved.packageDir, 'schemas') : undefined
-}
-
 /** openspec's `isOwnedTransientSchemaDir`. */
 function isTransientSchemaDir(name: string): boolean {
   return (
@@ -409,10 +400,9 @@ function isSchemaDir(parent: string, entry: Dirent): boolean {
 
 /** openspec's `listSchemas(projectRoot)`: package, user and project schema names, sorted. */
 export function listSchemas(projectRoot: string): string[] {
-  const installed = installedSchemasDir()
-  const names = new Set<string>(installed === undefined ? embeddedSchemaNames() : [])
-  for (const dir of [installed, userSchemasDir(), join(projectRoot, 'openspec', 'schemas')]) {
-    if (dir === undefined || !existsSync(dir)) continue
+  const names = new Set<string>(embeddedSchemaNames())
+  for (const dir of [userSchemasDir(), join(projectRoot, 'openspec', 'schemas')]) {
+    if (!existsSync(dir)) continue
     for (const entry of readdirSync(dir, { withFileTypes: true }))
       if (isSchemaDir(dir, entry) && existsSync(join(dir, entry.name, 'schema.yaml')))
         names.add(entry.name)
@@ -464,24 +454,8 @@ function schemaFileIn(dir: string): SchemaFile {
  * binary nothing still works where no cache or temp directory is usable.
  */
 export function packageSchema(name: string): SchemaFile | undefined {
-  const installed = installedSchemasDir()
-  if (installed !== undefined) {
-    const dir = schemaCandidateDir(installed, name)
-    return dir === undefined ? undefined : schemaFileIn(dir)
-  }
   const text = embeddedSchemaText(name, PINNED_OPENSPEC_VERSION)
   return text === undefined ? undefined : { path: `${name}/schema.yaml`, read: () => text }
-}
-
-/**
- * Whether `resolveSchema` finds `name` in the package tier. An installed copy is
- * asked for the file alone, as this tier always was: the test that it stays in its
- * folder belongs to `findSchema`.
- */
-export function hasPackageSchema(name: string): boolean {
-  const installed = installedSchemasDir()
-  if (installed !== undefined) return existsSync(join(installed, name, 'schema.yaml'))
-  return packageSchema(name) !== undefined
 }
 
 /** openspec's `getSchemaDir(name, projectRoot)`: project, then user, then package. */

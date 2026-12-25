@@ -6,7 +6,7 @@
 // own streams, as the binary would refuse it.
 //
 // The refusal matrix runs cospec's dispatcher in-process with `Bun.spawn`
-// wrapped: a piped spawn (the version check, a pre-flight) runs for real, and
+// wrapped: a piped spawn (a pre-flight) runs for real, and
 // a spawn with inherited stdin — a handover — is recorded and never started.
 // A refusal is compared with the binary's by kind and subject (the table
 // parser answers in cospec's own dialect, `cospec config edit: unknown option
@@ -607,15 +607,20 @@ function changedPaths(before: Record<string, string>, after: Record<string, stri
 }
 
 /**
- * Runs `fn` with `root`'s sandboxed cache directory read-only (`chmod 555`),
- * so the handover preload cannot land in cospec's cache.
+ * Runs `fn` with a cache directory of `root`'s own, read-only (`chmod 555`), so the handover
+ * preload cannot land in cospec's cache. `fn` hands `env` to its child. The run's shared cache
+ * would hold the preload already.
  */
-async function withReadOnlyCache<T>(root: string, fn: () => Promise<T>): Promise<T> {
-  const cache = oracleEnv(root).XDG_CACHE_HOME!
+async function withReadOnlyCache<T>(
+  root: string,
+  fn: (env: Record<string, string>) => Promise<T>,
+): Promise<T> {
+  const cache = join(root, '.oracle-home', '.cache')
+  mkdirSync(cache, { recursive: true })
   chmodSync(cache, 0o555)
   try {
     expect(() => mkdirSync(join(cache, 'probe'))).toThrow()
-    return await fn()
+    return await fn({ XDG_CACHE_HOME: cache })
   } finally {
     chmodSync(cache, 0o755)
   }
@@ -644,8 +649,12 @@ describe.skipIf(process.getuid?.() === 0)(
         if (saved) for (const root of [upRoot, coRoot]) await saveWorkset(root)
         const upBefore = treeHash(upRoot)
         const coBefore = treeHash(coRoot)
-        const up = await withReadOnlyCache(upRoot, () => ptyUpstream(argv, upRoot, upOpts))
-        const co = await withReadOnlyCache(coRoot, () => ptyCospec(argv, coRoot, coOpts))
+        const up = await withReadOnlyCache(upRoot, (env) =>
+          ptyUpstream(argv, upRoot, { ...upOpts, env: { ...upOpts.env, ...env } }),
+        )
+        const co = await withReadOnlyCache(coRoot, (env) =>
+          ptyCospec(argv, coRoot, { ...coOpts, env: { ...coOpts.env, ...env } }),
+        )
         expect(co.exitCode, ptyDetail(co)).toBe(up.exitCode)
         expect(terminalText(co.output), ptyDetail(co)).toBe(
           respellRemedies(terminalText(up.output)),
@@ -662,10 +671,12 @@ describe.skipIf(process.getuid?.() === 0)(
       const root = plainRoot()
       const argv = ['config', 'reset', '--all']
       const before = treeHash(root)
-      const up = await withReadOnlyCache(root, () =>
-        piped(['node', openspecBinPath(), ...argv], root, undefined),
+      const up = await withReadOnlyCache(root, (env) =>
+        piped(['node', openspecBinPath(), ...argv], root, undefined, env),
       )
-      const co = await withReadOnlyCache(root, () => piped(entryArgv(argv), root, undefined))
+      const co = await withReadOnlyCache(root, (env) =>
+        piped(entryArgv(argv), root, undefined, env),
+      )
       expect(treeHash(root)).toEqual(before)
       expect(up.exitCode, detail(up)).toBe(130)
       expect(co.exitCode, detail(co)).toBe(up.exitCode)
@@ -676,13 +687,18 @@ describe.skipIf(process.getuid?.() === 0)(
 )
 
 /** `argv` with `input` on a piped stdin (or none), outside any terminal. */
-async function piped(cmd: string[], root: string, input: string | undefined): Promise<SpawnResult> {
+async function piped(
+  cmd: string[],
+  root: string,
+  input: string | undefined,
+  env: Record<string, string> = {},
+): Promise<SpawnResult> {
   const proc = Bun.spawn(cmd, {
     cwd: root,
     stdin: input === undefined ? 'ignore' : new Blob([input]),
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...oracleEnv(root), OPENSPEC_NO_COMPLETIONS: '1' },
+    env: { ...oracleEnv(root), OPENSPEC_NO_COMPLETIONS: '1', ...env },
   })
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -744,9 +760,9 @@ describe('config reset --all with stdin piped, not a terminal: cospec forwards i
   // Parity rows: the binary with telemetry off, as cospec runs it. A closed
   // input cancels; an answer that arrives after the prompt is taken; a stream
   // that never stops (`yes`) answers it. A late answer waits 3s, not the 1s of
-  // a hand probe: cospec must have its prompt drawn first (a cold transpile,
-  // the version check, the child's own start), which a slow CI runner can take
-  // longer than a second to do.
+  // a hand probe: cospec must have its prompt drawn first (a cold transpile and
+  // the child's own start), which a slow CI runner can take longer than a second
+  // to do.
   const cases: [feeder: string, exitCode: number, reset: boolean][] = [
     ['</dev/null', 130, false],
     ['(sleep 3; echo y) |', 0, true],

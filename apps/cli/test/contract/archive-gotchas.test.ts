@@ -10,12 +10,12 @@
 // ABORTED_RE matches. One case in this file stopped aborting at 1.13.1 (the
 // trailing-`###` header below); the other two abort exactly as before.
 //
-// The exit-code-is-not-enough discipline STAYS. cospec accepts openspec
-// `>=1.0.0 <2.0.0`, and on 1.0.0–1.6.x an aborted archive really does exit 0,
-// so a cospec that trusted the exit code would report a successful archive that
-// never happened on any of those runtimes. These tests therefore assert the
-// post-conditions (unmoved directory, abort banner) and read the exit code as
-// one term among several, exactly as `cospec archive` step 9 does.
+// The exit-code-is-not-enough discipline STAYS: releases before 1.7.0 exited 0
+// from an aborted archive, so a cospec that trusted the exit code would report a
+// successful archive that never happened the day one does so again. These tests
+// therefore assert the post-conditions (unmoved directory, abort banner) and
+// read the exit code as one term among several, exactly as `cospec archive`
+// step 9 does.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'

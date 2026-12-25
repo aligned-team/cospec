@@ -1,27 +1,16 @@
-// Version tripwire (DESIGN §8.2, risk #3). cospec accepts a semver RANGE at
-// runtime (>=1.0.0 <2.0.0) but pins ONE exact dev/CI build (PINNED_OPENSPEC_VERSION)
-// that the contract suite is probed against. Three things must stay coherent: the
-// package.json dependency pin, the exact pin the live binary reports, and the
-// range the runtime enforces. A dependency bump breaks THIS file first, pointing
-// the upgrader at the contract suite and the design doc before anything else
-// surfaces. The range assertions below pin the semantics: in-range passes,
-// below-floor and 2.x are refused.
+// Version tripwire (DESIGN §8.2, risk #3). cospec runs one OpenSpec, the copy it embeds at
+// PINNED_OPENSPEC_VERSION. That copy, the devDependency it is bundled from (which the contract
+// suite runs as its oracle) and the mise pin must agree. A dependency bump breaks THIS file
+// first, pointing the upgrader at the contract suite and the design doc before anything else
+// surfaces.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import pkg from '../../package.json'
-import {
-  checkVersion,
-  OPENSPEC_VERSION_CEILING,
-  OPENSPEC_VERSION_FLOOR,
-  openspecPackageDir,
-  PINNED_OPENSPEC_VERSION,
-  satisfiesOpenspecRange,
-  WRAPPED_ENV,
-  wrappedOpenspecVersion,
-} from '../../src/core/openspec.ts'
+import { PINNED_OPENSPEC_VERSION, runOpenspec, WRAPPED_ENV } from '../../src/core/openspec.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import { openspec, REPO_ROOT } from '../fixtures/support.ts'
 
 /** Concatenated JS the pinned openspec package actually ships. */
@@ -39,17 +28,12 @@ function shippedSource(): string {
 }
 
 describe('openspec version tripwire', () => {
-  test('the package.json dependency pin equals the exact PINNED_OPENSPEC_VERSION', () => {
-    const pin = (pkg.dependencies as Record<string, string>)['@fission-ai/openspec']
-    expect(pin).toBe(PINNED_OPENSPEC_VERSION)
+  test('the package.json devDependency pin equals the exact PINNED_OPENSPEC_VERSION', () => {
+    expect(pkg.devDependencies['@fission-ai/openspec']).toBe(PINNED_OPENSPEC_VERSION)
   })
 
-  test('the pin is an exact version (no range operators)', () => {
-    const raw = readFileSync(`${REPO_ROOT}/apps/cli/package.json`, 'utf8')
-    const pin = (JSON.parse(raw) as { dependencies: Record<string, string> }).dependencies[
-      '@fission-ai/openspec'
-    ]
-    expect(pin).toMatch(/^\d+\.\d+\.\d+$/)
+  test('an install of cospec brings no dependency, so no OpenSpec', () => {
+    expect(pkg).not.toHaveProperty('dependencies')
   })
 
   test('the mise.toml dev/probe pin equals the same exact PINNED_OPENSPEC_VERSION', () => {
@@ -67,19 +51,14 @@ describe('openspec version tripwire', () => {
     expect(match?.[1]).toBe(PINNED_OPENSPEC_VERSION)
   })
 
-  test('the exact pin itself satisfies the accepted runtime range', () => {
-    expect(satisfiesOpenspecRange(PINNED_OPENSPEC_VERSION)).toBe(true)
-  })
-
-  test('the live bundled binary reports the exact pin and satisfies the range', async () => {
-    const res = await openspec(['--version'], REPO_ROOT)
-    expect(res.exitCode).toBe(0)
-    const version = res.stdout.trim()
-    expect(version).toBe(PINNED_OPENSPEC_VERSION)
-    // cospec reads the version from the package's manifest instead of asking the binary.
-    expect(wrappedOpenspecVersion()).toBe(version)
-    expect(satisfiesOpenspecRange(version)).toBe(true)
-    expect(() => checkVersion(version, false)).not.toThrow()
+  test('the embedded copy and the installed package both report the exact pin', async () => {
+    const installed = await openspec(['--version'], REPO_ROOT)
+    expect(installed.exitCode).toBe(0)
+    expect(installed.stdout.trim()).toBe(PINNED_OPENSPEC_VERSION)
+    // What cospec runs: the vendored bundle, extracted to the run's cache.
+    const embedded = await runOpenspec(['--version'], { cwd: REPO_ROOT })
+    expect(embedded.exitCode).toBe(0)
+    expect(embedded.stdout).toBe(installed.stdout)
   })
 
   test('the pinned binary still reads the env gates cospec forces on every spawn', () => {
@@ -96,14 +75,5 @@ describe('openspec version tripwire', () => {
     expect(Object.keys(WRAPPED_ENV)).toEqual(
       expect.arrayContaining(['OPENSPEC_TELEMETRY', 'OPENSPEC_NO_COMPLETIONS']),
     )
-  })
-
-  test('the runtime range refuses below the floor and at the 2.x ceiling', () => {
-    // Floor is inclusive; the last 0.x release below it is refused.
-    expect(satisfiesOpenspecRange(OPENSPEC_VERSION_FLOOR)).toBe(true)
-    expect(satisfiesOpenspecRange('0.23.0')).toBe(false)
-    // Ceiling is exclusive: the next major is refused.
-    expect(satisfiesOpenspecRange(OPENSPEC_VERSION_CEILING)).toBe(false)
-    expect(() => checkVersion('2.0.0', false)).toThrow(/expected a version satisfying/)
   })
 })

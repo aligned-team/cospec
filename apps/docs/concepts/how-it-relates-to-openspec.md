@@ -22,36 +22,22 @@ cospec adds typed schemas, a real gate, and a verified archive on top.
 
 ## The version pin
 
-cospec accepts OpenSpec **`>=1.0.0 <2.0.0`** at runtime — that range is asserted
-the first time cospec calls out to it in a process, and an out-of-range binary
-is refused outright. cospec's own dev and CI pin one exact build inside that
-range, **`1.17.0`**, which is the version its contract test suite runs against.
-Those two numbers are meant to drift apart over time (the accepted range is
-wide; the pin is narrow and load-bearing, and the floor is deliberately not
-raised just because the pin moved) but never to fall out of sync with each other
-— a version tripwire test fails first if they do.
+cospec runs one version of OpenSpec, **`1.17.0`**: the copy it ships. There is
+no accepted range and no setting that picks another copy. The
+`COSPEC_ALLOW_OPENSPEC_DRIFT` setting is gone, and setting it has no effect. The
+contract test suite compares cospec with that version, and a version tripwire
+test fails first if the pins disagree.
 
-To run against a binary outside the accepted range anyway, set
-`COSPEC_ALLOW_OPENSPEC_DRIFT=1` (any other value does nothing). cospec then
-skips the check that refuses an out-of-range binary before a wrapped call. The
-refusal names this switch. `cospec doctor` still reports the version as an
-`openspec-version` finding, `cospec version` still says it is out of range, and
-the switch does not make an out-of-range binary safe to wrap.
+OpenSpec changed between releases, and a few cospec behaviors are stated against
+those changes:
 
-A few cospec behaviors are explicitly **version-scoped** rather than uniform
-across the whole accepted range, because upstream itself changed between 1.0.0
-and the current pin:
-
-- **The exit-0-on-abort failure mode is real only below 1.7.0.** From 1.7.0 on,
-  an aborted `openspec archive` exits `1`. cospec's filesystem-verification
-  discipline (below) doesn't relax because of this — the accepted floor is still
-  `1.0.0`, where the old behavior is real, so success is still computed from
-  what's actually on disk, with the exit code ANDed in as one term, never
-  trusted alone.
-- **The scenario-preservation defense is cospec's sole guard only below 1.8.0.**
-  From 1.8.0 on, `openspec archive` ships its own overlapping scenario-loss
-  check, making cospec's gate defence-in-depth rather than the only thing
-  standing between an author and a silently thinned spec.
+- **cospec never trusts the exit code of `openspec archive`.** Releases before
+  1.7.0 exited `0` on an aborted archive. The pinned version exits `1`, and
+  cospec still computes success from what is on disk, with the exit code as one
+  term.
+- **cospec's scenario-preservation gate overlaps OpenSpec's own.** Since 1.8.0,
+  `openspec archive` refuses a dropped scenario too, so there cospec's gate is a
+  second check. Only cospec refuses a scenario left as a heading with no body.
 - **From 1.12.0, `openspec validate` dry-runs the archive merge and reports the
   result as INFO-level issues.** cospec relays these (deduped against its own
   `archive/*` findings so a single upstream precondition never doubles up as a
@@ -116,28 +102,21 @@ and the current pin:
   verdict (see [Validation rules](/reference/validation-rules)).
 - **From 1.16.0, `openspec validate` warns on a scenario with no trigger or no
   outcome step.** cospec has no rule of its own for it and relays the binary's
-  warning, which only 1.16.0 or newer emits (see
+  warning (see
   [Scenario steps](/reference/validation-rules#scenario-steps-relayed)).
 
 ## cospec is an opinionated implementation of OpenSpec
 
 cospec spawns OpenSpec; it never imports it — functionally a drop-in
-replacement, with compatibility upheld. Three rules keep the boundary solid:
+replacement, with compatibility upheld. Two rules keep the boundary solid:
 
-- **Resolved by path, never `$PATH`.** cospec looks for a project-local install
-  first, falls back to an embedded copy bundled into the compiled binary, and
-  always spawns by resolved path with a fixed working directory — never whatever
-  happens to be on your shell's `$PATH`. The project-local install is looked for
-  in the directory containing the cospec executable and in the directory you run
-  cospec from (and its parents), so a project that installed
-  `@fission-ai/openspec` itself gets that copy, by design; it is the one thing
-  in the invocation directory that chooses what cospec runs (see
-  [The process environment](/reference/configuration#the-process-environment)
-  for everything else, which chooses nothing). Without one, you get the same
-  OpenSpec behavior regardless of what else is installed on the machine.
-- **Version-asserted before every session.** See the pin above — cospec refuses
-  to drive a binary outside the accepted range rather than silently behaving
-  unpredictably against it.
+- **One copy, never `$PATH`.** cospec ships OpenSpec inside its executable,
+  writes it to
+  [its cache directory](/reference/configuration#the-cache-directory), checks
+  each file's content and starts it by that path with a fixed working directory.
+  It never looks for a copy in your project or on your `PATH`, so you get the
+  same OpenSpec behavior whatever else is installed on the machine. See
+  [Resolving OpenSpec](/guide/installation#resolving-openspec).
 - **Lists come out in OpenSpec's order.** cospec runs OpenSpec with its own
   runtime, not Node, and the two list a directory differently: Node returns the
   entries sorted by name on macOS and Linux, cospec's runtime in whatever order
@@ -195,10 +174,9 @@ cospec's own standalone binary rather than OpenSpec's.
 Where cospec owns the facts, its counterpart reports more than upstream's:
 `view` is a native dashboard that adds each change's gate state,
 verification-ledger progress and archive readiness; `version` reports cospec and
-the wrapped OpenSpec (embedded or package) in one document; each
-`list --archived` row carries its commit type and archive date; and each
-`update --dry-run` entry names its harness row and the reason. See
-[Commands](/reference/commands) for each.
+the OpenSpec it ships in one document; each `list --archived` row carries its
+commit type and archive date; and each `update --dry-run` entry names its
+harness row and the reason. See [Commands](/reference/commands) for each.
 
 <script setup>
 import { data as parity } from '../.vitepress/parity.data.ts'
@@ -235,7 +213,7 @@ are deprecated and go away in OpenSpec 2.0 (its skills stay). cospec prints no
 such notice: it never runs upstream's `update`, and the announcement is about
 OpenSpec's own `/opsx` command files, which cospec does not generate. cospec's
 `/cospec:*` commands are its own and are unaffected. Nothing changes for the
-version range either: cospec accepts OpenSpec `>=1.0.0 <2.0.0`. To install
+OpenSpec cospec runs either: it is the pinned `1.17.0` copy it ships. To install
 skills only, run `cospec config set delivery skills && cospec update`; the
 [delivery key](/reference/configuration#installed-workflows-and-delivery) owns
 the details. See

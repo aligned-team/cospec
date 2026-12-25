@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { applyLineEnding, detectLineEnding, matchLineEnding } from '../../../src/core/lines.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const upstream = (await import(join(openspecPackageDir(), 'dist/utils/line-endings.js'))) as {
   detectLineEnding: (content: string) => string | undefined

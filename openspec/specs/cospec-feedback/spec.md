@@ -5,12 +5,12 @@
 cospec routes bug reports to whoever can act on them. `cospec feedback` files
 natively against `aligned-team/cospec` through the user's own `gh` — array argv,
 never a shell, no `--label` — with grapheme-aware title truncation and a
-provenance footer naming the cospec version and the resolved wrapped-OpenSpec
-source and version. An absent or unauthenticated `gh` is a supported path, not
-an error: cospec prints the formatted issue plus a prefilled issue URL and
-exits 0. `--upstream` is the one explicit escape, relaying the wrapped
-`openspec feedback` to `Fission-AI/OpenSpec` with the destination named on
-stderr and the child's exit code propagated verbatim.
+provenance footer naming the cospec version and the embedded OpenSpec's version.
+An absent or unauthenticated `gh` is a supported path, not an error: cospec
+prints the formatted issue plus a prefilled issue URL and exits 0. `--upstream`
+is the one explicit escape, relaying the wrapped `openspec feedback` to
+`Fission-AI/OpenSpec` with the destination named on stderr and the child's exit
+code propagated verbatim.
 
 ## Requirements
 

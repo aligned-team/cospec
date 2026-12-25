@@ -29,9 +29,9 @@ Include a description of the issue, reproduction steps, and your assessment of
 impact. A CVE is not required.
 
 Areas of particular interest: the wrapped-command execution path
-(`core/openspec.ts` spawns the resolved OpenSpec binary), the harness
-file-writing layer, and the eval's jailed tools (`run_command` allowlist and
-`write_file` path jail in `e2e/eval/agent.ts`).
+(`core/openspec.ts` spawns the embedded OpenSpec), the harness file-writing
+layer, and the eval's jailed tools (`run_command` allowlist and `write_file`
+path jail in `e2e/eval/agent.ts`).
 
 ## Response expectations
 

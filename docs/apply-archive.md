@@ -187,7 +187,8 @@ its grammar. `fix` is the default mode; fix idempotence
 As of openspec 1.8.0, `archive/scenario-preservation`'s upstream twin refuses
 any `MODIFIED` block that drops a living scenario regardless of a
 `Scenario removed: <reason>` note — the note can no longer excuse the drop.
-cospec's own gate still fires first with its own rule id (the sole defence on
-openspec 1.0.0–1.7.x; defence-in-depth from 1.8.0 on). The user-facing remedy
-and the full `warnings`/`retired[]` archive-JSON fields are owned by the site:
+cospec's own gate still fires first with its own rule id. It also refuses a
+scenario left as a heading with no body, which OpenSpec accepts. The user-facing
+remedy and the full `warnings`/`retired[]` archive-JSON fields are owned by the
+site:
 [Apply and archive](https://cospec.aligned.team/concepts/apply-and-archive).

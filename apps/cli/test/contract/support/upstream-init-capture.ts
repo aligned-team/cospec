@@ -36,7 +36,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 import { cleanup, mkTempRepo } from '../../fixtures/support.ts'
 import { oracleEnv, oracleSpawn } from './upstream-oracle.ts'
 

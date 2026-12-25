@@ -192,8 +192,8 @@ The system SHALL render a widget when requested.
   })
 
   // The count arm alone waved this through: two scenarios in, two scenarios out,
-  // but one of them is a different scenario. openspec 1.0.0-1.7.x merges it at
-  // exit 0 and the living scenario is gone for good.
+  // but one of them is a different scenario. openspec before 1.8.0 merged it at
+  // exit 0, and the living scenario was gone for good.
   test('a same-count scenario NAME swap refuses archive, naming the dropped scenario', async () => {
     const root = await initRepo()
     buildFeat(

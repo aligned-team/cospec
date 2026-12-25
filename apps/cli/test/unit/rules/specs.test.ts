@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { parseLivingSpec } from '../../../src/core/deltas.ts'
-import { openspecPackageDir } from '../../../src/core/openspec.ts'
 import {
   opensWithPlaceholderMarker,
   SPECS_DELEGATED_TWINS,
   specsRules,
 } from '../../../src/core/rules/specs.ts'
+import { openspecPackageDir } from '../../fixtures/openspec-package.ts'
 
 const DIST = join(openspecPackageDir(), 'dist')
 const placeholder = (await import(join(DIST, 'core/validation/purpose-placeholder.js'))) as {

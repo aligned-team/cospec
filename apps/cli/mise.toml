@@ -7,11 +7,12 @@ run = "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bu
 
 [tasks.dev]
 description = "Run cospec from source"
-# The three flags keep the directory cospec runs in from configuring Bun (a project's
-# `.env`, `bunfig.toml` and `.npmrc`); the empty bunfig is the repository root's, and its
-# path is relative to the config root mise runs the task in, so nothing is interpolated and a
-# checkout path holding a space or an apostrophe cannot break the command.
-run = "bun --no-env-file --config=../../bunfig.empty.toml --no-install run src/index.ts --"
+# The four flags keep the directory cospec runs in from configuring Bun (a project's
+# `.env`, `bunfig.toml`, `.npmrc` and `tsconfig.json`). The empty bunfig and the empty
+# tsconfig are the repository root's. Their paths are relative to the config root mise runs
+# the task in, so nothing is interpolated and a checkout path holding a space or an
+# apostrophe cannot break the command.
+run = "bun --no-env-file --config=../../bunfig.empty.toml --no-install --tsconfig-override=../../tsconfig.empty.json run src/index.ts --"
 
 # ───────────────────────────────────────────────
 # Test

@@ -1,7 +1,7 @@
 // `cospec doctor` (DESIGN §2.3). Read-only diagnosis of a cospec setup; exits 1
 // on any ERROR finding. Every finding carries a one-line remedy. Checks: the
-// wrapped openspec resolves at the expected version; the manifest is present and
-// schemas/harness files are not drifted (reuses the update engine's dry run);
+// manifest is present and schemas/harness files are not drifted (reuses the
+// update engine's dry run);
 // harness files are not stale/mixed-version; slash/skill references in generated
 // bodies all resolve (the structural guard against openspec's dangling-ref
 // failure class); config.yaml (else config.yml) parses with a known schema and
@@ -21,7 +21,7 @@
 // and settings source on two header lines and, in `--json`, an appended `installation`
 // key (core/installation.ts); neither is a finding, so the counts are unchanged.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
 import type { CommandContext } from '../cli.ts'
@@ -61,16 +61,12 @@ import {
   unsearchableFailure,
 } from '../core/managed-read.ts'
 import {
-  OPENSPEC_VERSION_RANGE,
   OpenspecCallError,
-  type OpenspecResolution,
   type OpenspecStatusEntry,
   passthroughOpenspec,
   type PostCondition,
   rejectTextFailure,
-  resolveOpenspec,
   type Root,
-  satisfiesOpenspecRange,
 } from '../core/openspec.ts'
 import { readConfigFile } from '../core/project-config-read.ts'
 import { respellRemedies } from '../core/remedies.ts'
@@ -203,40 +199,6 @@ export class UnreadableFiles {
 }
 
 // --- individual checks ------------------------------------------------------
-
-/** Exported for testing with an injected resolution (no project copy in-process). */
-export function checkOpenspecVersion(
-  findings: Finding[],
-  resolved: OpenspecResolution = resolveOpenspec(),
-): void {
-  if (resolved.source === 'embedded') {
-    // Same order a wrapped spawn uses; reporting the compile-time pin keeps
-    // this check read-only (no bundle extraction).
-    findings.push({
-      level: 'INFO',
-      check: 'openspec-resolve',
-      message: `no project @fission-ai/openspec; wrapped calls use the embedded pinned ${resolved.version}`,
-    })
-    return
-  }
-  let version = ''
-  try {
-    const pkg = JSON.parse(readFileSync(join(resolved.packageDir, 'package.json'), 'utf8')) as {
-      version?: string
-    }
-    version = typeof pkg.version === 'string' ? pkg.version : ''
-  } catch {
-    // fall through to mismatch handling
-  }
-  if (!satisfiesOpenspecRange(version)) {
-    findings.push({
-      level: 'ERROR',
-      check: 'openspec-version',
-      message: `bundled openspec is ${version || '<unknown>'}, expected a version satisfying ${OPENSPEC_VERSION_RANGE}`,
-      remedy: 'pin @fission-ai/openspec within the accepted range, then re-run the contract suite',
-    })
-  }
-}
 
 /**
  * With no explicit profile, `update` writes every workflow; a row that holds only some (it was
@@ -1438,7 +1400,6 @@ export async function run(ctx: CommandContext): Promise<number> {
       remedy: 'run `cospec init` to scaffold cospec',
     })
   } else if (initialized) {
-    checkOpenspecVersion(findings)
     const profile = selectWorkflows(undefined, settings.global)
     // Every file a check could not read, told once per path after the checks have run.
     const unreadable = new UnreadableFiles()

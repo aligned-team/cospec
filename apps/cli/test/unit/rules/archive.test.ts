@@ -717,8 +717,7 @@ describe('archiveRules: archive/scenario-preservation (validate-time mirror)', (
 // a MODIFIED block that keeps a living scenario's header and deletes its steps
 // validates clean (`Change 'x' is valid`, exit 0) and archives at exit 0,
 // leaving the living spec holding the hollow header — the steps are gone and
-// nothing on either side said so. cospec's gate is the only defence, here and
-// on the whole 1.0.0-1.7.x lower half of the accepted range.
+// nothing on either side said so. cospec's gate is the only defence.
 describe('archive gates count only scenarios that have a body', () => {
   test('hollowing a living scenario out to a bare header is a drop', () => {
     const text =

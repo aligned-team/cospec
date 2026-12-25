@@ -17,8 +17,8 @@ import {
   manifestUpToDate,
   readManifest,
 } from '../../src/core/managed-files.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { COPILOT_CLOUD_FILES, copilotAgentContent } from '../../src/harness/copilot-cloud.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 
 const { normalizeCommandContent } = (await import(
   join(openspecPackageDir(), 'dist/core/shared/tool-detection.js')

@@ -1,12 +1,11 @@
-// The compiled binary on OpenSpec's built-in `spec-driven` schema (issue #141). The projects have
-// no OpenSpec install and `PATH` holds no node and no bun, so the schema files can only come out
-// of the binary. The reference is a source run in a twin project, which reads them from the
-// installed package: the two answer alike once each run's own paths are named the same way.
+// The compiled binary on OpenSpec's built-in `spec-driven` schema (issue #141). `PATH` holds no
+// node and no bun, so the schema files can only come out of the binary. The reference is a source
+// run in a twin project, which runs the same embedded copy: the two answer alike once each run's
+// own paths are named the same way.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -18,6 +17,7 @@ import {
 import { dirname, join, sep } from 'node:path'
 
 import { compiledCospec } from '../fixtures/compiled-binary.ts'
+import { samePackage } from '../fixtures/openspec-package.ts'
 import {
   cleanupAll,
   cospecBin,
@@ -37,7 +37,7 @@ import '../../src/cli.ts'
 
 setDefaultTimeout(60_000)
 
-/** The installed package a source run reads the built-in schemas from. */
+/** The installed package, asked whether this volume finds a schema by another case. */
 const PACKAGE_DIR = dirname(dirname(openspecBinPath()))
 
 let binary = ''
@@ -85,7 +85,10 @@ function side(argv: Side['argv'], files: Record<string, string>): Side {
   mkdirSync(project)
   Bun.spawnSync(['git', 'init', '-q'], { cwd: project })
   writeFiles(project, files)
-  return { box, project, argv, env: { ...box.env, PATH: tools, OPENSPEC_TELEMETRY: '0' } }
+  // A cache of this side's own: rows below read what the binary extracts and write beside it.
+  const cache = join(box.home, '.cache')
+  const env = { ...box.env, XDG_CACHE_HOME: cache, PATH: tools, OPENSPEC_TELEMETRY: '0' }
+  return { box, project, argv, env }
 }
 
 /** Two projects holding the same `files`. */
@@ -104,12 +107,11 @@ function run(on: Side, args: readonly string[]): Promise<SpawnResult> {
 /** `text` with what differs between the twins named alike: paths, times and durations. */
 function normalized(text: string, on: Side): string {
   return (
-    text
+    // The package first: an extracted copy's path lies under the box.
+    samePackage(text)
       // The resolved spelling first: on macOS it holds the other one.
       .replaceAll(realpathSync(on.box.root), '<box>')
       .replaceAll(on.box.root, '<box>')
-      .replaceAll(PACKAGE_DIR, '<pkg>')
-      .replace(/<box>\/home\/\.cache\/cospec\/openspec-\d+\.\d+\.\d+-[0-9a-f]{16}/g, '<pkg>')
       .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '<time>')
       .replace(/\d{4}-\d{2}-\d{2}/g, '<date>')
       .replace(/"durationMs": \d+/g, '"durationMs": 0')
@@ -180,16 +182,11 @@ const LIFECYCLE: readonly (readonly string[])[] = [
 ]
 
 describe.skipIf(process.platform === 'win32')('the compiled binary and built-in schemas', () => {
-  test('its runs reach no OpenSpec package, no node and no bun', () => {
+  test('its runs reach no node and no bun', () => {
     expect(Bun.which('node', { PATH: tools })).toBeNull()
     expect(Bun.which('bun', { PATH: tools })).toBeNull()
     for (const name of ['git', 'true', 'code'])
       expect(Bun.which(name, { PATH: tools })).toBe(join(tools, name))
-    const { compiled } = twins({})
-    // The places cospec looks for an installed copy: above the project and above the binary.
-    for (const start of [realpathSync(compiled.project), realpathSync(dirname(binary))])
-      for (let dir = start; dir !== dirname(dir); dir = dirname(dir))
-        expect(existsSync(join(dir, 'node_modules/@fission-ai/openspec'))).toBe(false)
   })
 
   describe.each([
@@ -216,7 +213,6 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
       },
     )
 
-    // One finding may differ: only the binary reports that it runs the embedded copy.
     test('cospec doctor --json resolves the schema', async () => {
       const [got, want] = await Promise.all(
         [pair.compiled, pair.source].map(async (on) => {
@@ -224,10 +220,7 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
           const doc = JSON.parse(normalized(res.stdout, on)) as {
             findings: { check: string; message: string }[]
           }
-          return {
-            exitCode: res.exitCode,
-            findings: doc.findings.filter((finding) => finding.check !== 'openspec-resolve'),
-          }
+          return { exitCode: res.exitCode, findings: doc.findings }
         }),
       )
       expect(got!.findings.map((f) => f.message).join('\n')).not.toContain('resolves nowhere')
@@ -258,7 +251,7 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
 
     /** Each path is a file or folder the binary extracted, inside its versioned folder. */
     function expectExtracted(paths: readonly string[]): void {
-      const cache = realpathSync(join(pair.compiled.box.env.XDG_CACHE_HOME!, 'cospec'))
+      const cache = realpathSync(join(pair.compiled.env.XDG_CACHE_HOME!, 'cospec'))
       for (const path of paths) {
         expect(existsSync(path), path).toBe(true)
         const [version, folder] = realpathSync(path)
@@ -329,7 +322,7 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
   // cache is a built-in schema.
   test('a schema planted at <cache>/cospec/schemas is neither listed nor resolved', async () => {
     const pair = twins(SPEC_DRIVEN)
-    writeFiles(join(pair.compiled.box.env.XDG_CACHE_HOME!, 'cospec/schemas/decoy'), {
+    writeFiles(join(pair.compiled.env.XDG_CACHE_HOME!, 'cospec/schemas/decoy'), {
       'schema.yaml':
         'name: decoy\nversion: 1\nartifacts:\n  - id: proposal\n    generates: proposal.md\n' +
         '    template: proposal.md\n    description: d\n    requires: []\n',
@@ -382,38 +375,6 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
     })
   })
 
-  // An installed copy is read as it always was: `validate`, `sync-specs` and `archive` take its
-  // schema for present when the file is there, a link that leaves its folder included.
-  test('a project copy whose schema.yaml is a link out of the package', async () => {
-    const on = side((args) => [binary, ...args], IN_FLIGHT)
-    const modules = join(on.project, 'node_modules')
-    const copy = join(modules, '@fission-ai/openspec')
-    cpSync(PACKAGE_DIR, copy, { recursive: true })
-    // Its dependencies, from beside the installed package.
-    const beside = dirname(dirname(realpathSync(PACKAGE_DIR)))
-    for (const name of readdirSync(beside))
-      if (name !== '@fission-ai') symlinkSync(join(beside, name), join(modules, name))
-    const outside = join(on.box.root, 'schema.yaml')
-    const linked = join(copy, 'schemas/spec-driven/schema.yaml')
-    cpSync(linked, outside)
-    rmSync(linked)
-    symlinkSync(outside, linked)
-
-    // The control: the project's copy is the one in use.
-    const which = await run(on, ['schema', 'which', 'spec-driven', '--json'])
-    expect((JSON.parse(which.stdout) as { path: string }).path).toBe(
-      realpathSync(join(copy, 'schemas/spec-driven')),
-    )
-    for (const args of [
-      ['validate', 'demo'],
-      ['sync-specs', 'demo'],
-      ['archive', 'demo', '--yes', '--force-incomplete'],
-    ]) {
-      const res = await run(on, args)
-      expect(res.exitCode, `${args.join(' ')}\n${res.stdout}${res.stderr}`).toBe(0)
-    }
-  })
-
   // Guards: the two handovers start their program with no other runtime in reach.
   describe('a handover command', () => {
     let on: Side
@@ -452,23 +413,6 @@ describe.skipIf(process.platform === 'win32')('the compiled binary and built-in 
         env: { ...on.env, EDITOR: 'true' },
       })
       expect(res.exitCode, `${res.stdout}${res.stderr}`).toBe(0)
-    })
-
-    // `config edit` makes no wrapped call before the handover, so only the handover's own version
-    // assertion stops a project copy out of the accepted range.
-    test('config edit starts no project copy out of the accepted range', async () => {
-      const project = join(on.box.root, 'out-of-range')
-      writeFiles(join(project, 'node_modules/@fission-ai/openspec'), {
-        'package.json': '{ "version": "2.0.0" }\n',
-        'bin/openspec.js': "console.log('started')\n",
-      })
-      const res = await cospecBin(binary, ['config', 'edit'], {
-        cwd: project,
-        env: { ...on.env, EDITOR: 'true' },
-      })
-      expect(res.exitCode, `${res.stdout}${res.stderr}`).toBe(1)
-      expect(res.stderr).toContain('wrapped openspec is 2.0.0')
-      expect(res.stdout).toBe('')
     })
   })
 })

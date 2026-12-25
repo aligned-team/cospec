@@ -18,6 +18,8 @@ import {
   preloadedArgv,
   writeHandoverPreloadInto,
 } from '../../../src/core/handover-preload.ts'
+import { extractEmbeddedOpenspec } from '../../../src/core/openspec-embedded.ts'
+import { PINNED_OPENSPEC_VERSION } from '../../../src/core/openspec.ts'
 import { readdirPreload } from '../../../src/core/readdir-preload.ts'
 
 describe('writeHandoverPreloadInto', () => {
@@ -171,14 +173,14 @@ describe('preloadedArgv', () => {
   // The config handovers and `workset open` run the binary under the executable's Bun in the
   // working directory, which Bun reads `.env` files and `bunfig.toml` from unless told not to.
   test('carries the runtime flags after both preloads, the readdir preload first', () => {
-    expect(preloadedArgv('/bin/openspec.js', ['config', 'edit'])).toEqual([
+    expect(preloadedArgv(['config', 'edit'])).toEqual([
       process.execPath,
       '--preload',
       readdirPreload(),
       '--preload',
       handoverPreload(),
       ...bunIsolationFlags(),
-      '/bin/openspec.js',
+      extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION),
       'config',
       'edit',
     ])

@@ -18,8 +18,8 @@ import { join, relative } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 
 import { commandRow } from '../../src/core/command-table.ts'
-import { openspecPackageDir } from '../../src/core/openspec.ts'
 import { REMEDIES, SCHEMA_LINES } from '../../src/core/remedies.ts'
+import { openspecPackageDir } from '../fixtures/openspec-package.ts'
 import {
   NOT_RELAYED_TREES,
   notRelayed,

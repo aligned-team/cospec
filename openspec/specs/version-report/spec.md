@@ -3,8 +3,8 @@
 ## Purpose
 
 Defines `cospec version`: how cospec reports its own version and install type,
-the wrapped OpenSpec version and how it resolved, and whether a newer cospec
-release is available, in a JSON document that keeps upstream's shape.
+the version of the OpenSpec it ships, and whether a newer cospec release is
+available, in a JSON document that keeps upstream's shape.
 
 ## Requirements
 

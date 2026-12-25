@@ -51,6 +51,8 @@ function sandbox(): Sandbox {
   const tmp = join(env.HOME!, 'tmp')
   mkdirSync(tmp)
   env.TMPDIR = tmp
+  // A cache of the box's own: rows read what cospec leaves there.
+  env.XDG_CACHE_HOME = join(env.HOME!, '.cache')
   const cwd = join(root, 'project')
   mkdirSync(cwd)
   return { cwd, env, tmp, configFile: join(env.XDG_CONFIG_HOME!, 'openspec', 'config.json') }

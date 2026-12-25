@@ -12,9 +12,8 @@
 //   - No `--label`. Upstream passes `--label feedback` and then carries a retry
 //     branch for `/could not add label/i` when the repo does not define it;
 //     dropping the label deletes that entire failure mode.
-//   - The provenance footer records the wrapped OpenSpec resolution
-//     (`project` vs `embedded`, plus version) — the single most useful field in
-//     a cospec bug report.
+//   - The provenance footer records the wrapped OpenSpec (the embedded copy and
+//     its version) — the single most useful field in a cospec bug report.
 // Kept from upstream (1.15.0): the grapheme-aware 72-char title, a body whose
 // `###` headings are the bug form's labels (`.github/ISSUE_TEMPLATE/
 // bug_report.yml`, `BUG_FORM_FIELDS`) so a CLI-filed issue reads like one filed
@@ -24,15 +23,13 @@
 // an array argv (never a shell — the message is free text), and exit 0 for the
 // manual-submission fallback, which is not a failure.
 
-import { readFileSync } from 'node:fs'
 import { arch, platform } from 'node:os'
-import { join } from 'node:path'
 
 import pkg from '../../package.json'
 import type { CommandContext } from '../cli.ts'
 import { flagValue, hasFlag, type ParsedArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
-import { resolveOpenspec, spawnOpenspec, threadedArgv } from '../core/openspec.ts'
+import { PINNED_OPENSPEC_VERSION, spawnOpenspec, threadedArgv } from '../core/openspec.ts'
 import { reportedInstall } from './version.ts'
 
 /** cospec's own tracker (`apps/cli/package.json` `bugs`). */
@@ -70,18 +67,8 @@ export function formatTitle(message: string): string {
   return `${TITLE_PREFIX}${lastSpace > 0 ? candidate.slice(0, lastSpace) : candidate}…`
 }
 
-/** Version of the resolved wrapped openspec package, or `unknown`. */
-function wrappedOpenspecDescription(): string {
-  const resolved = resolveOpenspec()
-  if (resolved.source === 'embedded') return `embedded ${resolved.version}`
-  try {
-    const raw = readFileSync(join(resolved.packageDir, 'package.json'), 'utf8')
-    const version = (JSON.parse(raw) as { version?: string }).version
-    return `project ${version ?? 'unknown'}`
-  } catch {
-    return 'project unknown'
-  }
-}
+/** The wrapped OpenSpec, as a report names it. */
+const WRAPPED_OPENSPEC = `embedded ${PINNED_OPENSPEC_VERSION}`
 
 /** The provenance footer appended to every report. */
 export function provenanceFooter(now: Date, openspec: string): string {
@@ -128,7 +115,7 @@ export interface BugFacts {
 export function currentFacts(): BugFacts {
   return {
     version: pkg.version,
-    openspec: wrappedOpenspecDescription(),
+    openspec: WRAPPED_OPENSPEC,
     environment: `${platform()} ${arch()}, ${reportedInstall().type}`,
   }
 }
@@ -245,7 +232,7 @@ export function upstreamFeedbackArgv(message: string, body: string | undefined):
   )
 }
 
-/** `--upstream`: version-asserted verbatim relay, exit code included. */
+/** `--upstream`: a verbatim relay, exit code included. */
 async function runUpstream(ctx: CommandContext, parsed: ParsedFeedbackArgs): Promise<number> {
   if (ctx.flags.json) {
     process.stdout.write(
@@ -267,7 +254,7 @@ async function runUpstream(ctx: CommandContext, parsed: ParsedFeedbackArgs): Pro
   const args = upstreamFeedbackArgv(parsed.message!, parsed.body)
   // Not `passthroughOpenspec`: upstream's feedback command exits with gh's own
   // arbitrary status, which no `exitCodes` allow-list can honestly enumerate.
-  // So this is a version-asserted verbatim relay (the `workset open` rule),
+  // So this is a verbatim relay (the `workset open` rule),
   // piped because upstream's feedback path has no prompts.
   const result = await spawnOpenspec(args, ctx.cwd)
   if (result.stdout.length > 0) process.stdout.write(result.stdout)
