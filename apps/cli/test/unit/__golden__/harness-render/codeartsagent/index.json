@@ -13,18 +13,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "codeartsagent",
-    "contentHash": "sha256:ad51857402ba10f85454dfe91c5548485adeddf1a0927c3111fec632b34ef863",
-    "bytes": 8449,
-    "sha256": "2f6b89ea247ac8d029138183eeea2a9e27fa4a1734c526082e8f1f9575a0a83c"
+    "contentHash": "sha256:ab9cafc696a59d6f5fd8eb83115c18423f1d5c1b0509a5962a31c991be75af9b",
+    "bytes": 8683,
+    "sha256": "dec608a9ae3597eb657de9c363628c8c543bce3538047d3c88c3575818c3da8e"
   },
   {
     "path": ".codeartsdoer/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "codeartsagent",
-    "contentHash": "sha256:a1bb5fd1dd5f85eb57967778573003ef0cee66003204237bc8bc710a86913ac3",
-    "bytes": 13438,
-    "sha256": "1268615fc96b5fce2a1f0248dba288bcf20db6810c9249d056f8d52970da0989"
+    "contentHash": "sha256:63c742ae9705d151c2cc1abbc568d077ce514d23d499eba88c06150a74054132",
+    "bytes": 13675,
+    "sha256": "c452026af8a9fe1ef5779b790610d59b25baf7f73347e892562a24ba9381b585"
   },
   {
     "path": ".codeartsdoer/skills/cospec-continue-change/SKILL.md",
@@ -85,9 +85,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "codeartsagent",
-    "contentHash": "sha256:9cc123a3d5f4d9e9a7cb5cd72aaadd61b75a26cdd97b1f7370bb26295f50caf4",
-    "bytes": 5807,
-    "sha256": "bc8e2385499147c03b7ae738ec629eec9708b37064ff550582f4b3c33f129b40"
+    "contentHash": "sha256:f3e7fb5924cf65b7fc9dea251688cdea5fa02ac71ec4e1e9055ebe78311210f0",
+    "bytes": 5818,
+    "sha256": "2ed0f558eae9e8a4149573ce1f51f23239ee33f7c449669bc69cbd7c16167af5"
   },
   {
     "path": ".codeartsdoer/skills/cospec-update-change/SKILL.md",

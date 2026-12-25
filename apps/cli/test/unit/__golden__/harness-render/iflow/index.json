@@ -13,18 +13,18 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "iflow",
-    "contentHash": "sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8",
-    "bytes": 8398,
-    "sha256": "2beded5bf79179bffd6e9bdcf13255ea90b0a342ce072c7ce3b97a9884459e3d"
+    "contentHash": "sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa",
+    "bytes": 8632,
+    "sha256": "a3cdc5f0b492dd8b55a2b1cfa3fbe63c0ae603a1e73b316238d8e18c53477292"
   },
   {
     "path": ".iflow/commands/cospec-bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "iflow",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8",
-    "bytes": 13392,
-    "sha256": "d122e96c176deb2df6fa5dd08c57c6ac621ee268556fdb3b80644dd905b7aac5"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb",
+    "bytes": 13629,
+    "sha256": "f0b90c890715566501312749b26db2935954848b7334149f4415eca6d07f48f5"
   },
   {
     "path": ".iflow/commands/cospec-continue.md",
@@ -85,9 +85,9 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "iflow",
-    "contentHash": "sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818",
-    "bytes": 5766,
-    "sha256": "d2d025503a0b9f5d1b8383bb6be7f613721c255fea2c41f24400dc1450c3b9b6"
+    "contentHash": "sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e",
+    "bytes": 5777,
+    "sha256": "8822f4e3776985c2d5ebf16a1d2373849e7bcd80d63564d2196393c42fd19e36"
   },
   {
     "path": ".iflow/commands/cospec-update.md",
@@ -121,18 +121,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "iflow",
-    "contentHash": "sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8",
-    "bytes": 8442,
-    "sha256": "dfd413c24d4ae89d95a00a2c6f5338c2d153dcc67ed30415fcc772d5bdf36576"
+    "contentHash": "sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa",
+    "bytes": 8676,
+    "sha256": "b131799c3a959483139b9bc5fee4ee0b912cca167710f9bc78aaf37bf5f39058"
   },
   {
     "path": ".iflow/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "iflow",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8",
-    "bytes": 13431,
-    "sha256": "7ed7b7e026bffaa4fe193d260d3a5ba494d7a926473058c3ce515a90640e72f6"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb",
+    "bytes": 13668,
+    "sha256": "63f75cd12c9da9e86b541d89a9e466e4d2997926a70313f6d76d9818d9bdcec3"
   },
   {
     "path": ".iflow/skills/cospec-continue-change/SKILL.md",
@@ -193,9 +193,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "iflow",
-    "contentHash": "sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818",
-    "bytes": 5800,
-    "sha256": "c301ca5dcb6a6dbb5ed74ee23ecdcb1c05fc51154d3f88734379de618c2758fc"
+    "contentHash": "sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e",
+    "bytes": 5811,
+    "sha256": "1ff3ad360b0665c4fbfc662f90dee96923df64a8af47dddc8ccef4568baf90fe"
   },
   {
     "path": ".iflow/skills/cospec-update-change/SKILL.md",

@@ -207,12 +207,12 @@ through `cospec`.
 3. `mise run cospec -- validate <slug> --strict` — must pass.
 4. `mise run cospec -- apply <slug>` — the gate. Obey the exit code.
 5. Implement, checking off `tasks.md`.
-6. `mise run cospec -- archive <slug>` — validates, gates on tasks, archives,
-   verifies the move, and fans out blocker sync. Schemas with no specs artifact
-   (`ci`, `chore`, `docs`, …) correctly produce no spec-sync deltas here. Run
-   this as the final commit on the PR branch, before merge — never post-merge. A
-   PR must never merge leaving its change unarchived in `openspec/changes/` on
-   `main`.
+6. `mise run cospec -- archive <slug>` — validates, gates on required artifacts
+   and tasks, archives, verifies the move, and fans out blocker sync. Schemas
+   with no specs artifact (`ci`, `chore`, `docs`, …) correctly produce no
+   spec-sync deltas here. Run this as the final commit on the PR branch, before
+   merge — never post-merge. A PR must never merge leaving its change unarchived
+   in `openspec/changes/` on `main`.
 
 `openspec/schemas/**` and the harness directories (`.claude/`,
 `.agents/skills/cospec-*/`, `.codex/`, `.opencode/`) are **generated** from

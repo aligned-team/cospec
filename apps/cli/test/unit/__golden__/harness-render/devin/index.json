@@ -13,18 +13,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "devin",
-    "contentHash": "sha256:ad51857402ba10f85454dfe91c5548485adeddf1a0927c3111fec632b34ef863",
-    "bytes": 8449,
-    "sha256": "2f6b89ea247ac8d029138183eeea2a9e27fa4a1734c526082e8f1f9575a0a83c"
+    "contentHash": "sha256:ab9cafc696a59d6f5fd8eb83115c18423f1d5c1b0509a5962a31c991be75af9b",
+    "bytes": 8683,
+    "sha256": "dec608a9ae3597eb657de9c363628c8c543bce3538047d3c88c3575818c3da8e"
   },
   {
     "path": ".devin/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "devin",
-    "contentHash": "sha256:a1bb5fd1dd5f85eb57967778573003ef0cee66003204237bc8bc710a86913ac3",
-    "bytes": 13438,
-    "sha256": "1268615fc96b5fce2a1f0248dba288bcf20db6810c9249d056f8d52970da0989"
+    "contentHash": "sha256:63c742ae9705d151c2cc1abbc568d077ce514d23d499eba88c06150a74054132",
+    "bytes": 13675,
+    "sha256": "c452026af8a9fe1ef5779b790610d59b25baf7f73347e892562a24ba9381b585"
   },
   {
     "path": ".devin/skills/cospec-continue-change/SKILL.md",
@@ -85,9 +85,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "devin",
-    "contentHash": "sha256:9cc123a3d5f4d9e9a7cb5cd72aaadd61b75a26cdd97b1f7370bb26295f50caf4",
-    "bytes": 5807,
-    "sha256": "bc8e2385499147c03b7ae738ec629eec9708b37064ff550582f4b3c33f129b40"
+    "contentHash": "sha256:f3e7fb5924cf65b7fc9dea251688cdea5fa02ac71ec4e1e9055ebe78311210f0",
+    "bytes": 5818,
+    "sha256": "2ed0f558eae9e8a4149573ce1f51f23239ee33f7c449669bc69cbd7c16167af5"
   },
   {
     "path": ".devin/skills/cospec-update-change/SKILL.md",
@@ -121,18 +121,18 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "devin",
-    "contentHash": "sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8",
-    "bytes": 8411,
-    "sha256": "120b7242cc3483149e441ecb8717aac531ca0c5cad1e7ea4e22493ec8bf433f7"
+    "contentHash": "sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa",
+    "bytes": 8645,
+    "sha256": "a7c6be1f0594156bd94fd7d35b31e968afd35927e011031f8e309c5ff53ed973"
   },
   {
     "path": ".devin/workflows/cospec-bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "devin",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8",
-    "bytes": 13400,
-    "sha256": "c9e86ffa921e4d2fc891bf0e5f1747cad26dd2de14e750c3f8796fcac9554539"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb",
+    "bytes": 13637,
+    "sha256": "a408afa45160f479d62d9f26f257331c45423ab451b1617a211b35abc37402cb"
   },
   {
     "path": ".devin/workflows/cospec-continue.md",
@@ -193,9 +193,9 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "devin",
-    "contentHash": "sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818",
-    "bytes": 5776,
-    "sha256": "6d3652d02a7594ed3a196ad0a2c70884c786d0fd4b5ef1f6c05a7d6ab649ecb6"
+    "contentHash": "sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e",
+    "bytes": 5787,
+    "sha256": "fdb09604281f8570ac6f6afa42f223789513803fe50c69c63ea7b4ea56264db2"
   },
   {
     "path": ".devin/workflows/cospec-update.md",

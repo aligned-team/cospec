@@ -14,8 +14,8 @@
     "workflow": "archive",
     "harness": "gemini",
     "contentHash": null,
-    "bytes": 8213,
-    "sha256": "9fd93df21bd633e66982d449d58b32d440af135279438847e7351e54b8dfffb4"
+    "bytes": 8447,
+    "sha256": "9f46e1fed4a69f826790860c851e9921de9d01247aa971884255e121d739a670"
   },
   {
     "path": ".gemini/commands/cospec/bulk-archive.toml",
@@ -23,8 +23,8 @@
     "workflow": "bulk-archive",
     "harness": "gemini",
     "contentHash": null,
-    "bytes": 13201,
-    "sha256": "92615477b5fdbb6d3b163a161f53dce9f8a1434f349d68362d8054404ca9d443"
+    "bytes": 13438,
+    "sha256": "6bc2807074d6c33cbe3a6f5f546c51355bafa667bb4400a593e79d362d0a9134"
   },
   {
     "path": ".gemini/commands/cospec/continue.toml",
@@ -86,8 +86,8 @@
     "workflow": "sync-specs",
     "harness": "gemini",
     "contentHash": null,
-    "bytes": 5577,
-    "sha256": "8d0dd8baa93826ae5290d662fe04a7b8ed0c0572abb2fbca068300c5354a1258"
+    "bytes": 5588,
+    "sha256": "088e16d20aef880d56c9ab27a3f28e881fddb79b19db00cb8dfbf609d9c69133"
   },
   {
     "path": ".gemini/commands/cospec/update.toml",
@@ -121,18 +121,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "gemini",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81",
-    "bytes": 8442,
-    "sha256": "0fdf332d48a7f1c0165751bc8b3b83dc653918ca945ce4237dcfc30e97b32f69"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a",
+    "bytes": 8676,
+    "sha256": "462e9bb877b4f926b56ec9354fcf23bed74ca2a714476e8bf32385749c98b27d"
   },
   {
     "path": ".gemini/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "gemini",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc",
-    "bytes": 13431,
-    "sha256": "36362df4e1e05c2332d2ccefcb33730e19056fe519a0683714ba5487c9d34d36"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425",
+    "bytes": 13668,
+    "sha256": "457ea7917a00eca44119d25d239a8c09e668d526ee0a9da70ee0f910a062e872"
   },
   {
     "path": ".gemini/skills/cospec-continue-change/SKILL.md",
@@ -193,9 +193,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "gemini",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45",
-    "bytes": 5800,
-    "sha256": "b385539335ecd29d88c340440be588377d44fa803a5b110493a72f7c3f92adab"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab",
+    "bytes": 5811,
+    "sha256": "264f0542bfa73f9b856daed350950a3c74abf3451aed0c67b5124dbb714808c5"
   },
   {
     "path": ".gemini/skills/cospec-update-change/SKILL.md",

@@ -1,12 +1,13 @@
 // `cospec sync-specs <change>` — merge a change's delta specs into the main
-// specs without archiving it (design D11). It refuses what `cospec archive`
-// refuses before any merge (the namespace folder, the archive-precondition
+// specs without archiving it (design D11). It runs the checks of `cospec
+// archive` that judge the merge (the namespace folder, the archive-precondition
 // revalidation, the scenario-preservation gate), then runs the pinned binary's
 // own `archive -y` on a scratch copy of what that archive reads and copies
 // back only the main-spec files the run changed, so the main specs come out
 // byte-for-byte as archive would write them and a later `cospec archive` is
-// the binary's early-sync no-op. The change stays active; the tasks gate and
-// `archive/verification-incomplete` do not run, because nothing is archived.
+// the binary's early-sync no-op. The change stays active; the
+// required-artifacts gate, the tasks gate and `archive/verification-incomplete`
+// do not run, because nothing is archived.
 
 import type { CommandContext } from '../cli.ts'
 import {
@@ -169,7 +170,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   }
   if (nothing === 'schema') return nothingToSync(nothing)
 
-  // Step 2: archive's pre-merge checks — its revalidation, then the
+  // Step 2: archive's checks on the merge — its revalidation, then the
   // scenario-preservation gate. The revalidation runs before "no delta specs"
   // is answered: a delta in a file the merge never reads (a root `spec.md`, a
   // `<capability>.md`, a note beside `spec.md`) is no delta to `caps`, and is

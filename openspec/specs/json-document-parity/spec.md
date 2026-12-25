@@ -188,8 +188,8 @@ Under `--json` every refusal of `cospec archive` SHALL be exactly one document
 on stdout, exit 1: `archive: null`, `root` (absent when none resolved, as in the
 binary), `status: [{severity: "error", code, message, fix?}]`, and cospec's
 `change`, `type`, `archived: false` and `reason`. `code` and `message` SHALL be
-the binary's for each refusal the binary makes on that input. A root-selection
-failure SHALL answer through the shared resolver document with archive's payload
+the binary's where it refuses on the same ground. A root-selection failure SHALL
+answer through the shared resolver document with archive's payload
 `{archive: null}`.
 
 #### Scenario: A gate refusal prints a document
@@ -228,12 +228,15 @@ failure SHALL answer through the shared resolver document with archive's payload
   first dropped requirement its merge would abort on, a delegated failure's is
   the wrapped archive's last reason line respelled, and `fix` is cospec's
   spelling of the remedy cospec accepts (`--force-incomplete` for the tasks
-  gate, where the binary names `--yes`)
+  gate, where the binary names `--yes`, unless `verification.md` would still
+  refuse)
 
 #### Scenario: cospec-only refusals keep their own shape
 
-- **WHEN** archive refuses on `archive/verification-incomplete` or on
-  revalidation
+- **WHEN** archive refuses on `archive/verification-incomplete`, on missing
+  required artifacts or on revalidation
 - **THEN** the verification refusal carries code
-  `archive_verification_incomplete`, which has no upstream counterpart, and the
+  `archive_verification_incomplete` and the missing-artifacts refusal carries
+  reason `missing-artifacts` and code `archive_artifacts_missing`, with the keys
+  of every other refusal, neither code having an upstream counterpart, and the
   revalidation refusal keeps the keys of the report it carried before

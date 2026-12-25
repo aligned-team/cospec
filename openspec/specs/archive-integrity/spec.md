@@ -1025,8 +1025,8 @@ refusal has no cospec counterpart.
 #### Scenario: The gates that still run are named
 
 - **WHEN** `cospec archive c1 --no-validate` runs
-- **THEN** the namespace-folder refusal, the tasks gate,
-  `archive/verification-incomplete`, the archive-slot check,
+- **THEN** the namespace-folder refusal, the required-artifacts gate, the tasks
+  gate, `archive/verification-incomplete`, the archive-slot check,
   `archive/scenario-preservation`, the on-disk move verification and the
   post-merge spot-check all still run, and the banner names them
 
@@ -1073,7 +1073,7 @@ value SHALL stay as it is.
 #### Scenario: A specs-bearing change with no delta files says so
 
 - **WHEN** `cospec archive c1` runs on a `feat` change with no files under
-  `specs/`
+  `specs/` that declares `skip_specs: true`
 - **THEN** the `Specs:` line says there were no delta specs and so no spec sync,
   and `--json` carries `specsSkipReason: "no-deltas"`
 
@@ -1286,3 +1286,77 @@ failure codes.
 - **THEN** the `archive_spec_update_failed` message names the requirement and
   says the header carries no body, and never reads "not present in the modified
   block" over an empty list
+
+### Requirement: Required-artifact archive gate
+
+`cospec archive` SHALL refuse, with exit 1 and before the tasks gate, a stamped
+cospec-typed change missing an artifact its type requires at that version. It
+SHALL name every missing file and move nothing. The set SHALL be the one
+`cospec apply` computes, skip-specs included. `--force-incomplete` SHALL lift
+this gate. A missing `verification.md` alone SHALL be left to
+`archive/verification-incomplete`. While that gate would refuse, neither this
+refusal nor the tasks gate's SHALL offer the flag.
+
+#### Scenario: An unwritten change is refused and nothing moves
+
+- **WHEN** `cospec archive tidy` runs on a stamped `chore` with no artifact
+  written
+- **THEN** it exits 1, names `proposal.md`, `blocking-changes.md` and
+  `tasks.md`, and the change stays where it is
+
+#### Scenario: A single missing artifact is named
+
+- **WHEN** a stamped change has every required artifact but one, such as
+  `design.md` on a `refactor`
+- **THEN** archive exits 1 and names that file only
+
+#### Scenario: Force-incomplete lifts it but not the ledger gate
+
+- **WHEN** `--force-incomplete` is passed for a change with missing artifacts
+- **THEN** this gate does not refuse, and a change whose enforced
+  `verification.md` is absent is still refused by
+  `archive/verification-incomplete`
+
+#### Scenario: An unresolved ledger withdraws the force offer
+
+- **WHEN** a change whose enforced `verification.md` is absent or unresolved is
+  refused for a missing artifact or an incomplete task
+- **THEN** the text and the `--json` `fix` do not offer `--force-incomplete`,
+  and say it does not lift `verification.md`
+
+#### Scenario: Yes and no-validate do not lift it
+
+- **WHEN** `cospec archive` runs with `--yes`, `--no-validate` or both on a
+  change with missing artifacts
+- **THEN** it is refused, and the `--no-validate` banner names this gate
+
+#### Scenario: Skipped specs are not owed
+
+- **WHEN** a `feat` that lacks only `specs/` declares `skip_specs: true` or is
+  archived with `--skip-specs`
+- **THEN** this gate passes
+
+#### Scenario: A grandfathered version owes its own set
+
+- **WHEN** a `fix` stamped version 1 has every artifact of its version and no
+  `verification.md`
+- **THEN** it archives, and the same change without `tasks.md` is refused
+  without the ledger being named
+
+#### Scenario: An unstamped change is not held to the gate
+
+- **WHEN** a change carries neither `x-cospec-schema-version` nor
+  `schemaVersion`
+- **THEN** this gate does not run
+
+#### Scenario: A schema cospec does not type is not held to it
+
+- **WHEN** a change uses a custom or OpenSpec schema
+- **THEN** this gate does not run
+
+#### Scenario: Archive-ready reads the same set
+
+- **WHEN** `cospec status` or `cospec list` reports a complete `feat` that
+  declares `skip_specs: true`
+- **THEN** `archiveReady` is true, and the text of `status` marks its specs
+  skipped

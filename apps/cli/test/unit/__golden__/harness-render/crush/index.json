@@ -13,18 +13,18 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "crush",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81",
-    "bytes": 8411,
-    "sha256": "95dd699ea91159e1ffe08afb7d1c9f0760975e2c2970c899b9fd7ed03d45ff83"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a",
+    "bytes": 8645,
+    "sha256": "e2865fb8b6cdf762184e2223150021d3e250e0a3ea8930c7926ad1e510b4bbfd"
   },
   {
     "path": ".crush/commands/cospec/bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "crush",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc",
-    "bytes": 13400,
-    "sha256": "7d78847ed65231ec214513cf4a662e770a29d08b5d209a256af3fa373630710d"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425",
+    "bytes": 13637,
+    "sha256": "e1c5bf2d6487b0c04e7e6c27d70648768cdd00d6c6b2e29cc98270b187eb731a"
   },
   {
     "path": ".crush/commands/cospec/continue.md",
@@ -85,9 +85,9 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "crush",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45",
-    "bytes": 5776,
-    "sha256": "5f420d4264bf30c0bf8f289728e6f31a284254b651d54d3898fdf9e4e1935ebb"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab",
+    "bytes": 5787,
+    "sha256": "13fae020f35c7a72ff913113545f801950e9de8bb820fdf0c6808ae4376fe0c4"
   },
   {
     "path": ".crush/commands/cospec/update.md",
@@ -121,18 +121,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "crush",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81",
-    "bytes": 8442,
-    "sha256": "0fdf332d48a7f1c0165751bc8b3b83dc653918ca945ce4237dcfc30e97b32f69"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a",
+    "bytes": 8676,
+    "sha256": "462e9bb877b4f926b56ec9354fcf23bed74ca2a714476e8bf32385749c98b27d"
   },
   {
     "path": ".crush/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "crush",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc",
-    "bytes": 13431,
-    "sha256": "36362df4e1e05c2332d2ccefcb33730e19056fe519a0683714ba5487c9d34d36"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425",
+    "bytes": 13668,
+    "sha256": "457ea7917a00eca44119d25d239a8c09e668d526ee0a9da70ee0f910a062e872"
   },
   {
     "path": ".crush/skills/cospec-continue-change/SKILL.md",
@@ -193,9 +193,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "crush",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45",
-    "bytes": 5800,
-    "sha256": "b385539335ecd29d88c340440be588377d44fa803a5b110493a72f7c3f92adab"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab",
+    "bytes": 5811,
+    "sha256": "264f0542bfa73f9b856daed350950a3c74abf3451aed0c67b5124dbb714808c5"
   },
   {
     "path": ".crush/skills/cospec-update-change/SKILL.md",

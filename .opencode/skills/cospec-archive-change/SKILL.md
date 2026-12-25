@@ -6,7 +6,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@1.0.0
-  contentHash: sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8
+  contentHash: sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa
 ---
 
 Archive a completed change. `cospec archive` validates it, merges its spec
@@ -136,6 +136,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run `cospec archive <slug> --skip-specs`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with `--force-incomplete` only after the user confirms the
+  change is archived unfinished. The flag never lifts `verification.md`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   `--force-incomplete` only after the user confirms the remaining tasks are
   intentionally abandoned.

@@ -134,8 +134,8 @@ through `cospec`:
 5. Implement, checking off `tasks.md` as you go, and record verification
    evidence: mark each row `[x]` with the observed result after `->`, or
    `[~] defer: <reason>` for a row you will not run.
-6. `mise run cospec -- archive <slug>` — validates, gates on tasks, runs the two
-   hard gates (`archive/verification-incomplete`,
+6. `mise run cospec -- archive <slug>` — validates, gates on required artifacts
+   and tasks, runs the two hard gates (`archive/verification-incomplete`,
    `archive/scenario-preservation` — no `--force`), delegates to
    `openspec archive`, verifies the move on disk, and fans out blocker sync.
    Schemas with no specs artifact (`ci`, `chore`, `docs`, …) correctly produce

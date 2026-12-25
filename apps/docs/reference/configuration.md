@@ -292,9 +292,9 @@ own artifact graph), `cospec apply` skips the cospec blocker gate for it, and
 `cospec doctor` notes the reduced guarantees. What cospec does **not** relax for
 a legacy change: `archive` still runs the tasks gate, the scenario-preservation
 gate, the filesystem-move verification, and blocker-ledger fan-out — only the
-verification-ledger gate is scoped out, since a legacy schema has no
-cospec-typed verification artifact to gate on. So a fork trades the eleven
-built-in schemas' mechanically-required artifacts for OpenSpec-delegated
+required-artifacts gate and the verification-ledger gate are scoped out, since a
+legacy schema has no cospec-typed artifacts to gate on. So a fork trades the
+eleven built-in schemas' mechanically-required artifacts for OpenSpec-delegated
 structural validation of its own graph, while keeping every schema-agnostic
 cospec hard gate at full strength. cospec never generates, regenerates, or
 otherwise manages a forked schema itself — it's entirely yours from the moment

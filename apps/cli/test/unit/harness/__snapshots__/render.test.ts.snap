@@ -2330,7 +2330,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81
+  contentHash: sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a
 ---
 
 Archive a completed change. \`cospec archive\` validates it, merges its spec
@@ -2460,6 +2460,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run \`cospec archive <slug> --skip-specs\`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -2502,7 +2505,7 @@ tags:
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81
+  contentHash: sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a
 ---
 
 Archive a completed change. \`cospec archive\` validates it, merges its spec
@@ -2632,6 +2635,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run \`cospec archive <slug> --skip-specs\`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -2672,7 +2678,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc
+  contentHash: sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -2914,6 +2920,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   \`cospec archive <slug> --skip-specs\` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive — finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -2949,7 +2958,7 @@ tags:
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc
+  contentHash: sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -3191,6 +3200,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   \`cospec archive <slug> --skip-specs\` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive — finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -3224,7 +3236,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45
+  contentHash: sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab
 ---
 
 Merge a change's delta specs into the main specs under \`openspec/specs/\` without
@@ -3326,7 +3338,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 \`/cospec:archive\`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 \`cospec validate --specs\`.
@@ -3347,7 +3359,7 @@ tags:
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45
+  contentHash: sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab
 ---
 
 Merge a change's delta specs into the main specs under \`openspec/specs/\` without
@@ -3449,7 +3461,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 \`/cospec:archive\`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 \`cospec validate --specs\`.
@@ -5298,7 +5310,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:a380f4d2c2982e33613b9ba8d425fa8040ac1b34081655f308e6bfb101ecd8e6
+  contentHash: sha256:151b1c20db24fbee47e10ae0c9b535ff0af33d454decefe89b1983e002f99c54
 ---
 
 Archive a completed change. \`cospec archive\` validates it, merges its spec
@@ -5428,6 +5440,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run \`cospec archive <slug> --skip-specs\`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -5468,7 +5483,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:1ebf4413e3130dab74477e38f5c9063000f0e00acc87c565f1d335440a1e6d99
+  contentHash: sha256:3f71df3e4e827e831eb6e81f0efde883e78e3f3ca13e8e9fe4ab3f414f0aff32
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -5710,6 +5725,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   \`cospec archive <slug> --skip-specs\` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive — finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -5743,7 +5761,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:e73f549ac7f17e80a53ecf5dcbb778d72d4051a339f48ea82114792b593be9bb
+  contentHash: sha256:f0359b4fe7b92c07eca8cf46ae5b2a27811ea7ab5a9f9185ec26c52c5b28e2fe
 ---
 
 Merge a change's delta specs into the main specs under \`openspec/specs/\` without
@@ -5845,7 +5863,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 \`$cospec-archive-change (Codex) or /cospec-archive-change (other agents)\`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 \`cospec validate --specs\`.
@@ -8474,7 +8492,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8
+  contentHash: sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa
 ---
 
 Archive a completed change. \`cospec archive\` validates it, merges its spec
@@ -8604,6 +8622,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run \`cospec archive <slug> --skip-specs\`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -8641,7 +8662,7 @@ description: Archive a completed change — validate, merge specs, verify, and f
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:81bc698b58bad21f63c7c69411f44ae72fe3bc08cd36eb2c40173aec4f2bdd90
+  contentHash: sha256:8c888a20dbbe9b1734c2a08b1de8e66b485165b2d6a92c2c49ba18e8a23192d9
 ---
 
 Archive a completed change. \`cospec archive\` validates it, merges its spec
@@ -8773,6 +8794,9 @@ you do not understand:
 - "archived nothing (exited 0 but aborted)" means the spec deltas did not apply
   — fix the delta errors it printed, or, if this change genuinely should not
   touch specs, re-run \`cospec archive <slug> --skip-specs\`.
+- Required artifacts that were never written block the archive. Write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive. Finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -8813,7 +8837,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8
+  contentHash: sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -9055,6 +9079,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   \`cospec archive <slug> --skip-specs\` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive — finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -9085,7 +9112,7 @@ description: Archive a batch of completed changes in dependency order, one cospe
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8
+  contentHash: sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -9327,6 +9354,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   \`cospec archive <slug> --skip-specs\` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with \`--force-incomplete\` only after the user confirms the
+  change is archived unfinished. The flag never lifts \`verification.md\`.
 - Incomplete tasks block the archive — finish them, or re-run with
   \`--force-incomplete\` only after the user confirms the remaining tasks are
   intentionally abandoned.
@@ -9360,7 +9390,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818
+  contentHash: sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e
 ---
 
 Merge a change's delta specs into the main specs under \`openspec/specs/\` without
@@ -9462,7 +9492,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 \`/cospec-archive\`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 \`cospec validate --specs\`.
@@ -9478,7 +9508,7 @@ description: Merge a change's delta specs into the main specs without archiving 
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:e9b6e390f9cb617b136b81516e8f3426e47c34dfa069dfd8e233e528fda77033
+  contentHash: sha256:ad1d17a9742e3367e9ecdcb4b2b8cc35d8e36dc018b7ce7c3cc0a1e982bfbdda
 ---
 
 Merge a change's delta specs into the main specs under \`openspec/specs/\` without
@@ -9582,7 +9612,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 \`/cospec-archive\`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 \`cospec validate --specs\`.

@@ -6,7 +6,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc
+  contentHash: sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425
 ---
 
 Archive a batch of completed changes, one at a time, in dependency order. Every
@@ -248,6 +248,9 @@ not understand:
   — fix the delta errors it printed, or re-run
   `cospec archive <slug> --skip-specs` if this change genuinely should not touch
   specs.
+- Required artifacts that were never written block the archive — write each file
+  it names, or re-run with `--force-incomplete` only after the user confirms the
+  change is archived unfinished. The flag never lifts `verification.md`.
 - Incomplete tasks block the archive — finish them, or re-run with
   `--force-incomplete` only after the user confirms the remaining tasks are
   intentionally abandoned.

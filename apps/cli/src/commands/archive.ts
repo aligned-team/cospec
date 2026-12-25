@@ -1,11 +1,12 @@
-// `cospec archive <change>` — validate → tasks gate → `openspec archive` →
-// filesystem verification → post-merge spot-check → blocker fan-out (DESIGN
-// §5.2). The numbered steps below are the core product promise: an openspec
-// below 1.7.0 can exit 0 while silently aborting an archive (probe §5.5) — and
-// cospec accepts >=1.0.0 <2.0.0 — so cospec never trusts the exit code. It
-// verifies the move on disk (date-agnostically, MF2), spot-checks the spec
-// merge, relays the wrapped binary's non-blocking warnings, then fans blocker
-// check-offs out across sibling changes and prints the flywheel summary.
+// `cospec archive <change>` — validate → required artifacts → tasks gate →
+// `openspec archive` → filesystem verification → post-merge spot-check →
+// blocker fan-out (DESIGN §5.2). The numbered steps below are the core product
+// promise: an openspec below 1.7.0 can exit 0 while silently aborting an
+// archive (probe §5.5) — and cospec accepts >=1.0.0 <2.0.0 — so cospec never
+// trusts the exit code. It verifies the move on disk (date-agnostically, MF2),
+// spot-checks the spec merge, relays the wrapped binary's non-blocking
+// warnings, then fans blocker check-offs out across sibling changes and prints
+// the flywheel summary.
 
 import { createHash } from 'node:crypto'
 import {
@@ -26,6 +27,7 @@ import {
   changeNameProblem,
   diagnostics,
   failureDocument,
+  instructionsCommand,
   isSpecUpdateRefusal,
   readArchiveSummary,
   relayedReason,
@@ -59,8 +61,10 @@ import { renderOperationInputs } from '../core/operation-inputs.ts'
 import { readConfigOperationInputs } from '../core/project-config-read.ts'
 import { respellRemedies } from '../core/remedies.ts'
 import { renderHuman, renderJson } from '../core/report.ts'
-import { resolveRoot } from '../core/root.ts'
+import { type ResolvedRoot, resolveRoot } from '../core/root.ts'
 import {
+  ARTIFACT_GENERATES,
+  type ArtifactId,
   type CospecType,
   enforcedApplyRequires,
   mayDeclareSpecs,
@@ -74,7 +78,7 @@ import {
 import { parseTasks } from '../core/tasks.ts'
 import { rootOutput } from '../core/upstream-keys.ts'
 import { computeVerificationVerdict, parseVerification } from '../core/verification.ts'
-import { archiveMap, atomicWrite, closest, computeGate } from './apply.ts'
+import { archiveMap, atomicWrite, closest, computeGate, missingRequiredArtifacts } from './apply.ts'
 import { readValidateContext, refusesBeforeMerge, validateChange } from './validate.ts'
 
 const ABORTED_RE = /\bAborted\b/
@@ -214,8 +218,9 @@ function escapeRegExp(s: string): string {
 
 const NO_VALIDATE_BANNER =
   "cospec archive: --no-validate skips revalidation, cospec's and the binary's; still running: " +
-  'the namespace-folder check, the tasks gate, archive/verification-incomplete, the archive-slot ' +
-  'check, archive/scenario-preservation and the on-disk verification.\n'
+  'the namespace-folder check, the required-artifacts gate, the tasks gate, ' +
+  'archive/verification-incomplete, the archive-slot check, archive/scenario-preservation and the ' +
+  'on-disk verification.\n'
 
 /** Why no spec sync ran (`specsSkipReason`). */
 type SpecsSkipReason = 'flag' | 'schema' | 'no-deltas'
@@ -276,6 +281,49 @@ function countOps(caps: CapabilityDeltas[]): OpCounts {
       else c.renamed++
     }
   return c
+}
+
+/** Said in place of the `--force-incomplete` offer while the ledger gate would still refuse. */
+const LEDGER_NOT_LIFTED =
+  '--force-incomplete does not lift verification.md; the ledger has to exist and be resolved.'
+
+/** The ledger's text, or `undefined` when there is none. */
+function readLedger(changeDir: string): string | undefined {
+  const path = join(changeDir, 'verification.md')
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined
+}
+
+/**
+ * Whether the ledger gate would refuse an enforced ledger. One that cannot be
+ * read counts: the gate fails on it too, and the gate asking here keeps its
+ * own refusal.
+ */
+function ledgerGateRefuses(changeDir: string): boolean {
+  try {
+    return computeVerificationVerdict(true, readLedger(changeDir)).blockedReasons.length > 0
+  } catch (error) {
+    if (typeof (error as NodeJS.ErrnoException).code !== 'string') throw error
+    return true
+  }
+}
+
+/** What the required-artifacts gate prints: each file, the first command and what lifts it. */
+function missingArtifactsRefusal(
+  changeId: string,
+  missing: readonly ArtifactId[],
+  root: ResolvedRoot,
+  ledgerRefuses: boolean,
+): string {
+  const lines = [
+    `cospec archive: ${missing.length} required artifact(s) were never written — refusing to archive:`,
+    ...missing.map((id) => `  - ${ARTIFACT_GENERATES[id]}`),
+    `next: ${instructionsCommand(changeId, missing[0]!, root)}`,
+    ...(missing.includes('specs')
+      ? ['if this change should not touch specs, re-run with --skip-specs.']
+      : []),
+    ledgerRefuses ? LEDGER_NOT_LIFTED : 'or re-run with --force-incomplete to archive anyway.',
+  ]
+  return `${lines.join('\n')}\n`
 }
 
 /**
@@ -504,6 +552,33 @@ export async function run(ctx: CommandContext): Promise<number> {
     return refuse('validation', diagnostics.validationFailed(change.id, root), reportDoc)
   }
 
+  // The ledger gate (step 3b) takes no force, so no earlier gate may offer
+  // `--force-incomplete` as the way through while it would still refuse.
+  const ledgerEnforced =
+    resolution.kind === 'cospec' &&
+    isCospecType(change.schema) &&
+    enforcedApplyRequires(change.schema as CospecType, change.schemaVersion ?? 1).includes(
+      'verification',
+    )
+  const ledgerRefuses = (): boolean => ledgerEnforced && ledgerGateRefuses(change.dir)
+
+  // Step 2b: the artifacts the type requires and nobody wrote, the set `apply`
+  // computes. It holds only a change cospec stamped, on a cospec type. It comes
+  // after revalidation, as in `apply`, and before the tasks gate, which counts
+  // an absent `tasks.md` as zero tasks. A missing ledger alone is left to step
+  // 3b, which no flag lifts.
+  if (resolution.kind === 'cospec' && change.schemaVersion !== undefined && !forceIncomplete) {
+    const missing = missingRequiredArtifacts(change, userSkipSpecs)
+    if (missing.some((id) => id !== 'verification')) {
+      const blocked = ledgerRefuses()
+      process.stderr.write(missingArtifactsRefusal(change.id, missing, root, blocked))
+      return refuse(
+        'missing-artifacts',
+        diagnostics.artifactsMissing(change.id, missing, root, blocked),
+      )
+    }
+  }
+
   // Step 3: tasks gate (stricter than openspec — -y alone does not waive),
   // over every file the schema's `apply.tracks` resolves, as the binary counts.
   const incomplete = incompleteTrackedTasks(base, change)
@@ -513,8 +588,14 @@ export async function run(ctx: CommandContext): Promise<number> {
     )
     for (const t of incomplete)
       process.stderr.write(`  - [ ] ${t.text}${t.file === 'tasks.md' ? '' : ` (${t.file})`}\n`)
-    process.stderr.write('re-run with --force-incomplete to archive anyway.\n')
-    return refuse('tasks-incomplete', diagnostics.tasksIncomplete(change.id, incomplete.length))
+    const blocked = ledgerRefuses()
+    process.stderr.write(
+      `${blocked ? LEDGER_NOT_LIFTED : 're-run with --force-incomplete to archive anyway.'}\n`,
+    )
+    return refuse(
+      'tasks-incomplete',
+      diagnostics.tasksIncomplete(change.id, incomplete.length, blocked),
+    )
   }
 
   // Step 3b: verification-incomplete gate (DESIGN §3.5 step 1). Runs whenever
@@ -522,17 +603,8 @@ export async function run(ctx: CommandContext): Promise<number> {
   // of specs, so it fires for a specs-less fix too. There is no --force: a bare
   // `[ ]` row must be resolved as `[x] … -> <evidence>` or deferred as
   // `[~] … -> defer: <reason>` before archive proceeds.
-  if (
-    resolution.kind === 'cospec' &&
-    isCospecType(change.schema) &&
-    enforcedApplyRequires(change.schema as CospecType, change.schemaVersion ?? 1).includes(
-      'verification',
-    )
-  ) {
-    const verificationPath = join(change.dir, 'verification.md')
-    const verificationText = existsSync(verificationPath)
-      ? readFileSync(verificationPath, 'utf8')
-      : undefined
+  if (ledgerEnforced) {
+    const verificationText = readLedger(change.dir)
     // Shares its pass/fail computation with `status --json`'s read-only verdict
     // (DESIGN §3.6) — the row-level listing below is archive's own presentation.
     const verdict = computeVerificationVerdict(true, verificationText)

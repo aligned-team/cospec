@@ -11,14 +11,14 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "opencode",
-    "contentHash": "sha256:81bc698b58bad21f63c7c69411f44ae72fe3bc08cd36eb2c40173aec4f2bdd90"
+    "contentHash": "sha256:8c888a20dbbe9b1734c2a08b1de8e66b485165b2d6a92c2c49ba18e8a23192d9"
   },
   {
     "path": ".opencode/commands/cospec-bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "opencode",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb"
   },
   {
     "path": ".opencode/commands/cospec-continue.md",
@@ -67,7 +67,7 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "opencode",
-    "contentHash": "sha256:e9b6e390f9cb617b136b81516e8f3426e47c34dfa069dfd8e233e528fda77033"
+    "contentHash": "sha256:ad1d17a9742e3367e9ecdcb4b2b8cc35d8e36dc018b7ce7c3cc0a1e982bfbdda"
   },
   {
     "path": ".opencode/commands/cospec-update.md",
@@ -95,14 +95,14 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "opencode",
-    "contentHash": "sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8"
+    "contentHash": "sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa"
   },
   {
     "path": ".opencode/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "opencode",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb"
   },
   {
     "path": ".opencode/skills/cospec-continue-change/SKILL.md",
@@ -151,7 +151,7 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "opencode",
-    "contentHash": "sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818"
+    "contentHash": "sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e"
   },
   {
     "path": ".opencode/skills/cospec-update-change/SKILL.md",

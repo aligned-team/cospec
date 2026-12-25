@@ -60,6 +60,7 @@ import {
   type Gate,
   hasSpecFiles,
   isArchiveReady,
+  missingRequiredArtifacts,
   tasksCompleteGuidance,
   tasksCompleteNext,
 } from './apply.ts'
@@ -307,7 +308,7 @@ export function computeStatus(
   const total = parsedTasks.items.length
   const complete = parsedTasks.items.filter((t) => t.checked).length
 
-  const requiredDone = artifacts.filter((a) => a.required).every((a) => a.done)
+  const requiredDone = missingRequiredArtifacts(change).length === 0
   // The verdict is the archive gate's own computation plus the ledger errors
   // archive's validation raises, with the project's declared layers that
   // validation accepts, so the flag below cannot say ready while `cospec
@@ -351,15 +352,27 @@ export function computeStatus(
   }
 }
 
-function renderHuman(status: ChangeStatus): string {
+/** The mark and trailing word the text view prints for each artifact state. */
+const TEXT_STATE: Record<ArtifactState, { mark: string; readiness: string }> = {
+  done: { mark: '✓', readiness: '' },
+  skipped: { mark: '~', readiness: '  skipped (skip_specs)' },
+  ready: { mark: ' ', readiness: '  ready' },
+  blocked: { mark: ' ', readiness: '  waiting' },
+}
+
+/**
+ * The text view reads states as `next` and `view` do, so `specs` a change skips
+ * is neither unwritten nor waited on. `artifacts[]` under `--json` keeps its
+ * file-presence `done` and `ready`.
+ */
+function renderHuman(status: ChangeStatus, skipSpecs: boolean): string {
   const lines = [`${status.change}  (${status.type})`]
-  for (const a of status.artifacts) {
-    const mark = a.done ? '✓' : ' '
-    const tag = a.required ? 'required' : 'optional'
-    // Surface authoring readiness for artifacts not yet written: `ready` means
-    // its dependencies are satisfied, `waiting` means one is still missing.
-    const readiness = a.done ? '' : a.ready ? '  ready' : '  waiting'
-    lines.push(`  [${mark}] ${a.id.padEnd(16)} ${tag}${readiness}`)
+  const done = new Map(status.artifacts.map((a) => [a.id, a.done]))
+  const states = cospecStates(status.type as CospecType, done, skipSpecs)
+  for (const { id, state } of states) {
+    const tag = status.artifacts.find((a) => a.id === id)!.required ? 'required' : 'optional'
+    const { mark, readiness } = TEXT_STATE[state]
+    lines.push(`  [${mark}] ${id.padEnd(16)} ${tag}${readiness}`)
   }
   lines.push(`  gate:          ${status.gate}`)
   lines.push(`  tasks:         ${status.tasks.complete}/${status.tasks.total}`)
@@ -681,6 +694,7 @@ export function renderUpstreamHuman(
 function renderEntryHuman(
   entry: ChangeEntry | ChangeEntryFailure,
   upstream: Record<string, unknown> | undefined,
+  skipSpecs: boolean,
 ): string {
   if (isFailure(entry)) return `${entry.change}: ERROR — ${entry.error}\n`
   if ('legacy' in entry) {
@@ -692,7 +706,7 @@ function renderEntryHuman(
   if (entry.state === 'in-progress') {
     return emptyHuman(entry)
   }
-  return renderHuman(entry)
+  return renderHuman(entry, skipSpecs)
 }
 
 /** The binary's sweep entries by change name. */
@@ -793,8 +807,13 @@ async function runAll(ctx: CommandContext, override: string | undefined): Promis
     process.stdout.write('cospec status: no active changes\n')
   } else {
     printWarnings(warnings)
+    const skipping = new Set(changes.filter((c) => c.skipSpecs === true).map((c) => c.id))
     process.stdout.write(
-      entries.map((entry) => renderEntryHuman(entry, byName.get(entry.change))).join('\n'),
+      entries
+        .map((entry) =>
+          renderEntryHuman(entry, byName.get(entry.change), skipping.has(entry.change)),
+        )
+        .join('\n'),
     )
   }
 
@@ -1096,7 +1115,7 @@ async function status(ctx: CommandContext): Promise<number> {
     process.stdout.write(
       'state' in entry && entry.state === 'in-progress'
         ? emptyHuman(entry)
-        : renderHuman(entry as ChangeStatus),
+        : renderHuman(entry as ChangeStatus, change.skipSpecs === true),
     )
     return EXIT.success
   }
