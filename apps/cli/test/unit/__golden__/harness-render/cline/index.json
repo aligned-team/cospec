@@ -13,18 +13,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "cline",
-    "contentHash": "sha256:eb03158edfae964ba6662a16b94d5fdc388cf86b02be4ca2a18b73c728f338d8",
-    "bytes": 8442,
-    "sha256": "dfd413c24d4ae89d95a00a2c6f5338c2d153dcc67ed30415fcc772d5bdf36576"
+    "contentHash": "sha256:acd164cab7daa3a2adefd244ee2923799b79086d2a1208ede5f2f1c54baf54aa",
+    "bytes": 8676,
+    "sha256": "b131799c3a959483139b9bc5fee4ee0b912cca167710f9bc78aaf37bf5f39058"
   },
   {
     "path": ".cline/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "cline",
-    "contentHash": "sha256:69a6350022266dd121571d2488bcc5231ad176883e37cab3e59601e957cbc9c8",
-    "bytes": 13431,
-    "sha256": "7ed7b7e026bffaa4fe193d260d3a5ba494d7a926473058c3ce515a90640e72f6"
+    "contentHash": "sha256:89dffaedc73b5c224c3d4b4a83e5b1c80c98e095498ac5425ff025e78e189feb",
+    "bytes": 13668,
+    "sha256": "63f75cd12c9da9e86b541d89a9e466e4d2997926a70313f6d76d9818d9bdcec3"
   },
   {
     "path": ".cline/skills/cospec-continue-change/SKILL.md",
@@ -85,9 +85,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "cline",
-    "contentHash": "sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818",
-    "bytes": 5800,
-    "sha256": "c301ca5dcb6a6dbb5ed74ee23ecdcb1c05fc51154d3f88734379de618c2758fc"
+    "contentHash": "sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e",
+    "bytes": 5811,
+    "sha256": "1ff3ad360b0665c4fbfc662f90dee96923df64a8af47dddc8ccef4568baf90fe"
   },
   {
     "path": ".cline/skills/cospec-update-change/SKILL.md",
@@ -122,8 +122,8 @@
     "workflow": "archive",
     "harness": "cline",
     "contentHash": null,
-    "bytes": 8195,
-    "sha256": "d8700db359419937cdf3c16b2b0c3a85af94b3af574f69d42abafed3fecffd13"
+    "bytes": 8429,
+    "sha256": "a973897f0838c8056185f560e8630ee41af99924bdb471a1755ebf20f1e2a455"
   },
   {
     "path": ".clinerules/workflows/cospec-bulk-archive.md",
@@ -131,8 +131,8 @@
     "workflow": "bulk-archive",
     "harness": "cline",
     "contentHash": null,
-    "bytes": 13184,
-    "sha256": "2c8ff17ef4377f64c739b94b13f7421ed66ad5e4877a6d50bb88e10936a88cb8"
+    "bytes": 13421,
+    "sha256": "ebc47cd14a11f6f4534d2ebb235a4ebeb31bd47b7ebaae00e95dec16deca6717"
   },
   {
     "path": ".clinerules/workflows/cospec-continue.md",
@@ -194,8 +194,8 @@
     "workflow": "sync-specs",
     "harness": "cline",
     "contentHash": null,
-    "bytes": 5560,
-    "sha256": "c81ecc16391a92f43ea5774ab40a8bb4797f3610905d9a8d0fd562e324b85e6c"
+    "bytes": 5571,
+    "sha256": "0e187b0389678b867ba80a598ca614fbac9fce64e307b081411f3c5ae63e3128"
   },
   {
     "path": ".clinerules/workflows/cospec-update.md",

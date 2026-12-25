@@ -8,7 +8,7 @@ tags:
 metadata:
   author: cospec
   generatedBy: cospec@test
-  contentHash: sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45
+  contentHash: sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab
 ---
 
 Merge a change's delta specs into the main specs under `openspec/specs/` without
@@ -110,7 +110,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 `/cospec:archive`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 `cospec validate --specs`.

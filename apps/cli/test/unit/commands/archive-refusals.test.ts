@@ -118,6 +118,9 @@ interface Case {
   stderr?: string
 }
 
+// `chmod 000` denies neither root nor Windows, so the unreadable archive cannot be built there.
+const CANNOT_LOCK = process.platform === 'win32' || process.getuid?.() === 0
+
 const ADDED_NEW = `## ADDED Requirements\n\n${REQUIREMENT(RENDER)}`
 
 const CASES: Record<string, Case> = {
@@ -147,6 +150,16 @@ const CASES: Record<string, Case> = {
   validation: {
     build(cwd) {
       feat(cwd, 'c', `## ADDED Requirements\n\n${REQUIREMENT('')}`)
+      return 'c'
+    },
+  },
+  'missing-artifacts': {
+    build(cwd) {
+      writeChange(cwd, 'c', 'ci', { 'proposal.md': LITE_PROPOSAL })
+      writeFileSync(
+        join(cwd, 'openspec/changes/c/.openspec.yaml'),
+        'schema: ci\ncreated: 2026-10-05\nx-cospec-schema-version: 2\n',
+      )
       return 'c'
     },
   },
@@ -277,18 +290,21 @@ describe('2.5 every archive refusal under --json is one document', () => {
   })
 
   for (const [reason, c] of Object.entries(CASES))
-    test(`${reason}: one document on stdout, exit 1`, async () => {
-      const cwd = repo()
-      const id = c.build(cwd)
-      const r = await archiveJson(cwd, id, c.binary, c.stderr)
-      expect(r.code).toBe(1)
-      expect(r.spawned).toBe(c.binary === undefined ? 0 : 1)
-      const doc = JSON.parse(r.out) as Record<string, unknown>
-      expect(r.out.trim().endsWith('}')).toBe(true)
-      expect(doc.reason).toBe(reason)
-      expect(doc.archive).toBeNull()
-      expect(doc.status).toEqual([expect.objectContaining({ severity: 'error' })])
-      if (reason === 'validation')
-        for (const key of ['version', 'items', 'summary']) expect(doc).toHaveProperty(key)
-    })
+    test.skipIf(CANNOT_LOCK && reason === 'archive-unreadable')(
+      `${reason}: one document on stdout, exit 1`,
+      async () => {
+        const cwd = repo()
+        const id = c.build(cwd)
+        const r = await archiveJson(cwd, id, c.binary, c.stderr)
+        expect(r.code).toBe(1)
+        expect(r.spawned).toBe(c.binary === undefined ? 0 : 1)
+        const doc = JSON.parse(r.out) as Record<string, unknown>
+        expect(r.out.trim().endsWith('}')).toBe(true)
+        expect(doc.reason).toBe(reason)
+        expect(doc.archive).toBeNull()
+        expect(doc.status).toEqual([expect.objectContaining({ severity: 'error' })])
+        if (reason === 'validation')
+          for (const key of ['version', 'items', 'summary']) expect(doc).toHaveProperty(key)
+      },
+    )
 })

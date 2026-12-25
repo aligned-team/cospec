@@ -160,7 +160,9 @@ still carrying it.
 `(type, schemaVersion)`, filtered to artifacts that existed at that schema
 version — so a `schemaVersion: 1` `feat` or `fix` change is never retroactively
 gated on `verification`. No in-flight change gets blocked by a schema expansion
-after the fact.
+after the fact. `archive`'s
+[required-artifacts gate](/concepts/apply-and-archive) holds only a stamped
+change on a cospec type to that set.
 
 `cospec validate` emits a non-blocking INFO naming `cospec migrate` for any
 change still on `schemaVersion: 1`. Running `cospec migrate <slug>` scaffolds a

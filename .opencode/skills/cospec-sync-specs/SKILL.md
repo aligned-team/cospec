@@ -6,7 +6,7 @@ compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
   generatedBy: cospec@1.0.0
-  contentHash: sha256:5d452b2bc2b61597d8ef08c0522a5465e6be741de1fbb7f4c82a9486eb5f1818
+  contentHash: sha256:5ce1c1de0a614ff160d107c2dfb6cbe61fcc744873c7839a6d2dbb5d13c7bf9e
 ---
 
 Merge a change's delta specs into the main specs under `openspec/specs/` without
@@ -108,7 +108,7 @@ report a retirement, and give the user a way to recover the file.
 
 ## Afterwards
 
-The change is still active: finish its tasks and verification, then run
+The change is still active: finish its artifacts, tasks and verification, then run
 `/cospec-archive`. Its merge finds the specs already in sync, and both hard
 archive gates still run. To sanity-check the living specs on their own, run
 `cospec validate --specs`.

@@ -160,6 +160,10 @@ export function hasSpecFiles(changeDir: string): boolean {
  * names no blocking reason. The one definition `status` and `list` share.
  * `archive/scenario-preservation` and validation errors outside `verification.md`
  * (delta specs, proposal, design) are not modelled.
+ *
+ * `requiredDone` comes from `missingRequiredArtifacts`, the set archive refuses
+ * on. Archive holds only a stamped change to it, so an unstamped change can read
+ * not ready here and still archive.
  */
 export function isArchiveReady(input: {
   requiredDone: boolean
@@ -220,15 +224,30 @@ export function artifactDone(changeDir: string, id: string): boolean {
  * no deltas (DESIGN §5, OpenSpec 1.7 parity). It never affects any other
  * artifact id.
  */
-export function missingArtifacts(
+export function missingArtifacts<Id extends string>(
   changeDir: string,
-  applyRequires: readonly string[],
+  applyRequires: readonly Id[],
   skipSpecs = false,
-): string[] {
+): Id[] {
   return applyRequires.filter((id) => {
     if (id === 'specs' && skipSpecs) return false
     return !artifactDone(changeDir, id)
   })
+}
+
+/**
+ * The artifacts a cospec-typed change still owes: its type's `apply.requires` at
+ * the stamped version (1 when there is none), with `specs` satisfied by
+ * `skip_specs: true` or by `skipSpecs`. `apply`, `archive`, `status` and `list`
+ * all read this one set. The caller has established that the schema is a cospec
+ * type.
+ */
+export function missingRequiredArtifacts(
+  change: Pick<Change, 'dir' | 'schema' | 'schemaVersion' | 'skipSpecs'>,
+  skipSpecs = false,
+): ArtifactId[] {
+  const required = enforcedApplyRequires(change.schema as CospecType, change.schemaVersion ?? 1)
+  return missingArtifacts(change.dir, required, skipSpecs || change.skipSpecs === true)
 }
 
 // --- command ----------------------------------------------------------------
@@ -499,16 +518,11 @@ async function apply(ctx: CommandContext): Promise<number> {
     return EXIT.failure
   }
 
-  // Step 3: required-artifact presence (done == file exists). `applyRequires`
-  // is the schemaVersion-filtered set (DESIGN §5): a change stamped/defaulted
-  // to v1 is grandfathered out of the v2-introduced artifacts (verification for
+  // Step 3: required-artifact presence (done == file exists), over the
+  // schemaVersion-filtered set (DESIGN §5): a change stamped/defaulted to v1 is
+  // grandfathered out of the v2-introduced artifacts (verification for
   // feat/fix/perf/refactor) rather than hard-blocked by the retrofit.
-  const applyRequires = enforcedApplyRequires(
-    change.schema as CospecType,
-    change.schemaVersion ?? 1,
-  )
-  const skipSpecs = cliSkipSpecs || change.skipSpecs === true
-  const missing = missingArtifacts(change.dir, applyRequires, skipSpecs)
+  const missing = missingRequiredArtifacts(change, cliSkipSpecs)
   if (missing.length > 0) {
     if (flags.json) {
       process.stdout.write(
@@ -646,7 +660,7 @@ async function apply(ctx: CommandContext): Promise<number> {
       verdict: readVerificationVerdict(
         change.dir,
         { id: change.id, schema: change.schema },
-        applyRequires,
+        enforcedApplyRequires(change.schema as CospecType, change.schemaVersion ?? 1),
         projectVerificationLayers(base),
       ),
     })

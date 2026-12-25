@@ -47,7 +47,9 @@ points, through the same runtime calls, so an unreadable
    `--no-validate` lets through for a requirement under an unrecognized
    `## … Requirements` section) is relayed as the binary's own
    `archive_spec_update_failed`, with its fix, not as `archive_error`.
-4. The tasks gate, `archive/verification-incomplete`, the self-blocker warning.
+4. The required-artifacts gate (`missingRequiredArtifacts`, shared with `apply`,
+   `status` and `list`), the tasks gate, `archive/verification-incomplete`, the
+   self-blocker warning.
 5. The slot check as an `lstat`, as the binary's
    `assertArchiveDestinationAvailable` does — any errno but `ENOENT` is
    `archive_error` in the runtime's own words (Linux's `EACCES … statx`).

@@ -11,14 +11,14 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "claude",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a"
   },
   {
     "path": ".claude/commands/cospec/bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "claude",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425"
   },
   {
     "path": ".claude/commands/cospec/continue.md",
@@ -67,7 +67,7 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "claude",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab"
   },
   {
     "path": ".claude/commands/cospec/update.md",
@@ -95,14 +95,14 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "claude",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a"
   },
   {
     "path": ".claude/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "claude",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425"
   },
   {
     "path": ".claude/skills/cospec-continue-change/SKILL.md",
@@ -151,7 +151,7 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "claude",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab"
   },
   {
     "path": ".claude/skills/cospec-update-change/SKILL.md",

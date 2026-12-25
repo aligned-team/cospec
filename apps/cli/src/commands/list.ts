@@ -57,7 +57,7 @@ import { respellRemedies } from '../core/remedies.ts'
 import { type CospecType, enforcedApplyRequires } from '../core/rules/type-facts.ts'
 import { type Identities, mergeUpstream, resolveRootOrDocument } from '../core/upstream-keys.ts'
 import { readVerificationVerdict } from '../core/verification-verdict.ts'
-import { artifactDone, computeGate, type Gate, isArchiveReady } from './apply.ts'
+import { computeGate, type Gate, isArchiveReady, missingRequiredArtifacts } from './apply.ts'
 import {
   gateLabel,
   hasAnyArtifact,
@@ -318,12 +318,16 @@ function computeRow(
     // change is judged on its stamped `schemaVersion`, and its verification
     // verdict is the archive gate's plus validation's ledger errors, read with
     // the project's declared layers as validation reads them.
-    const applyRequires = enforcedApplyRequires(
-      schema as CospecType,
-      readOpenspecYaml(dir)?.schemaVersion ?? 1,
-    )
+    const yaml = readOpenspecYaml(dir)
+    const applyRequires = enforcedApplyRequires(schema as CospecType, yaml?.schemaVersion ?? 1)
+    const missing = missingRequiredArtifacts({
+      dir,
+      schema,
+      schemaVersion: yaml?.schemaVersion,
+      skipSpecs: yaml?.skipSpecs,
+    })
     archiveReady = isArchiveReady({
-      requiredDone: applyRequires.every((a) => artifactDone(dir, a)),
+      requiredDone: missing.length === 0,
       tasks: { total, complete },
       gate,
       verdict: readVerificationVerdict(dir, { id, schema }, applyRequires, verificationLayers),

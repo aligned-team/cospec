@@ -13,18 +13,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "kimi",
-    "contentHash": "sha256:ec6522762040cb0a91586d5153e5b58735b5634cfa07bd256c06c5bb9b248b08",
-    "bytes": 8461,
-    "sha256": "3cb8b23222f66bc8c1b0bdc62844f4da7ccd0c50ae5cda0bd9d842c70ff5d710"
+    "contentHash": "sha256:b968b8470b2f5bbf3caef2efef6f065b9b05dd84ecbeb60a800a3d483c5c7a88",
+    "bytes": 8695,
+    "sha256": "11af38c8b108387e4925c43e2b8f5dcf4c92c2b460f36f572b6cc19b7bb7d0b5"
   },
   {
     "path": ".kimi-code/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "kimi",
-    "contentHash": "sha256:a42d1be97f4ffe05f6a8411702ff3a1a2a19895ae327a5b1ff27bbafd6657bbd",
-    "bytes": 13444,
-    "sha256": "bfddb5c11905b245314aef4d709ad6a6c4f3642bd5d541277712617fe2f68ddc"
+    "contentHash": "sha256:6cd6459170531181267d76d59b3ae8454bed871742394164d8081f0853fa614a",
+    "bytes": 13681,
+    "sha256": "d9fe66e43a74a14cf249e28b1f77c61b97fe7ecf085d7031a1cee9a859ac977f"
   },
   {
     "path": ".kimi-code/skills/cospec-continue-change/SKILL.md",
@@ -85,9 +85,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "kimi",
-    "contentHash": "sha256:c1a9ad4b551d0c5b30347f7dd98cf5fd68f792d5aa58171305f2c076ace96b87",
-    "bytes": 5813,
-    "sha256": "33e25b7287b91daf144508b224833197d327978ed2527eb67f9ec09471dda62e"
+    "contentHash": "sha256:27a9cf9201ad48f98efe8321ab52affe6fdf76eff66162541d4b08adc4aa2acf",
+    "bytes": 5824,
+    "sha256": "f2bfdadaa08ce2a74e0cb075d308c84e6aff1111a15eaec55927f3d1f1289267"
   },
   {
     "path": ".kimi-code/skills/cospec-update-change/SKILL.md",

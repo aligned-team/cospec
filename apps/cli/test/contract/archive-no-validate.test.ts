@@ -37,12 +37,12 @@ import {
   R7_NEW_REMOVED_ONLY,
   R7_NEW_REMOVED_ONLY_MARKED,
   R7_NEW_RENAMED,
-  R7_NO_DELTA,
   R7_RETIRED,
   R7_REVALIDATION_ONLY,
   R7_SCENARIO_DROP,
   R7_SCHEMA_UNRESOLVED,
   R7_SHORT_PURPOSE,
+  R7_SKIP_SPECS,
   R7_SYNCED_MODIFIED,
   R7_SYNCED_SHAPES,
   R7_UNRELATED_UNREADABLE,
@@ -709,8 +709,8 @@ describe('7. the Specs line and early-synced archives', () => {
     reason: string
   }[] = [
     {
-      label: 'a feat change with no delta files',
-      fixture: R7_NO_DELTA,
+      label: 'a feat change with no delta files that declares skip_specs',
+      fixture: R7_SKIP_SPECS,
       args: [],
       line: 'Specs:    none (no delta specs, so no spec sync)',
       reason: 'no-deltas',

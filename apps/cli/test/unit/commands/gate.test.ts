@@ -8,8 +8,10 @@ import {
   computeGate,
   hasSpecFiles,
   missingArtifacts,
+  missingRequiredArtifacts,
 } from '../../../src/commands/apply.ts'
 import { parseBlockers } from '../../../src/core/blockers.ts'
+import type { ArtifactId } from '../../../src/core/rules/type-facts.ts'
 import { makeRepo, writeArchived, writeChange } from './helpers.ts'
 
 const roots: string[] = []
@@ -115,6 +117,56 @@ describe('artifact presence', () => {
       expect(missingArtifacts(dir, ['specs'], true)).toEqual([])
       expect(missingArtifacts(dir, ['specs'], false)).toEqual([])
     })
+  })
+})
+
+describe('missingRequiredArtifacts', () => {
+  const change = (
+    schema: 'feat' | 'fix',
+    stamp: { schemaVersion?: number; skipSpecs?: boolean },
+    files: Record<string, string> = {},
+  ) => ({ dir: writeChange(repo(), 'c', schema, files), schema, ...stamp })
+
+  const WITHOUT_SPECS: ArtifactId[] = ['proposal', 'blocking-changes', 'verification', 'tasks']
+
+  test("a version 2 change owes its type's whole set", () => {
+    expect(missingRequiredArtifacts(change('feat', { schemaVersion: 2 }))).toEqual([
+      'proposal',
+      'blocking-changes',
+      'specs',
+      'verification',
+      'tasks',
+    ])
+  })
+
+  test('version 1, stamped or assumed, owes no ledger', () => {
+    for (const schemaVersion of [1, undefined])
+      expect(missingRequiredArtifacts(change('fix', { schemaVersion }))).toEqual([
+        'proposal',
+        'blocking-changes',
+        'tasks',
+      ])
+  })
+
+  test('the skip_specs marker satisfies specs alone', () => {
+    const marked = change('feat', { schemaVersion: 2, skipSpecs: true })
+    expect(missingRequiredArtifacts(marked)).toEqual(WITHOUT_SPECS)
+  })
+
+  test('the skip-specs flag satisfies specs as the marker does', () => {
+    for (const skipSpecs of [undefined, false])
+      expect(
+        missingRequiredArtifacts(change('feat', { schemaVersion: 2, skipSpecs }), true),
+      ).toEqual(WITHOUT_SPECS)
+  })
+
+  test('what is written is not owed', () => {
+    const written = change(
+      'fix',
+      { schemaVersion: 2 },
+      { 'proposal.md': 'x', 'verification.md': 'y' },
+    )
+    expect(missingRequiredArtifacts(written)).toEqual(['blocking-changes', 'tasks'])
   })
 })
 

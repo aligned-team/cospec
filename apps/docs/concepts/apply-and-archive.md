@@ -170,20 +170,33 @@ of them are hard gates with no `--force` flag:
 2. Run full validation — errors exit `1`. `--no-validate` skips this step and is
    passed on to OpenSpec, which then skips its own validation as well (see
    below).
-3. **Tasks gate.** Any unchecked task in a file the change's schema tracks
+3. **Required-artifacts gate.** A change missing an artifact its type requires
+   exits `1`, names every missing file and moves nothing. It is the set `apply`
+   computes, at the change's stamped schema version (see
+   [schema versioning](/concepts/types-and-artifacts#schema-versioning-and-grandfathering)),
+   so `skip_specs: true` or `--skip-specs` owes no specs. `--force-incomplete`
+   lifts this gate; `-y` and `--no-validate` do not. It never lifts an absent
+   `verification.md`: the ledger gate below still refuses, and when the ledger
+   is the only missing file that gate is the one that answers. While the ledger
+   gate would still refuse, the refusal does not offer the flag. The gate holds
+   only a change that carries a cospec version stamp, on one of the cospec
+   types. A change with no stamp, or on a custom or OpenSpec schema, is not held
+   to it.
+4. **Tasks gate.** Any unchecked task in a file the change's schema tracks
    (`apply.tracks`, a path or glob — `tasks.md` for every cospec type; the same
    resolver `status` and `apply` use) exits `1` unless you pass
    `--force-incomplete`, and the refusal names the file. A
    `## Workflow follow-up` section is not tracked (see
-   [`tasks/`](/reference/validation-rules#tasks)). Note that `-y` alone does not
-   waive this — an automated caller can't skip real work just by auto-confirming
-   prompts.
-4. Self-blocker sanity check: unchecked hard blockers pointing at _this_
+   [`tasks/`](/reference/validation-rules#tasks)). The refusal does not offer
+   `--force-incomplete` while the ledger gate would still refuse. Note that `-y`
+   alone does not waive this — an automated caller can't skip real work just by
+   auto-confirming prompts.
+5. Self-blocker sanity check: unchecked hard blockers pointing at _this_
    change's own file print a warning, not a failure (aborted or superseded work
    still needs to be archivable).
-5. Collision pre-check against an existing `archive/YYYY-MM-DD-<slug>` dir dated
+6. Collision pre-check against an existing `archive/YYYY-MM-DD-<slug>` dir dated
    today.
-6. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by a
+7. Decide whether to pass `--skip-specs` to OpenSpec — forced by the flag, by a
    cospec type having no `specs` artifact, or by the change having no
    `specs/**/spec.md` files. The summary's `Specs:` line names which one:
    `skipped (--skip-specs)`, `none (the <type> schema has no specs artifact)` or
@@ -237,15 +250,15 @@ override:
 `cospec archive <change> --no-validate` skips step 2 and passes `--no-validate`
 to OpenSpec's archive, so neither tool revalidates the change — what an
 `openspec archive --no-validate` user asked for. Every other step still runs:
-the namespace-folder refusal, the tasks gate, both hard gates below, the slot
-check, the on-disk verification and the spot-check. A banner on stderr says so
-before the first of them, in text and `--json` mode alike. Under the flag
-OpenSpec also skips its rebuilt-spec validation and retires no capability, so a
-`REMOVED` that empties a spec writes it empty instead of deleting it. cospec
-never prompts, so there is no confirmation to answer. A change whose schema
-resolves nowhere, which revalidation would refuse, has its delta specs merged
-under the flag, as OpenSpec merges them: an unresolved schema is not a schema
-without a `specs` artifact.
+the namespace-folder refusal, the required-artifacts gate, the tasks gate, both
+hard gates below, the slot check, the on-disk verification and the spot-check. A
+banner on stderr says so before the first of them, in text and `--json` mode
+alike. Under the flag OpenSpec also skips its rebuilt-spec validation and
+retires no capability, so a `REMOVED` that empties a spec writes it empty
+instead of deleting it. cospec never prompts, so there is no confirmation to
+answer. A change whose schema resolves nowhere, which revalidation would refuse,
+has its delta specs merged under the flag, as OpenSpec merges them: an
+unresolved schema is not a schema without a `specs` artifact.
 
 **Early-synced operations are not blockers**
 

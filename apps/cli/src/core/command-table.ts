@@ -642,7 +642,8 @@ export const COMMAND_TABLE: readonly CommandRow[] = [
       }),
       cospec({
         name: '--force-incomplete',
-        description: 'Override the tasks-incomplete gate (verification gates never lift)',
+        description:
+          'Override the missing-artifact and tasks gates (verification gates never lift)',
       }),
       upstream({
         name: '--yes',

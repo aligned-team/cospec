@@ -7,6 +7,7 @@
 import { describeScenarioBalance, type ScenarioDrop } from './deltas.ts'
 import { respellRemedies } from './remedies.ts'
 import type { ResolvedRoot } from './root.ts'
+import { ARTIFACT_GENERATES, type ArtifactId } from './rules/type-facts.ts'
 import { rootOutput } from './upstream-keys.ts'
 
 /** One `status[]` entry, as the binary's `ArchiveBlockedError` carries it. */
@@ -29,6 +30,7 @@ export const ARCHIVE_REFUSAL_REASONS = [
   'invalid-name',
   'namespace-folder',
   'validation',
+  'missing-artifacts',
   'tasks-incomplete',
   'archive/verification-incomplete',
   'slot-exists',
@@ -49,6 +51,15 @@ function diagnostic(code: string, message: string, fix?: string): ArchiveDiagnos
 /** upstream's `withStoreFlag`: ` --store <id>` for a store-selected root. */
 function storeFlag(root: ResolvedRoot | undefined): string {
   return root?.store === undefined ? '' : ` --store ${root.store}`
+}
+
+/** The command that starts on a missing artifact, in the store that holds the change. */
+export function instructionsCommand(
+  name: string,
+  id: ArtifactId,
+  root: ResolvedRoot | undefined,
+): string {
+  return `cospec instructions ${id} --change ${name}${storeFlag(root)}`
 }
 
 /**
@@ -97,12 +108,34 @@ export const diagnostics = {
       `Validation failed for change '${name}'.`,
       `Run cospec validate ${name}${storeFlag(root)} for details, then fix the errors.`,
     ),
-  /** cospec's own fix: `--yes` does not lift cospec's stricter gate. */
-  tasksIncomplete: (name: string, count: number): ArchiveDiagnostic =>
+  /** cospec-only: the binary archives such a change. `missing` is never empty. */
+  artifactsMissing: (
+    name: string,
+    missing: readonly ArtifactId[],
+    root: ResolvedRoot | undefined,
+    ledgerRefuses: boolean,
+  ): ArchiveDiagnostic => {
+    const files = missing.map((id) => ARTIFACT_GENERATES[id]).join(', ')
+    const next = instructionsCommand(name, missing[0]!, root)
+    return diagnostic(
+      'archive_artifacts_missing',
+      `${missing.length} required artifact(s) were never written for change '${name}': ${files}.`,
+      ledgerRefuses
+        ? `Write them, starting with ${next}. --force-incomplete does not lift verification.md.`
+        : `Write them, starting with ${next}, or rerun with --force-incomplete.`,
+    )
+  },
+  /**
+   * cospec's own fix: `--yes` does not lift cospec's stricter gate, and
+   * `--force-incomplete` is not offered while the ledger gate would still refuse.
+   */
+  tasksIncomplete: (name: string, count: number, ledgerRefuses: boolean): ArchiveDiagnostic =>
     diagnostic(
       'archive_tasks_incomplete',
       `${count} incomplete task(s) found for change '${name}'.`,
-      'Complete the tasks or rerun with --force-incomplete.',
+      ledgerRefuses
+        ? 'Complete the tasks. --force-incomplete does not lift verification.md.'
+        : 'Complete the tasks or rerun with --force-incomplete.',
     ),
   /** cospec-only: the binary archives such a change. */
   verificationIncomplete: (name: string): ArchiveDiagnostic =>

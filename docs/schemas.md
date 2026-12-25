@@ -84,6 +84,7 @@ guarantees" note from `cospec new`. The legacy lane still keeps every
 filesystem-move verification, and blocker fan-out — and delegates structural
 validation to OpenSpec's own check of the fork's declared artifact graph
 (`cospec validate` emits a `meta/legacy-schema` INFO and no typed `proposal/*`,
-`verification/*`, `design/*`, or `specs/*` rule). The one cospec gate a fork
-does **not** get is the verification-evidence ledger, which is scoped to canon
-types. `cospec doctor` reports a change on a fork as an INFO, not a warning.
+`verification/*`, `design/*`, or `specs/*` rule). The two cospec gates a fork
+does **not** get are the required-artifacts gate and the verification-evidence
+ledger, both scoped to canon types. `cospec doctor` reports a change on a fork
+as an INFO, not a warning.

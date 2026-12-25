@@ -89,14 +89,15 @@ Both forms are machine-parsed, and `archive` will hold you to them — see
 cospec archive add-widget
 ```
 
-`archive` is the verified ship step. It re-validates the change, gates on any
-unchecked task, and enforces two hard verification gates —
-`archive/verification-incomplete` and `archive/scenario-preservation` — that
-cannot be bypassed with `--force`. If those pass, it delegates to OpenSpec's own
-archive, then verifies on disk that the change directory actually moved and, for
-schemas with a specs artifact, that the spec deltas landed correctly. Finally it
-fans out: any other change whose blocking-changes ledger names `add-widget` gets
-that entry checked off automatically.
+`archive` is the verified ship step. It re-validates the change, refuses one
+whose required artifacts were never written, gates on any unchecked task, and
+enforces two hard verification gates — `archive/verification-incomplete` and
+`archive/scenario-preservation` — that cannot be bypassed with `--force`. If
+those pass, it delegates to OpenSpec's own archive, then verifies on disk that
+the change directory actually moved and, for schemas with a specs artifact, that
+the spec deltas landed correctly. Finally it fans out: any other change whose
+blocking-changes ledger names `add-widget` gets that entry checked off
+automatically.
 
 ::: tip Nothing to hand-verify
 

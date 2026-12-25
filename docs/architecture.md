@@ -693,14 +693,14 @@ intentionally doesn't carry.
 
 ### The archive gate ordering (two hard pre-delegation steps)
 
-`cospec archive`'s steps are, in order: fast-validate → tasks gate →
-**`archive/verification-incomplete`** → self-blocker sanity warning → collision
-pre-check → snapshot → **`archive/scenario-preservation`** → delegate to
-`openspec archive` → filesystem verify → post-merge spot-check → blocker
-fan-out. Both new gates are explicit command steps, run _before_ delegation,
-returning `EXIT.failure` (1) — the same refusal convention the tasks gate
-already uses — rather than being folded into the specs-conditional rule family,
-because a real breach there must not compute as a clean archive:
+`cospec archive`'s steps are, in order: fast-validate → required-artifacts gate
+→ tasks gate → **`archive/verification-incomplete`** → self-blocker sanity
+warning → collision pre-check → snapshot → **`archive/scenario-preservation`** →
+delegate to `openspec archive` → filesystem verify → post-merge spot-check →
+blocker fan-out. Both new gates are explicit command steps, run _before_
+delegation, returning `EXIT.failure` (1) — the same refusal convention the tasks
+gate already uses — rather than being folded into the specs-conditional rule
+family, because a real breach there must not compute as a clean archive:
 
 - **`archive/verification-incomplete`** runs whenever `verification` is enforced
   for the change's type and stamped `schemaVersion` (`enforcedApplyRequires`) —

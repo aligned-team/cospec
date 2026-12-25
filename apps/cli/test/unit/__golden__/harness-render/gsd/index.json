@@ -13,18 +13,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "gsd",
-    "contentHash": "sha256:b5c0f584062f9058e14d4207e5ac9140481bbb3073c7e8f91839f7536b81e48a",
-    "bytes": 8467,
-    "sha256": "931f9a78a6c699209bacea567da141b4a97062f5cfc8e5fe0fed940a39a593cb"
+    "contentHash": "sha256:f856feadb3ec3b9e793b83b41a2f5768f4bf570f7d29f3eb92003871bb9b7649",
+    "bytes": 8701,
+    "sha256": "0e630c1cd2c0d4942efeba1f8e78b33003f66cd798879839e2e8ff947f64a949"
   },
   {
     "path": ".agents/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "gsd",
-    "contentHash": "sha256:31e9d7238067ece5fb085030eee0abbf4c139ebd73a8c2fec66fc52e9c27ec1a",
-    "bytes": 13447,
-    "sha256": "1168b37450e5b6c8fd4b36b73a11416333f718f8b4db5fdf4e0694ddf5701e2f"
+    "contentHash": "sha256:99e714cf40dd8caf6fc47081fdf0d67e8de67645bba776db5bd0b4bfbae33958",
+    "bytes": 13684,
+    "sha256": "ff2ec61e03051709d0593bc818d49d661e4c17bbbd0088203973b22d2b8d8472"
   },
   {
     "path": ".agents/skills/cospec-continue-change/SKILL.md",
@@ -85,9 +85,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "gsd",
-    "contentHash": "sha256:d3618cae80897d463433b9ab7945e6e114d84e61b4c0d31a4ee06d27fd948635",
-    "bytes": 5816,
-    "sha256": "9091a6fa1e28e5d1cb386be1a3ce3cb881f2c70c84563c5dd1d887e71e05c8ae"
+    "contentHash": "sha256:ff39f7c4a5d033999c8bd286b107cc5860347e0346c2fc72d8651470e9f5e95d",
+    "bytes": 5827,
+    "sha256": "52990a73fc77250ff369db916257ff73b4c67662e26ec91d14e1ad819745d811"
   },
   {
     "path": ".agents/skills/cospec-update-change/SKILL.md",

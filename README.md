@@ -165,8 +165,9 @@ See [docs/stores.md](docs/stores.md). Full reference:
 4. **implement** — check off `tasks.md` as you go, and record verification
    evidence: mark each row `[x]` with the observed result after `->`, or
    `[~] defer: <reason>` for a row you will not run.
-5. **archive** — `cospec archive add-widget` validates, gates on unchecked tasks
-   and on the two hard verification gates (`archive/verification-incomplete`,
+5. **archive** — `cospec archive add-widget` validates, refuses a change whose
+   required artifacts were never written, gates on unchecked tasks and on the
+   two hard verification gates (`archive/verification-incomplete`,
    `archive/scenario-preservation` — no `--force`), delegates to
    `openspec archive`, verifies the directory actually moved on disk, and checks
    off this change's slug in every other change's blocking-changes ledger.

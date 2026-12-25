@@ -13,18 +13,18 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "codebuddy",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81",
-    "bytes": 8399,
-    "sha256": "415c57b454f0e9acde1d874af233ddc5f4774a01f10961498e67397faca8da3b"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a",
+    "bytes": 8633,
+    "sha256": "867bbd22a92b578df956b59b90ecbe036cedac3f2ee6d555dde8204b80dda8ef"
   },
   {
     "path": ".codebuddy/commands/cospec/bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "codebuddy",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc",
-    "bytes": 13388,
-    "sha256": "3b911c3fd2c6e300fc446955a6447649da4b206a3ee06f0813049ef89df7a786"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425",
+    "bytes": 13625,
+    "sha256": "0634594fa84fa2f0f0da164e37d7374bf0a19a26a8ebd7e0c1504214d813e3c3"
   },
   {
     "path": ".codebuddy/commands/cospec/continue.md",
@@ -85,9 +85,9 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "codebuddy",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45",
-    "bytes": 5764,
-    "sha256": "76859f69276124eae261ec80bf3454a5d29b04c2969348fdb43a17e071bcc4ac"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab",
+    "bytes": 5775,
+    "sha256": "adfbb8b9ae97865a3d493bb2c3f1de2ed65ce95c607f9c92ce00ce1b6b3eaa1f"
   },
   {
     "path": ".codebuddy/commands/cospec/update.md",
@@ -121,18 +121,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "codebuddy",
-    "contentHash": "sha256:c0a1260d30e003abbc05ed7e4ac5bbb5d8624d7f10c5861c1199869de85d4d81",
-    "bytes": 8442,
-    "sha256": "0fdf332d48a7f1c0165751bc8b3b83dc653918ca945ce4237dcfc30e97b32f69"
+    "contentHash": "sha256:87bbe5740cc2f3bd59455ca428d7445b04a5e29e1f38e47915e43462fe050f8a",
+    "bytes": 8676,
+    "sha256": "462e9bb877b4f926b56ec9354fcf23bed74ca2a714476e8bf32385749c98b27d"
   },
   {
     "path": ".codebuddy/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "codebuddy",
-    "contentHash": "sha256:86f4208e551beec67227bc5862b64cf3cbf5159b9fc51b9e4765fcc4003fc8fc",
-    "bytes": 13431,
-    "sha256": "36362df4e1e05c2332d2ccefcb33730e19056fe519a0683714ba5487c9d34d36"
+    "contentHash": "sha256:2af3559d5de2f777e1b3ecb6a6e4e35c967dd1118dcaa01da425a603eef4a425",
+    "bytes": 13668,
+    "sha256": "457ea7917a00eca44119d25d239a8c09e668d526ee0a9da70ee0f910a062e872"
   },
   {
     "path": ".codebuddy/skills/cospec-continue-change/SKILL.md",
@@ -193,9 +193,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "codebuddy",
-    "contentHash": "sha256:33c9f44d5ae7cc592e088cdabe8d7156787fa10cbd8b74ecfd647a09a7d41c45",
-    "bytes": 5800,
-    "sha256": "b385539335ecd29d88c340440be588377d44fa803a5b110493a72f7c3f92adab"
+    "contentHash": "sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab",
+    "bytes": 5811,
+    "sha256": "264f0542bfa73f9b856daed350950a3c74abf3451aed0c67b5124dbb714808c5"
   },
   {
     "path": ".codebuddy/skills/cospec-update-change/SKILL.md",

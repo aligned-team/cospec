@@ -13,18 +13,18 @@
     "kind": "command",
     "workflow": "archive",
     "harness": "amazon-q",
-    "contentHash": "sha256:2ab08773c202816ee4acfa488011286cbb15c1e8c8d8eb4347fcfa2171231ad1",
-    "bytes": 8338,
-    "sha256": "c3d5f5a3dec87cdded3bfbf7ba95e0e8569a51da428a6a3a5163e6ac2c5d7152"
+    "contentHash": "sha256:b4df14b411d1a0c4f87b7d0731b1a6103204de956f47e12a209a88b49510ab50",
+    "bytes": 8572,
+    "sha256": "5a3bbb688655a31974fd7b466334b1bf2d8ebbcfc7358c88a58fff7170223052"
   },
   {
     "path": ".amazonq/prompts/cospec-bulk-archive.md",
     "kind": "command",
     "workflow": "bulk-archive",
     "harness": "amazon-q",
-    "contentHash": "sha256:669e2a339f653b243bb048dd870043c26a363c3e7a6d9d248cdaf5c6cc13c26a",
-    "bytes": 13322,
-    "sha256": "33c80eaf068f8b854ca23c21eac1a977f101a9890affd24ba22c84b642d11145"
+    "contentHash": "sha256:6a8dc871121e1c64bc39bce5aa68c4761e00d8078b294a15054e289b373c0c4d",
+    "bytes": 13559,
+    "sha256": "7c0cefae1404fe7d6b2468d3dd982cb648cc637d822a2a3d162bd9b3da1d536b"
   },
   {
     "path": ".amazonq/prompts/cospec-continue.md",
@@ -85,9 +85,9 @@
     "kind": "command",
     "workflow": "sync-specs",
     "harness": "amazon-q",
-    "contentHash": "sha256:9d8f7a865eacbd03dccedf7dac8a8ece0cf35c78a1835df24fa50b5ccaf8435c",
-    "bytes": 5700,
-    "sha256": "f56a4b4a2b1b0fabdd2c19965416d941f0b374d23ab20c52b99c39eb3d68b3d4"
+    "contentHash": "sha256:0737092e7a2fb0056a6352d9745a1ef05f00e12eba23ca8f5c40f9c4a9a896d0",
+    "bytes": 5711,
+    "sha256": "d05e5a45ae9033a97b8302845811bffbafa8b07adadb1c662490e57556762800"
   },
   {
     "path": ".amazonq/prompts/cospec-update.md",
@@ -121,18 +121,18 @@
     "kind": "skill",
     "workflow": "archive",
     "harness": "amazon-q",
-    "contentHash": "sha256:2ab08773c202816ee4acfa488011286cbb15c1e8c8d8eb4347fcfa2171231ad1",
-    "bytes": 8442,
-    "sha256": "b851af72ef6103482733e08b081d9af479bfaab99b5ec13d84ebaf4c5cea21e5"
+    "contentHash": "sha256:b4df14b411d1a0c4f87b7d0731b1a6103204de956f47e12a209a88b49510ab50",
+    "bytes": 8676,
+    "sha256": "1c161d183baca5412be169e03974799caf1fd97fa93e5b8f8025722a5434ee4a"
   },
   {
     "path": ".amazonq/skills/cospec-bulk-archive-change/SKILL.md",
     "kind": "skill",
     "workflow": "bulk-archive",
     "harness": "amazon-q",
-    "contentHash": "sha256:669e2a339f653b243bb048dd870043c26a363c3e7a6d9d248cdaf5c6cc13c26a",
-    "bytes": 13431,
-    "sha256": "0094b3f4f04a4d3e08f4faaf5284b633e11a3f065e521d82979e1fbdbefd7fa8"
+    "contentHash": "sha256:6a8dc871121e1c64bc39bce5aa68c4761e00d8078b294a15054e289b373c0c4d",
+    "bytes": 13668,
+    "sha256": "3483d2315c84267540f2b8411153c3704f2ef0b8707a50ac3c75e14d4045beb9"
   },
   {
     "path": ".amazonq/skills/cospec-continue-change/SKILL.md",
@@ -193,9 +193,9 @@
     "kind": "skill",
     "workflow": "sync-specs",
     "harness": "amazon-q",
-    "contentHash": "sha256:9d8f7a865eacbd03dccedf7dac8a8ece0cf35c78a1835df24fa50b5ccaf8435c",
-    "bytes": 5800,
-    "sha256": "3c95de83fc50c99dcc71e1dc0465316b9a3cb826c10f5ce3d1564ef8f6f6c061"
+    "contentHash": "sha256:0737092e7a2fb0056a6352d9745a1ef05f00e12eba23ca8f5c40f9c4a9a896d0",
+    "bytes": 5811,
+    "sha256": "cae27b04305b6dc9d9c97c36cc6671589899384b6533acbe69955dcd87cb8020"
   },
   {
     "path": ".amazonq/skills/cospec-update-change/SKILL.md",
