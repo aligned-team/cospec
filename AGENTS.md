@@ -448,7 +448,10 @@ tool's uninstall never touches the other's wiring. A test that spawns an install
 points HOME, XDG\_\*, ZDOTDIR, CODEX_HOME, USERPROFILE and PROFILE into a fresh
 temporary directory (the home sandbox helper, design §13 of completion-install),
 never the real home. Unit tests of `install.ts` take the home directory as a
-parameter.
+parameter. This repository's `mise.toml` `[env]` sets
+`OPENSPEC_NO_COMPLETIONS=1` and `OPENSPEC_TELEMETRY=0`, so neither tool's
+first-run notice writes the global config from a run here, and the test preload
+keeps a caller's values of both from reaching a test.
 
 **Workflow profiles are explicit-only** — a narrower installed set (`profile`)
 or surface (`delivery`) applies only when set: `init --profile`, or the key

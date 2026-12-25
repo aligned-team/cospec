@@ -925,7 +925,7 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     reason: 'an inline one-line probe of the time zone Bun reports: not cospec’s entry',
   },
   {
-    files: { 'apps/cli/test/unit/support-machine-isolation.test.ts': 3 },
+    files: { 'apps/cli/test/unit/support-machine-isolation.test.ts': 4 },
     head: 'bun test probe',
     reason:
       'a `bun test` run, which reads the `bunfig.toml` of the directory it runs from: that is what the test checks',

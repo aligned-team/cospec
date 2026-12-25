@@ -219,6 +219,46 @@ describe("a git hook's repository never reaches a test", () => {
   })
 })
 
+describe("the repository's own settings never reach a test", () => {
+  // As mise starts it: `[env]` hands every task and hook the repository's values.
+  test.each([
+    ['1', '0'],
+    ['0', '1'],
+    ['true', 'false'],
+  ])('OPENSPEC_NO_COMPLETIONS=%s OPENSPEC_TELEMETRY=%s', (completions, telemetry) => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cospec-probe-'))
+    try {
+      const probe = join(scratch, 'probe.test.ts')
+      writeFileSync(
+        probe,
+        [
+          "import { expect, test } from 'bun:test'",
+          "test('sees neither value', () => {",
+          '  expect(process.env.OPENSPEC_TELEMETRY).toBeUndefined()',
+          "  expect(process.env.OPENSPEC_NO_COMPLETIONS).toBe('1')",
+          "  const script = 'echo ${OPENSPEC_TELEMETRY-unset} $OPENSPEC_NO_COMPLETIONS'",
+          "  const out = Bun.spawnSync(['sh', '-c', script])",
+          "  expect(new TextDecoder().decode(out.stdout)).toBe('unset 1\\n')",
+          '})',
+          '',
+        ].join('\n'),
+      )
+      const result = Bun.spawnSync([process.execPath, 'test', probe], {
+        cwd: CLI_DIR,
+        env: {
+          ...process.env,
+          OPENSPEC_NO_COMPLETIONS: completions,
+          OPENSPEC_TELEMETRY: telemetry,
+        },
+      })
+      expect(`${decode(result.stdout)}${decode(result.stderr)}`).toContain('1 pass')
+      expect(result.exitCode).toBe(0)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the guard itself', () => {
   const home = join(tmpdir(), 'cospec-fake-real-home')
 
