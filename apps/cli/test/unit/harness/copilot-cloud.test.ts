@@ -16,6 +16,7 @@ import { parse } from 'yaml'
 import { canonFile } from '../../../src/canon/embedded.ts'
 import {
   computeContentHash,
+  COSPEC_VERSION,
   MANAGED_AUTHOR,
   splitFrontmatter,
   writeManifest,
@@ -32,6 +33,7 @@ import {
   copilotAgentContent,
   copilotAgentFrontmatter,
   copilotSetupStepsContent,
+  earlierSetupStepsHashes,
   hasManagedCloudFiles,
 } from '../../../src/harness/copilot-cloud.ts'
 
@@ -54,6 +56,11 @@ function track(rel: string, content: string): void {
   writeManifest(cwd, { cospecVersion: '0.0.0', files: { [rel]: computeContentHash(content) } })
 }
 
+const PINNED_INSTALL = `npm install -g @aligned-team/cospec@${COSPEC_VERSION}`
+
+/** Every `npm install` command a cloud file names, in a `run:` step or a code span. */
+const installs = (text: string): string[] => text.match(/npm install[^`\n]*/g) ?? []
+
 /** A line that runs bare `openspec` as a command (a path such as `openspec/changes/` is fine). */
 const BARE_OPENSPEC = /(^|[\s`|(])openspec(\s|$)/i
 
@@ -64,7 +71,7 @@ describe('the workflow template', () => {
     const doc = parse(text) as { jobs: Record<string, { steps: { run?: string }[] }> }
     expect(Object.keys(doc.jobs)).toEqual(['copilot-setup-steps'])
     const runs = doc.jobs['copilot-setup-steps']!.steps.map((s) => s.run).filter(Boolean)
-    expect(runs).toEqual(['npm install -g @aligned-team/cospec', 'cospec --version'])
+    expect(runs).toEqual([PINNED_INSTALL, 'cospec --version'])
   })
 
   test('carries the marker as its first line and never names the other tool', () => {
@@ -106,6 +113,31 @@ describe('the agent template', () => {
     for (const code of ['`0`', '`2`', '`3`']) expect(body).toContain(code)
     expect(body).not.toMatch(/fission/i)
     expect(body.split('\n').filter((l) => BARE_OPENSPEC.test(l))).toEqual([])
+  })
+})
+
+describe('the version the templates install', () => {
+  test('every install in both files names the running version, and no token is left', () => {
+    for (const text of [copilotSetupStepsContent(), copilotAgentContent()]) {
+      expect(installs(text)).toEqual([PINNED_INSTALL])
+      expect(text).not.toContain('{{')
+    }
+  })
+
+  test('an explicit version is the one both files name', () => {
+    const older = ['npm install -g @aligned-team/cospec@0.0.1']
+    expect(installs(copilotSetupStepsContent('0.0.1'))).toEqual(older)
+    expect(installs(copilotAgentFrontmatter('0.0.1').body)).toEqual(older)
+    const agent = splitFrontmatter(copilotAgentContent('0.0.1'))
+    expect(installs(agent.body)).toEqual(older)
+    expect((agent.frontmatter!.metadata as Record<string, unknown>).generatedBy).toBe(
+      'cospec@0.0.1',
+    )
+  })
+
+  test('a manifest that names no version adds only the unpinned text', () => {
+    const setup = COPILOT_CLOUD_FILES.setupSteps
+    expect(earlierSetupStepsHashes(setup, '')).toEqual(earlierSetupStepsHashes(setup, undefined))
   })
 })
 
@@ -167,6 +199,24 @@ describe('the managed classification', () => {
     track(COPILOT_CLOUD_FILES.setupSteps, content)
     expect(classifyCloudFile(cwd, COPILOT_CLOUD_FILES.setupSteps)).toBe('modified')
   })
+
+  // released-headers.ts lists no release 0.0.1, so only the header this version writes makes these
+  // files cospec's, as it will for the next release's files.
+  for (const [name, rel, render] of [
+    ['workflow', COPILOT_CLOUD_FILES.setupSteps, copilotSetupStepsContent],
+    ['agent file', COPILOT_CLOUD_FILES.agent, copilotAgentContent],
+  ] as const) {
+    test(`an older version's ${name} is managed, and modified once its version is changed`, () => {
+      const older = render('0.0.1')
+      put(rel, older)
+      track(rel, older)
+      expect(classifyCloudFile(cwd, rel)).toBe('managed')
+      const edited = older.replace('@aligned-team/cospec@0.0.1', '@aligned-team/cospec@0.0.2')
+      expect(edited).not.toBe(older)
+      put(rel, edited)
+      expect(classifyCloudFile(cwd, rel)).toBe('modified')
+    })
+  }
 
   test('a workflow the manifest does not track is foreign, marker or not', () => {
     put(COPILOT_CLOUD_FILES.setupSteps, copilotSetupStepsContent())

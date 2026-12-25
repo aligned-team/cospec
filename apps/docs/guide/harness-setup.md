@@ -749,12 +749,15 @@ only when you opt in:
 
 - `.github/workflows/copilot-setup-steps.yml`, the setup workflow. Its job is
   named `copilot-setup-steps`, as GitHub requires; it installs
-  `@aligned-team/cospec` and runs `cospec --version`. The install is unpinned so
-  the file doesn't change on every release, since cospec already pins the
-  OpenSpec it wraps.
+  `@aligned-team/cospec` and runs `cospec --version`.
 - `.github/agents/cospec.agent.md`, a custom agent that walks the loop:
   `cospec new`, `cospec instructions`, `cospec validate --strict`,
   `cospec apply` (with the gate's exit codes) and `cospec archive`.
+
+Both files name the exact version of the cospec that wrote them, in
+`npm install -g @aligned-team/cospec@<version>`, where `<version>` is what
+`cospec version` prints. The hosted agent gets that version, not whatever npm
+serves that day.
 
 The agent file is `cospec.agent.md`, not `openspec.agent.md`. OpenSpec's own
 files are never read, overwritten or removed by cospec, so both tools can live
@@ -803,6 +806,19 @@ config by hand is read as usual.
 
 - `cospec update` re-syncs the files on every run while the decision is on. An
   untouched file is rewritten when cospec's content changes.
+- After you upgrade cospec, `update` moves the version in an untouched file,
+  including a file from an earlier release whose install command has no version.
+  Commit that change with the upgrade. A bot that pushes it needs permission to
+  change workflow files.
+- Let `cospec update` move the version. Don't change it by hand, or with a
+  search and replace across the repository. A version you change by hand is an
+  edit: `update` keeps the file and writes cospec's text beside it as
+  `<path>.cospec-new`.
+- That holds when you set it to the version of the cospec you then run. The
+  workflow is reported once, and later updates move it again; delete its
+  `.cospec-new`. The agent file is reported on every run, and `update --check`
+  exits 1, until you move its `.cospec-new` over it or run
+  `cospec update --force`, which overwrites every edited file cospec manages.
 - When `github-copilot` is no longer configured, or `cloudAgent` is `false`,
   update removes the untouched copies and says why:
   `Removed: <n> Copilot cloud agent file(s) (opted out of cloud files)` or

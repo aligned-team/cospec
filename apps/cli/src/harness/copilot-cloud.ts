@@ -8,6 +8,9 @@ import { isolatedWriteFailure } from '../core/errno.ts'
 import {
   classifyManagedMarkdown,
   classifyManifestFile,
+  computeContentHash,
+  COSPEC_VERSION,
+  generatedByTag,
   type ManagedFrontmatter,
   type ManagedState,
   type Manifest,
@@ -90,14 +93,51 @@ export function expectedCloudFailure(
   return message === undefined ? undefined : { path: fallbackPath, error: message }
 }
 
-export function copilotSetupStepsContent(): string {
-  return readFileSync(canonFile('github-copilot/copilot-setup-steps.yml.tpl'), 'utf8')
+/** Where each cloud template names the version its install command pins. */
+const VERSION_TOKEN = '{{COSPEC_VERSION}}'
+
+/** The text of template `name` with `version` filled in. No token is a canon mistake. */
+function pinVersion(name: string, text: string, version: string): string {
+  if (!text.includes(VERSION_TOKEN)) {
+    throw new Error(`canon/github-copilot/${name} has no ${VERSION_TOKEN}`)
+  }
+  return text.replaceAll(VERSION_TOKEN, version)
+}
+
+export function copilotSetupStepsContent(version: string = COSPEC_VERSION): string {
+  return pinVersion(
+    'copilot-setup-steps.yml.tpl',
+    readFileSync(canonFile('github-copilot/copilot-setup-steps.yml.tpl'), 'utf8'),
+    version,
+  )
+}
+
+/** The setup workflow releases 0.10.0 to 1.0.0 wrote, with no version in its install. */
+const UNPINNED_SETUP_STEPS_HASH =
+  'sha256:e6d76bcc060e423a98b8f1ce8e5abdc59332a48f840fd5467465c5155f521818'
+
+/**
+ * The hashes of the text earlier cospec wrote at `path`, when that is the setup workflow: the
+ * unpinned one, and the one of the version the manifest names (`generatedBy`). A foreign workflow
+ * gets no manifest record, so this is how its side file is still known as cospec's after an
+ * upgrade. No other version counts: a version changed by hand is not cospec's text.
+ */
+export function earlierSetupStepsHashes(path: string, generatedBy: string | undefined): string[] {
+  if (path !== COPILOT_CLOUD_FILES.setupSteps) return []
+  // `readManifest` answers '' for a manifest that names no version.
+  if (!generatedBy) return [UNPINNED_SETUP_STEPS_HASH]
+  const version = generatedBy.replace(/^cospec@/, '')
+  return [UNPINNED_SETUP_STEPS_HASH, computeContentHash(copilotSetupStepsContent(version))]
 }
 
 /** The agent file's frontmatter fields and body, before the provenance block is injected. */
-export function copilotAgentFrontmatter(): ManagedFrontmatter {
+export function copilotAgentFrontmatter(version: string = COSPEC_VERSION): ManagedFrontmatter {
   const { frontmatter, body } = splitFrontmatter(
-    readFileSync(canonFile('github-copilot/cospec.agent.md.tpl'), 'utf8'),
+    pinVersion(
+      'cospec.agent.md.tpl',
+      readFileSync(canonFile('github-copilot/cospec.agent.md.tpl'), 'utf8'),
+      version,
+    ),
   )
   if (frontmatter === undefined) {
     throw new Error('canon/github-copilot/cospec.agent.md.tpl has no parseable frontmatter')
@@ -106,8 +146,8 @@ export function copilotAgentFrontmatter(): ManagedFrontmatter {
 }
 
 /** The agent file as written to disk (provenance injected). */
-export function copilotAgentContent(): string {
-  return renderManaged(copilotAgentFrontmatter())
+export function copilotAgentContent(version: string = COSPEC_VERSION): string {
+  return renderManaged(copilotAgentFrontmatter(version), generatedByTag(version))
 }
 
 export type CloudFileState = 'absent' | ManagedState | 'unreadable'

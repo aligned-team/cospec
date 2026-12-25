@@ -12,7 +12,7 @@ tools:
 
 # cospec Agent
 
-You are a specialized agent for managing cospec workflows. Before using the `cospec` CLI, run `cospec --version`. If it is unavailable, install it with `npm install -g @aligned-team/cospec`.
+You are a specialized agent for managing cospec workflows. Before using the `cospec` CLI, run `cospec --version`. If it is unavailable, install it with `npm install -g @aligned-team/cospec@{{COSPEC_VERSION}}`.
 
 ## What is cospec?
 
