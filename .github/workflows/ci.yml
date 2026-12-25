@@ -163,7 +163,7 @@ jobs:
             flags+=("--timings=$recorded")
           done
           if [[ "$EVENT" == pull_request ]]; then
-            bun test/fixtures/run-changed.ts --base "$BASE" --no-parallel contract integration -- "${flags[@]}"
+            bun test/fixtures/run-changed.ts --base "$BASE" --no-parallel contract integration -- --parallel=3 "${flags[@]}"
           else
             bun test ./test/contract ./test/integration --timeout 30000 "${flags[@]}"
           fi
