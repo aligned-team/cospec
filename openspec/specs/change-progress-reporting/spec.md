@@ -134,7 +134,7 @@ well as `--json`.
 
 #### Scenario: A wrapped binary that emits neither field is tolerated
 
-- **WHEN** the resolved wrapped binary predates these fields
+- **WHEN** the wrapped payload carries neither field
 - **THEN** `cospec apply --json` omits them rather than emitting empty arrays or
   failing to parse the payload
 
@@ -142,8 +142,7 @@ well as `--json`.
 
 - **WHEN** the wrapped payload carries `missingPrerequisites`
 - **THEN** it is treated as a superset of cospec's `missingArtifacts`, not a
-  competing verdict, and a binary at the low end of the accepted range that
-  emits neither field is accepted
+  competing verdict, and a payload that carries neither field is accepted
 
 ### Requirement: Ambiguous task numbering warns
 

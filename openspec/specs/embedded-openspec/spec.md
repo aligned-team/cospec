@@ -34,60 +34,13 @@ of the pin.
   `schemas/` files
 - **THEN** the vendored-bundle drift check exits non-zero and names the file
 
-### Requirement: Wrapped-openspec resolution order
-
-Wrapped-openspec resolution SHALL prefer a project's own `node_modules` copy
-when present and in the accepted range, else fall back to the embedded bundle
-(by construction the pin). Version assertion and wrapped-call discipline SHALL
-hold for both. `cospec doctor` SHALL follow the same order: with only the
-embedded copy it SHALL report that source and no resolution error, and an
-out-of-range project copy SHALL stay a version error. The check MUST NOT extract
-the bundle to disk.
-
-#### Scenario: Project copy is used when present and in range
-
-- **WHEN** a project has an in-range `@fission-ai/openspec` in `node_modules`
-- **THEN** cospec spawns that copy and does not extract the embedded bundle
-
-#### Scenario: Embedded copy is used when no project copy resolves
-
-- **WHEN** no `@fission-ai/openspec` resolves from the executable or the project
-- **THEN** cospec spawns the extracted embedded bundle and the version assertion
-  passes against the pinned version
-
-#### Scenario: Doctor reports the embedded copy instead of a false error
-
-- **WHEN** `cospec doctor` runs where no `@fission-ai/openspec` resolves from
-  the executable or the project
-- **THEN** the openspec check reports the embedded pinned copy as the resolution
-  source with no `openspec-resolve` ERROR, and no bundle is extracted to disk
-
-#### Scenario: Doctor still flags an out-of-range project copy
-
-- **WHEN** `cospec doctor` runs where a project `@fission-ai/openspec` resolves
-  with a version outside the accepted range
-- **THEN** the check reports the existing `openspec-version` ERROR for the
-  project copy
-
-#### Scenario: Doctor is silent on an in-range project copy
-
-- **WHEN** `cospec doctor` runs with a project copy that resolves in range
-- **THEN** it reports no resolution finding for it
-
-#### Scenario: Both sources keep the wrapped-call discipline
-
-- **WHEN** a wrapped call runs against either the project copy or the embedded
-  bundle
-- **THEN** it declares its exit codes, stdout deny-list, and observable
-  post-condition exactly as for the other source
-
 ### Requirement: Embedded bundle extraction
 
-When the embedded copy is used, cospec SHALL extract the bundle, a manifest and
-the schema files to `openspec-<version>-<hash>/` under the extraction root (the
-cache or the private directory), each with an atomic rename and checked against
-the embedded bytes on every run. The hash SHALL cover every file and its path.
-The bundle SHALL run via `process.execPath` with `BUN_BE_BUN=1`.
+For a wrapped call cospec SHALL extract the bundle, a manifest and the schema
+files to `openspec-<version>-<hash>/` under the extraction root (the cache or
+the private directory), each with an atomic rename and checked against the
+embedded bytes on every run. The hash SHALL cover every file and its path. The
+bundle SHALL run via `process.execPath` with `BUN_BE_BUN=1`.
 
 #### Scenario: Extraction is write-once and reused
 
@@ -152,9 +105,9 @@ preload does not cover.
 
 #### Scenario: The preload covers a project copy and the embedded bundle
 
-- **WHEN** a wrapped call runs against a project copy or against the embedded
-  bundle
-- **THEN** it runs behind the readdir preload either way
+- **WHEN** a wrapped call runs in a project that holds a copy of OpenSpec, or in
+  one that holds none
+- **THEN** the embedded bundle runs behind the readdir preload either way
 
 #### Scenario: The preload reaches every import form the pinned dist uses
 
@@ -177,9 +130,9 @@ preload does not cover.
 ### Requirement: OpenSpec 1.17.0 pin
 
 The dev/CI pin and the embedded bundle SHALL be `@fission-ai/openspec` 1.17.0,
-with `PINNED_OPENSPEC_VERSION` equal to it and the accepted range unchanged at
-`>=1.0.0 <2.0.0`. The contract, reachability, remedy-enumeration, key-oracle,
-and optional-workflow differential suites SHALL pass against that pin with
+with `PINNED_OPENSPEC_VERSION` equal to it, and it is the only version cospec
+runs. The contract, reachability, remedy-enumeration, key-oracle, and
+optional-workflow differential suites SHALL pass against that pin with
 `parity-pending.yaml` empty, and each upstream-init capture SHALL be the 1.17.0
 binary's own `init --tools <id>` output.
 
@@ -225,28 +178,6 @@ agree with the binary.
 - **THEN** every pattern in its matrix matches the same paths in cospec and in
   the binary
 
-### Requirement: npm installs declare the wrapped package's Node floor
-
-`apps/cli/package.json`'s `engines.node` SHALL require at least the Node version
-that the pinned `@fission-ai/openspec` package's own `engines.node` requires.
-npm installs that package as a runtime dependency of `@aligned-team/cospec`. At
-the 1.17.0 pin the floor is `>=22.12.0`. A test SHALL fail when the wrapped
-package's floor rises above cospec's, or when the tests-only `mise.toml` Node
-pin does not satisfy it. The standalone binary, mise and Nix installs need no
-Node.
-
-#### Scenario: cospec's floor covers the wrapped package's
-
-- **WHEN** the engines-floor test reads `apps/cli/package.json` and the pinned
-  `@fission-ai/openspec` package's `package.json`
-- **THEN** cospec's `engines.node` minimum is at least the wrapped package's
-  minimum (22.12.0 at this pin), and `mise.toml`'s `node` pin satisfies both
-
-#### Scenario: A raised wrapped floor fails the test
-
-- **WHEN** the wrapped package's `engines.node` minimum is above cospec's
-- **THEN** the engines-floor test fails naming both ranges
-
 ### Requirement: The compiled binary autoloads nothing from the working directory
 
 Every `bun build --compile` invocation that produces a cospec binary SHALL pass
@@ -279,12 +210,12 @@ build and release scripts, workflows and tests that omits one.
 ### Requirement: Every Bun runtime cospec starts autoloads nothing from the working directory
 
 Every Bun runtime cospec starts, piped or a terminal handover, SHALL receive
-`--no-env-file`, `--config=<an empty bunfig cospec writes>` and `--no-install`
-after the preload pairs, so the wrapped binary behaves as the OpenSpec binary
-does under Node, which reads neither `.env` nor `bunfig.toml` and installs
-nothing from a project's `.npmrc`. The values the working directory's files hold
-SHALL reach no child cospec spawns, and no package SHALL be fetched from a
-registry those files name.
+`--no-env-file`, `--config=<an empty bunfig>`, `--no-install` and
+`--tsconfig-override=<an empty tsconfig>` after the preload pairs, and neither
+`BUN_OPTIONS` nor `BUN_INSPECT_PRELOAD`. It SHALL read no `.env`, `bunfig.toml`,
+`tsconfig.json` or `jsconfig.json` of the working directory, SHALL fetch no
+package from a registry its `.npmrc` names, and the values those files hold
+SHALL reach no child cospec spawns.
 
 #### Scenario: The wrapped binary does not see a project's .env
 
@@ -311,30 +242,18 @@ registry those files name.
 
 - **WHEN** cospec builds the argv of a piped wrapped call, a `config` handover
   or a `workset open` handover
-- **THEN** each carries `--no-env-file`, `--config=<the empty bunfig>` and
-  `--no-install` after its preload pairs
+- **THEN** each carries `--no-env-file`, `--config=<the empty bunfig>`,
+  `--no-install` and `--tsconfig-override=<the empty tsconfig>` after its
+  preload pairs
 
 #### Scenario: The source entry carries the flags
 
 - **WHEN** a task, script or test starts cospec from `apps/cli/src/index.ts`
-- **THEN** it passes `--no-env-file`, `--config=<an empty bunfig>` and
-  `--no-install` to Bun, and a project's `.env`, `bunfig.toml` and `.npmrc` have
-  no effect on the run
-
-### Requirement: A project's own OpenSpec install is the one thing the invocation directory chooses
-
-Nothing in the directory cospec runs in SHALL choose what cospec runs, except
-that a project's own `@fission-ai/openspec` install (a
-`node_modules/@fission-ai/openspec` in that directory or a parent) SHALL be
-resolved before the embedded copy, as cospec's documented resolution order
-states. The runtime flags SHALL still apply to the Bun that runs that copy.
-
-#### Scenario: A project copy of OpenSpec is run, with the flags
-
-- **WHEN** a project holds `node_modules/@fission-ai/openspec` in the working
-  directory or a parent and cospec runs a wrapped call there
-- **THEN** that copy is the wrapped binary, and its Bun argv still carries
-  `--no-env-file`, `--config=<the empty bunfig>` and `--no-install`
+- **THEN** it passes `--no-env-file`, `--config=<an empty bunfig>`,
+  `--no-install` and `--tsconfig-override=<an empty tsconfig>` to Bun, and the
+  run reads no `.env`, `bunfig.toml`, `.npmrc` or `tsconfig.json` of the
+  project. `packages/bench`, which this change does not edit, passes the first
+  three
 
 ### Requirement: Running the npm launcher directly under Bun is outside the guarantee
 
@@ -369,10 +288,8 @@ preloads run or their order.
 
 The compiled `cospec` binary and the OpenSpec bundle it embeds SHALL carry every
 module they load, resolved when they are built. Neither SHALL look a module up
-while it runs, except a Node builtin and the project's own
-`@fission-ai/openspec` that the resolution order names. Apart from that copy,
-which module loads SHALL NOT depend on the working directory, a parent of it, or
-the cache directory.
+while it runs, except a Node builtin. Which module loads SHALL NOT depend on the
+working directory, a parent of it, or the cache directory.
 
 #### Scenario: A module of the same name in the working directory
 
@@ -390,9 +307,9 @@ the cache directory.
 
 #### Scenario: A dependency bump leaves a lookup for run time
 
-- **WHEN** the code of either bundle holds a lookup that is neither a builtin's
-  nor the documented one, other than inside a string that the program turns into
-  code or into a member name while it runs
+- **WHEN** the code of either bundle holds a lookup that is not a builtin's,
+  other than inside a string that the program turns into code or into a member
+  name while it runs
 - **THEN** the unit test over both bundles fails and names it, and
   `mise run vendor:openspec` fails for the OpenSpec bundle
 
@@ -468,8 +385,8 @@ as a bare errno.
 
 ### Requirement: The standalone binary resolves OpenSpec's built-in schemas
 
-With only the embedded copy, every command SHALL resolve OpenSpec's built-in
-schemas as a run with the installed package does, after the project and user
+Every command SHALL resolve OpenSpec's built-in schemas from the embedded copy,
+as the OpenSpec binary does from its own package, after the project and user
 tiers. A name SHALL be read as a path under the package's `schemas/` folder; one
 that climbs above the package folder SHALL find none. Exit codes and output
 SHALL be the same, apart from the paths of the package files. No other
@@ -507,3 +424,95 @@ JavaScript runtime SHALL be needed.
 - **WHEN** neither `node` nor `bun` is on `PATH` and `config edit` or
   `workset open` runs
 - **THEN** the editor or the tool is started
+
+### Requirement: cospec runs only the OpenSpec it ships
+
+Every wrapped OpenSpec call, piped or a terminal handover, SHALL run the
+embedded copy, which is the pin, from every install (npm, npx, bunx, standalone,
+mise, Nix) and from a source run. Nothing in the working directory, a parent of
+it, the executable's directory, a `node_modules` folder or the environment SHALL
+choose another copy. One function SHALL resolve and start it.
+
+#### Scenario: A project holds its own OpenSpec
+
+- **WHEN** a project, or a parent directory, holds
+  `node_modules/@fission-ai/openspec` at 1.16.0 or 2.0.0 and cospec runs any
+  command there
+- **THEN** the command prints and exits as in a project that holds none, and the
+  project's copy is neither started nor read
+
+#### Scenario: OpenSpec is installed beside cospec
+
+- **WHEN** cospec runs through the npm launcher and an OpenSpec package is
+  installed in the same `node_modules`, or `NODE_PATH` names a folder that holds
+  one
+- **THEN** the embedded copy runs
+
+#### Scenario: The old drift setting is set
+
+- **WHEN** `COSPEC_ALLOW_OPENSPEC_DRIFT=1` is set
+- **THEN** it has no effect
+
+#### Scenario: Every call keeps the wrapped-call discipline
+
+- **WHEN** cospec makes a piped wrapped call
+- **THEN** it declares the call's exit codes, stdout deny-list and observable
+  post-condition
+
+#### Scenario: A terminal handover
+
+- **WHEN** `cospec config edit` runs in a project that holds its own OpenSpec
+- **THEN** the embedded copy takes the terminal
+
+#### Scenario: The working directory's tsconfig is not read
+
+- **WHEN** the working directory, or a parent of it, has a `tsconfig.json` or
+  `jsconfig.json` and cospec runs any command there, from a compiled binary or
+  from source
+- **THEN** the wrapped runtime reads neither, and the command answers as without
+  the file
+
+#### Scenario: The two Bun variables are withheld
+
+- **WHEN** `BUN_OPTIONS` or `BUN_INSPECT_PRELOAD` is set and a compiled cospec
+  runs a wrapped call, piped or a terminal handover
+- **THEN** the wrapped Bun receives neither
+
+#### Scenario: A source run
+
+- **WHEN** cospec runs from `apps/cli/src/index.ts`, as every test does
+- **THEN** it runs the committed bundle, so a stale one fails the contract suite
+
+#### Scenario: Doctor has no finding about a copy or its version
+
+- **WHEN** `cospec doctor` runs, in a project with or without its own OpenSpec
+- **THEN** it reports neither an `openspec-resolve` nor an `openspec-version`
+  finding, and extracts nothing for one
+
+### Requirement: An npm install of cospec carries no OpenSpec
+
+`@aligned-team/cospec` SHALL declare no runtime `dependencies`.
+`@fission-ai/openspec` SHALL be a devDependency at the pin, for the tests that
+compare cospec with it and for the task that vendors the bundle.
+
+#### Scenario: The packed package is installed
+
+- **WHEN** the tarball of `@aligned-team/cospec` is installed in an empty
+  project
+- **THEN** only packages of the `@aligned-team` scope are installed
+
+### Requirement: npm installs declare the launcher's Node floor
+
+`apps/cli/package.json`'s `engines.node` SHALL be `>=22.12.0`, the Node that
+starts the npm launcher. It SHALL NOT follow the floor of the pinned OpenSpec
+package, which an npm install does not carry. The tests-only `mise.toml` Node
+pin SHALL satisfy it and the pinned package's own floor, because contract rows
+run that package under Node. The standalone binary, mise and Nix installs need
+no Node.
+
+#### Scenario: The floors are read
+
+- **WHEN** the engines-floor test reads `apps/cli/package.json`, `mise.toml` and
+  the pinned package's `package.json`
+- **THEN** cospec's floor is `>=22.12.0`, and the `node` pin satisfies it and
+  the pinned package's floor

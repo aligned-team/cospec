@@ -11,9 +11,9 @@ available, in a JSON document that keeps upstream's shape.
 ### Requirement: Version command reports both tools
 
 `cospec version` SHALL print cospec's version, its install type (`npm-global`,
-`npx`, `bunx`, `standalone`, `mise`, `nix`, or `source`), and the wrapped
-OpenSpec version with how it was resolved (`embedded` or `package`). It SHALL
-exit 0 and SHALL make no network request without `--check`.
+`npx`, `bunx`, `standalone`, `mise`, `nix`, or `source`), and the version of the
+OpenSpec it embeds. It SHALL exit 0 and SHALL make no network request without
+`--check`.
 
 #### Scenario: Plain version report
 
@@ -40,7 +40,8 @@ exit 0 and SHALL make no network request without `--check`.
 (`status` of `available|current|disabled|offline`, `latest`, `command`,
 `canSelfUpgrade`), describing cospec. `update` MAY also carry `advice`, words
 for an install that has no command. cospec-only facts SHALL sit under a
-non-colliding `openspec` key: `version`, `source`, `inRange`.
+non-colliding `openspec` key: `version`, `source` (`embedded`), `inRange`
+(`true`) and `range` (the pin).
 
 #### Scenario: Key oracle without check
 
@@ -76,8 +77,9 @@ any value, as OpenSpec reads it) with exit 0.
 
 #### Scenario: Wrapped binary out of range
 
-- **WHEN** the resolved OpenSpec version falls outside `>=1.0.0 <2.0.0`
-- **THEN** the report flags `openspec.inRange: false` and names the remedy
+- **WHEN** the project holds an OpenSpec of another version, such as 2.0.0
+- **THEN** the report still names the embedded version, with
+  `openspec.source: "embedded"` and `openspec.inRange: true`, and no remedy
 
 #### Scenario: Either prefix disables the check
 
