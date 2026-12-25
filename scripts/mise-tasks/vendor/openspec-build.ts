@@ -1,15 +1,15 @@
 // The build of the vendored single-file openspec bundle: `openspec-bundle.ts` writes it, and
 // `apps/cli/test/unit/bundled-modules.test.ts` reads an unminified one.
 //
-// openspec starts its CLI from two places: `bin/openspec.js` calls `runCli()`,
-// and `dist/cli/index.js` ends with a main-module self-run that calls it again
-// when `process.argv[1]` resolves to its own `import.meta.url`. In the npm
-// layout those are two files, so only the bin call runs. Folded into one
-// bundle, `import.meta.url` IS the bundle, the self-run fires too, and every
-// command runs twice (two `--json` documents, side effects doubled). The
-// self-run block is stripped at load time so the bin's own call is the only
-// run; the build fails unless the block is found exactly once, so an upstream
-// rewrite can never ship a bundle that runs twice or not at all.
+// The bundle is a module of the cospec executable: importing it runs nothing. Its entry is openspec's
+// bin file with other text, which exports the CLI's `runCli` and `setPackageSchemasDir`, so
+// cospec says where the built-in schemas are before it runs the CLI (`apps/cli/src/openspec-entry.ts`).
+//
+// `dist/cli/index.js` ends with a main-module self-run that calls `runCli()` when `process.argv[1]`
+// resolves to its own `import.meta.url`. Folded into the executable's code, `import.meta.url` can
+// be the running module, and every command would run twice. The self-run block is stripped at load
+// time; the build fails unless it is found exactly once, so an upstream rewrite cannot ship a
+// bundle that runs by itself.
 //
 // The bundle also carries every module it loads, so none is looked up while it
 // runs. openspec's own `createRequire` calls, which the bundler leaves for run
@@ -24,6 +24,11 @@ export const RELEASE_DEFINE: Readonly<Record<string, string>> = {
   'process.env.NODE_ENV': '"development"',
   'process.env.BUN_ENV': '"development"',
 }
+
+/** What stands in place of the bin file's text. */
+const ENTRY =
+  "export { runCli } from '../dist/cli/index.js'\n" +
+  "export { setPackageSchemasDir } from '../dist/core/artifact-graph/resolver.js'\n"
 
 export const SELF_RUN_BLOCK =
   'if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {\n' +
@@ -61,6 +66,7 @@ export async function buildOpenspecBundle(
   const cliModule = join(distDir, 'cli', 'index.js')
 
   let stripped = 0
+  let replaced = 0
   const result = await Bun.build({
     entrypoints: [binEntry],
     target: 'bun',
@@ -70,6 +76,11 @@ export async function buildOpenspecBundle(
       {
         name: 'openspec-load',
         setup(build) {
+          build.onLoad({ filter: /[\\/]bin[\\/]openspec\.js$/ }, (args) => {
+            if (args.path !== binEntry) return undefined
+            replaced += 1
+            return { contents: ENTRY, loader: 'js' }
+          })
           build.onLoad({ filter: /[\\/]dist[\\/].*\.js$/ }, async (args) => {
             if (!args.path.startsWith(distDir)) return undefined
             let source = await Bun.file(args.path).text()
@@ -89,6 +100,8 @@ export async function buildOpenspecBundle(
   // would otherwise build the double-running bundle without complaint.
   if (stripped !== 1)
     throw new Error(`vendor:openspec: the self-run transform ran ${stripped} times on ${cliModule}`)
+  if (replaced !== 1)
+    throw new Error(`vendor:openspec: the entry's text replaced ${binEntry} ${replaced} times`)
   const [artifact] = result.outputs
   if (artifact === undefined || result.outputs.length !== 1)
     throw new Error(`vendor:openspec: expected one bundle output, got ${result.outputs.length}`)

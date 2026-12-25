@@ -1,11 +1,11 @@
 // The spawn-time half of the isolation-flags guard. Bun reads the working directory's `.env` and
 // `bunfig.toml`, installs an unresolved import from the registry its `.npmrc` names, and reads its
 // `tsconfig.json`, unless it is started with `--no-env-file --config=<an empty bunfig>
-// --no-install --tsconfig-override=<an empty tsconfig>` before the script. The test preload (`isolate-machine-state.ts`) calls `assertBunIsolated` on every argv it hands
-// to `Bun.spawn` and `Bun.spawnSync`, so a run of cospec's entry or of the wrapped OpenSpec
-// binary (the installed package's or an extracted copy) under Bun without those flags is refused
-// when it happens. Both files must be empty, so each flag names a file that exists and parses
-// to `{}`.
+// --no-install --tsconfig-override=<an empty tsconfig>` before the script. The test preload
+// (`isolate-machine-state.ts`) calls `assertBunIsolated` on every argv it hands to `Bun.spawn` and
+// `Bun.spawnSync`, so a run of cospec's entry (a wrapped call from source runs it too) or of the
+// installed OpenSpec binary under Bun without those flags is refused when it happens. Both files
+// must be empty, so each flag names a file that exists and parses to `{}`.
 // `packages/bench` builds its argv with the first three flags; a test file of its own may run it.
 //
 // What reaches it (Bun 1.4.4): `Bun.spawn` and `Bun.spawnSync` in both call forms, a pty run
@@ -108,8 +108,6 @@ function runsBun(program: string): boolean {
 
 const ENTRY_COPY = `${sep}${join('apps', 'cli', 'src', 'index.ts')}`
 const OPENSPEC_COPY = `${sep}${join('@fission-ai', 'openspec', 'bin', 'openspec.js')}`
-/** The embedded bundle's path in the folder cospec extracts it to, in any cache. */
-const EMBEDDED_COPY = `${sep}${join('cli', 'vendor', 'bin', 'openspec.js')}`
 let scripts: { path: string; name: string }[] | undefined
 
 /** The two scripts the guard watches, by resolved path: cospec's entry and the wrapped binary's. */
@@ -130,8 +128,7 @@ function watchedScript(element: string, cwd: string): string | undefined {
   // Bun runs `src/index` as `src/index.ts`.
   for (const path of existsSync(given) ? [given] : [given, `${given}.ts`]) {
     if (path.endsWith(ENTRY_COPY)) return 'cospec’s entry'
-    if (path.endsWith(OPENSPEC_COPY) || path.endsWith(EMBEDDED_COPY))
-      return 'the wrapped OpenSpec binary'
+    if (path.endsWith(OPENSPEC_COPY)) return 'the wrapped OpenSpec binary'
     const resolved = real(path)
     const found = watchedScripts().find((script) => script.path === resolved)
     if (found !== undefined) return found.name
@@ -233,8 +230,8 @@ export function assertBunIsolated(
           'before the script path, so the child would load the .env, bunfig.toml and ' +
           'tsconfig.json of the directory it runs in and install from the registry its .npmrc ' +
           'names. Build the argv ' +
-          'with `entryArgv` (test/fixtures/support.ts), or put `...SOURCE_RUN_FLAGS` or ' +
-          '`...bunIsolationFlags()` before the script. A run that leaves them out on purpose sets ' +
+          'with `entryArgv` (test/fixtures/support.ts), or put `...SOURCE_RUN_FLAGS` ' +
+          'before the script. A run that leaves them out on purpose sets ' +
           `${UNISOLATED_BUN_ENV} in its own env to the reason and is listed in ` +
           'test/unit/compile-autoload-flags.test.ts.',
       )
@@ -246,8 +243,7 @@ export function assertBunIsolated(
         throw new UnisolatedBunSpawnError(
           `${where} runs ${script} under Bun with a --config that is not empty: ${problem}. ` +
             'A bunfig with a `preload` runs code, so the flag must name an empty one: ' +
-            '`bunfig.empty.toml` at the repository root (`SOURCE_RUN_FLAGS`) or ' +
-            '`bunIsolationFlags()`’s.',
+            '`bunfig.empty.toml` at the repository root (`SOURCE_RUN_FLAGS`).',
         )
       const tsconfig = tsconfigValue(bunArgs, flag)
       const tsconfigProblem =
@@ -256,8 +252,7 @@ export function assertBunIsolated(
         throw new UnisolatedBunSpawnError(
           `${where} runs ${script} under Bun with a --tsconfig-override that is not empty: ` +
             `${tsconfigProblem}. The flag must name an ` +
-            'empty one: `tsconfig.empty.json` at the repository root (`SOURCE_RUN_FLAGS`) or ' +
-            '`bunIsolationFlags()`’s.',
+            'empty one: `tsconfig.empty.json` at the repository root (`SOURCE_RUN_FLAGS`).',
         )
     }
     return

@@ -206,13 +206,24 @@ and docs/stores.md. `config profile`'s picker starts in an empty private
 directory, so the wrapped binary never runs its own `update` in a project; a new
 handover must never reach the binary's `init` or `update`.
 
-**One place starts OpenSpec** — `openspecArgv` (`core/openspec.ts`) is the one
-place that resolves and starts OpenSpec, piped and handed over alike. It
-extracts the embedded copy and puts the readdir preload and the isolation flags
-ahead of it. Add no lookup of `@fission-ai/openspec` in `src`, and no variable
-or flag that points cospec at another copy: a project's own OpenSpec is ignored.
-`test/unit/bundled-modules.test.ts` fails on any lookup in cospec's bundle, and
-`test/integration/embedded-openspec-only.test.ts` when a project's copy runs.
+**One place starts OpenSpec** — the executable has two entries: `src/index.ts`
+loads cospec (`main.ts`), or OpenSpec's CLI (`openspec-entry.ts`) for the spawn
+cospec marks (`core/openspec-child.ts`). `openspecSpawn` (`core/openspec.ts`) is
+the one place that starts it, piped and handed over (`openspecHandover`) alike,
+and returns the argv and the environment together, so no spawn can leave the
+marker out. The entry removes the marker before anything else loads, so no
+program OpenSpec starts inherits it. A source run also turns Bun's transpiler
+cache off for that process, and the entry gives the variable back, so that a
+relative `XDG_CACHE_HOME` puts no file in the directory OpenSpec runs in.
+`openspec-entry.ts` has no static import that reaches `node:fs`: the directory
+listings are ordered before anything links it, and the run throws otherwise.
+Keep `openspec-child.ts` free of imports. Add no lookup of
+`@fission-ai/openspec` in `src`, and no variable or flag that points cospec at
+another copy: a project's own OpenSpec is ignored.
+`test/unit/bundled-modules.test.ts` fails on any lookup in cospec's build,
+`test/integration/embedded-openspec-only.test.ts` when a project's copy runs,
+and `test/integration/openspec-in-executable.test.ts` when a program OpenSpec
+starts does not find a normal cospec.
 
 **The reachability test is the parity gate** — every command, flag, tool id and
 workflow the pinned OpenSpec binary exposes must resolve to exactly one of: the
@@ -334,64 +345,62 @@ throws it as `OpenspecTextFailure`, which `cli.ts` relays; a raw
 `runOpenspec`/`spawnOpenspec` is never handed `--json`. The three signals cannot
 tell a refusal from a crash, and a crash is relayed as printed; an exit-0 answer
 without its document, or a failure with nothing on either stream, is still a
-violation. Every spawn of it goes through `openspecArgv`, piped
-(`wrappedBunArgv`) or a handover (`preloadedArgv`), so it runs behind the
-readdir preload (`core/readdir-preload.ts`), first on the argv, and lists
-directories in Node's order; a new spawn path goes through one of those two. The
-argv also carries `bunIsolationFlags()` (`core/bun-isolation.ts`:
-`--no-env-file`, `--config=<an empty cospec-written bunfig>`, `--no-install` and
-`--tsconfig-override=<an empty cospec-written tsconfig>`) after the preloads,
-because Bun otherwise loads the project's `.env` files and `bunfig.toml` (a
-`preload` is code execution) from the working directory, and installs an
-unresolved import from the registry the project's `.npmrc` names and runs it —
-none of which the binary under Node does. The wrapped runtime also reads no
-`tsconfig.json` or `jsconfig.json` of the working directory, and does not
+violation. Every spawn of it goes through `openspecSpawn`: a new spawn path uses
+it. A source run starts the entry with `--no-env-file`,
+`--config=<bunfig.empty.toml>`, `--no-install` and
+`--tsconfig-override=<tsconfig.empty.json>`, because Bun otherwise loads the
+project's `.env` files and `bunfig.toml` (a `preload` is code execution) from
+the working directory, and installs an unresolved import from the registry the
+project's `.npmrc` names and runs it — none of which the binary under Node does.
+A compiled binary is built to read none of them. The wrapped runtime also reads
+no `tsconfig.json` or `jsconfig.json` of the working directory, and does not
 receive `BUN_OPTIONS` or `BUN_INSPECT_PRELOAD`: `withoutWithheldBunEnv`
-(`core/openspec.ts`) removes both from every wrapped call's environment, so a
-new spawn path builds its env through it or `buildWrappedSpawnEnv`, and a test
-that must preload into the wrapped Bun uses `test/fixtures/wrapped-preload.ts`.
-cospec's environment is exactly what the shell passed: every
-`bun build --compile` passes all four
-`--no-compile-autoload-{dotenv,bunfig,tsconfig,package-json}` flags, and every
-source run of the entry (`mise run cospec`, `scripts/generate-self`, the eval
-and bench spawns, and every test through `entryArgv` in
-`test/fixtures/support.ts`) passes the runtime flags with `bunfig.empty.toml`
-and `tsconfig.empty.json`, before the script path (`packages/bench` still passes
-the first three); a test builds its argv with `entryArgv` or `SOURCE_RUN_FLAGS`,
-and a test run of the wrapped binary under Bun adds `bunIsolationFlags()`. Two
-guards hold this. At spawn time, the test preload
-(`test/fixtures/bun-spawn-guard.ts`) refuses a run of cospec's entry or the
-wrapped binary under Bun without the flags before the script, or with a
-`--config` or `--tsconfig-override` that is not empty (a file that exists and
-parses to `{}`: a bunfig with a `preload` runs code), made through `Bun.spawn`,
-`Bun.spawnSync`, a pty or `node:child_process`; a run that leaves them out on
-purpose sets `COSPEC_TEST_UNISOLATED_BUN` to its reason and is listed in
-`test/unit/compile-autoload-flags.test.ts`; only the spawn's own `env` counts,
-since the preload deletes the variable from `process.env`. That static scan
-reads the TypeScript under `apps/cli/test`, `packages` and `e2e` and every file
-under `scripts`, finds each spawn whose program is Bun (`'bun'`,
-`process.execPath`, `process.argv0`, `Bun.argv[0]`, `process.argv[0]`,
-`Bun.which('bun')`, a name assigned from one, a `bun` command in a shell string
-or file), and fails on one that neither carries the flags before its script
-(with a `--config` naming `bunfig.empty.toml` and a `--tsconfig-override` naming
-`tsconfig.empty.json`) nor is counted in its `BUN_SPAWNS` table with a reason;
-`fork` is among its callees. Neither sees a command line built in a variable and
-run by a shell later, or a runtime passed as a later argument of a shell
-wrapper; the spawn-time guard also misses every command line a shell runs
-(`Bun.$`, `exec`, `sh -c`), `-e`/`--eval` code that imports the entry (the walk
-stops at the flag), a copy or hard link of the Bun binary under another name, a
-Bun found only through the spawn's own `PATH`, and every spawn outside
-`bun test`. It does resolve the script against a preceding `--cwd` and tries an
-extensionless path with `.ts`, and it refuses a fixture at a path ending in
-`apps/cli/src/index.ts` on purpose. Nothing in the invocation directory chooses
-what cospec runs. Starting the npm launcher under Bun (`bun path/to/cospec.js`)
-is a residual no cospec code can close. Never scrub `process.env` after startup
-instead. See docs/architecture.md. Every file cospec writes for the wrapped
-runtime goes through `withExtractionRoot` and `writeExtracted`
-(`core/extraction-root.ts`), whose temp-dir root is private (mode 0700, a fresh
-name per process, removed at exit); add no second writer or fallback. A temp
-directory a wrapped call works in comes from `makeWrappedScratchDir`
-(`core/openspec.ts`), which writes those files first.
+(`core/openspec.ts`) removes both from every wrapped call's environment, and a
+test that must preload into the OpenSpec run uses
+`test/fixtures/wrapped-preload.ts`. cospec's environment is exactly what the
+shell passed: every `bun build --compile` passes all four
+`--no-compile-autoload-{dotenv,bunfig,tsconfig,package-json}` flags and
+`--splitting` (without it OpenSpec's code sits in the file every command loads,
+and its listings are not ordered), and every source run of the entry
+(`mise run cospec`, `scripts/generate-self`, the eval and bench spawns, and
+every test through `entryArgv` in `test/fixtures/support.ts`) passes the runtime
+flags with `bunfig.empty.toml` and `tsconfig.empty.json`, before the script path
+(`packages/bench` still passes the first three); a test builds its argv with
+`entryArgv` or `SOURCE_RUN_FLAGS`, and a test run of the installed OpenSpec
+package under Bun passes `SOURCE_RUN_FLAGS` and preloads
+`test/fixtures/ordered-listings-preload.ts`. Two guards hold this. At spawn
+time, the test preload (`test/fixtures/bun-spawn-guard.ts`) refuses a run of
+cospec's entry or the installed OpenSpec binary under Bun without the flags
+before the script, or with a `--config` or `--tsconfig-override` that is not
+empty (a file that exists and parses to `{}`: a bunfig with a `preload` runs
+code), made through `Bun.spawn`, `Bun.spawnSync`, a pty or `node:child_process`;
+a run that leaves them out on purpose sets `COSPEC_TEST_UNISOLATED_BUN` to its
+reason and is listed in `test/unit/compile-autoload-flags.test.ts`; only the
+spawn's own `env` counts, since the preload deletes the variable from
+`process.env`. That static scan reads the TypeScript under `apps/cli/test`,
+`packages` and `e2e` and every file under `scripts`, finds each spawn whose
+program is Bun (`'bun'`, `process.execPath`, `process.argv0`, `Bun.argv[0]`,
+`process.argv[0]`, `Bun.which('bun')`, a name assigned from one, a `bun` command
+in a shell string or file), and fails on one that neither carries the flags
+before its script (with a `--config` naming `bunfig.empty.toml` and a
+`--tsconfig-override` naming `tsconfig.empty.json`) nor is counted in its
+`BUN_SPAWNS` table with a reason; `fork` is among its callees. Neither sees a
+command line built in a variable and run by a shell later, or a runtime passed
+as a later argument of a shell wrapper; the spawn-time guard also misses every
+command line a shell runs (`Bun.$`, `exec`, `sh -c`), `-e`/`--eval` code that
+imports the entry (the walk stops at the flag), a copy or hard link of the Bun
+binary under another name, a Bun found only through the spawn's own `PATH`, and
+every spawn outside `bun test`. It does resolve the script against a preceding
+`--cwd` and tries an extensionless path with `.ts`, and it refuses a fixture at
+a path ending in `apps/cli/src/index.ts` on purpose. Nothing in the invocation
+directory chooses what cospec runs. Starting the npm launcher under Bun
+(`bun path/to/cospec.js`) is a residual no cospec code can close. Never scrub
+`process.env` after startup instead. See docs/architecture.md. The only files
+written for OpenSpec are its built-in schemas, the first time it asks. They go
+through `withExtractionRoot` and `writeExtracted` (`core/extraction-root.ts`),
+whose temp-dir root is private (mode 0700, a fresh name per process, removed at
+exit); add no second writer or fallback. A temp directory a wrapped call works
+in comes from `makeWrappedScratchDir` (`core/openspec.ts`).
 
 **A git spawn that reads a named project strips the hook's repository
 variables** — cospec runs inside hk hooks, which export `GIT_DIR`,
@@ -758,7 +767,7 @@ behavior, not relabel exceptions.
 
 **A closed reader is not a failure** — cospec's own stdout/stderr EPIPE is
 handled once at boot (`core/broken-pipe.ts`, `ignoreBrokenPipe()` first in
-`index.ts`): only EPIPE is swallowed, every other stream error propagates, and
+`main.ts`): only EPIPE is swallowed, every other stream error propagates, and
 the command runs to completion with its exit code intact. Commands never add
 their own EPIPE handlers or `process.exit` on a closed reader.
 
@@ -795,12 +804,12 @@ and runs its `mise lock`, CI runs mise at that same release
 (`.github/actions/setup-mise` reads `min_version`), and `mise run lock:check` —
 CI's "mise lockfile drift gate" and part of `mise run check` — fails otherwise.
 Bumping `min_version` means `mise run lock` again. Every module the compiled
-binary and the vendored OpenSpec bundle load is resolved at build time, so no
-module lookup depends on the working directory.
-`test/unit/bundled-modules.test.ts` fails on a lookup left for run time in
-either bundle, and `mise run vendor:openspec` on one in the OpenSpec bundle.
-Both use `scripts/mise-tasks/vendor/module-lookups.ts`, which reads syntax and
-so cannot see a loader named only in a string put together at run time.
+binary loads, OpenSpec's included, is resolved at build time, so no module
+lookup depends on the working directory. `test/unit/bundled-modules.test.ts`
+fails on a lookup left for run time in the build of the source entry, and
+`mise run vendor:openspec` on one in the OpenSpec bundle. Both use
+`scripts/mise-tasks/vendor/module-lookups.ts`, which reads syntax and so cannot
+see a loader named only in a string put together at run time.
 `test/integration/compiled-module-lookup.test.ts` runs the compiled binary. A
 package that looks a module up at run time is patched in `patches/` through
 `patchedDependencies`, never in a compile command, which a new compile site
@@ -811,52 +820,53 @@ version OpenSpec 1.17.0 names, so the vendored bundle takes it. On an OpenSpec
 pin bump, drop the entry or re-check it, then `mise run vendor:openspec`;
 `test/unit/bundled-modules.test.ts` holds the version.
 
-**The embedded copy** — the compiled binary carries OpenSpec's CLI bundle and
-every file of its built-in `schemas/`. `mise run vendor:openspec` generates each
-of its files from one list, and `vendor:openspec:check` compares every file on
-that list, so a new generated file goes on it. Only `core/openspec-embedded.ts`
-knows the embedded copy and its layout. Every install and every source run runs
-that copy, so a stale bundle fails the contract suite. `@fission-ai/openspec` is
-a devDependency: an npm install of cospec carries no OpenSpec. cospec's own code
-reads a schema through `findSchema` or `packageSchema`
-(`core/change-metadata.ts`), never through a package path. The embedded texts
-are read from memory, so a native read writes nothing; only a name in another
-case extracts, to ask the volume. A lookup added there answers as the file
-system would for the extracted copy, never by string equality alone. An
-extracted schema file keeps its owner write bit, since `schema fork` copies its
-mode.
+**The embedded copy** — OpenSpec's CLI is code of the compiled binary, from the
+vendored bundle that `openspec-entry.ts` imports, and only its built-in
+`schemas/` are written to disk. `mise run vendor:openspec` generates each of its
+files from one list, and `vendor:openspec:check` compares every file on that
+list, so a new generated file goes on it. `core/openspec-embedded.ts` alone
+knows the schema texts and the written layout. Every install and every source
+run runs that bundle, so a stale one fails the contract suite.
+`@fission-ai/openspec` is a devDependency: an npm install of cospec carries no
+OpenSpec. cospec's own code reads a schema through `findSchema` or
+`packageSchema` (`core/change-metadata.ts`), never through a package path. The
+embedded texts are read from memory, so a native read writes nothing; only a
+name in another case writes them, to ask the volume. A lookup added there
+answers as the file system would for the written copy, never by string equality
+alone. A written schema file keeps its owner write bit, since `schema fork`
+copies its mode.
 
 **Tests** — every command change lands with a contract or integration test.
 Contract tests run the real pinned binary; a false archive PASS is a release
 blocker. The oracle (`test/contract/support/upstream-oracle.ts`) and
 `openspec()`/`openspecRaw()` (`test/fixtures/support.ts`) run it under Bun
-behind the readdir preload with cospec's wrapped env over a private HOME/XDG
-sandbox, as the product does and never against the real HOME. They run the
-installed devDependency, which the tests resolve in
+behind the ordered-listings preload with cospec's wrapped env over a private
+HOME/XDG sandbox, as the product does and never against the real HOME. They run
+the installed devDependency, which the tests resolve in
 `test/fixtures/openspec-package.ts` and never through `src`; cospec's side, a
-source run included, runs the embedded copy, and `samePackage` names both
+source run included, runs the vendored bundle, and `samePackage` names both
 folders alike. The preload sets `XDG_CACHE_HOME` to one folder per run, or per
-file under `--parallel`, so a test's private home does not make each spawn
-unpack the copy; a test about the cache names its own. Every `bun test` run —
-flags or none — loads `apps/cli/test/fixtures/isolate-machine-state.ts` through
-the `bunfig.toml` of the directory it runs from (the repo root, `apps/cli`,
-`packages/bench` and `e2e` each name it; Bun reads only the cwd's), which points
-HOME, USERPROFILE, `os.homedir()` (Bun does not follow a later `HOME`
-assignment) and the XDG/Codex dirs at a private sandbox, hands that environment
-to any `Bun.spawn` or `Bun.spawnSync` that passes no `env` (Bun would otherwise
-start the child with the real HOME), removes git's repository variables
-(`git rev-parse --local-env-vars`, which a git hook exports for this repository,
-so a test's git would act on it instead of its temporary one), removes the
-sandbox after the last test, and fails any test whose global-config path lies
-under the real home; `test/unit/support-machine-isolation.test.ts` guards it,
-bunfig by bunfig. A test that wants a profile sets `XDG_CONFIG_HOME` itself.
-Pass `{ runtime: 'node' }` (the tests-only `mise.toml` node pin) only for an
-argv that starts with `--`, or for a row that pins a runtime gap cospec closes
-(a handover key, the readdir order) against the binary under Node itself. That
-pin runs the installed package too, so it satisfies that package's Node floor
-and `apps/cli/package.json`'s `engines.node` (`>=22.12.0`, the launcher's floor)
-(`test/unit/core/engines-floor.test.ts` fails otherwise); the standalone binary,
-mise and Nix installs need no Node. Assert errno failures through
+file under `--parallel`, so a test's private home does not make each spawn write
+the schema files again; a test about the cache names its own. Every `bun test`
+run — flags or none — loads `apps/cli/test/fixtures/isolate-machine-state.ts`
+through the `bunfig.toml` of the directory it runs from (the repo root,
+`apps/cli`, `packages/bench` and `e2e` each name it; Bun reads only the cwd's),
+which points HOME, USERPROFILE, `os.homedir()` (Bun does not follow a later
+`HOME` assignment) and the XDG/Codex dirs at a private sandbox, hands that
+environment to any `Bun.spawn` or `Bun.spawnSync` that passes no `env` (Bun
+would otherwise start the child with the real HOME), removes git's repository
+variables (`git rev-parse --local-env-vars`, which a git hook exports for this
+repository, so a test's git would act on it instead of its temporary one),
+removes the sandbox after the last test, and fails any test whose global-config
+path lies under the real home; `test/unit/support-machine-isolation.test.ts`
+guards it, bunfig by bunfig. A test that wants a profile sets `XDG_CONFIG_HOME`
+itself. Pass `{ runtime: 'node' }` (the tests-only `mise.toml` node pin) only
+for an argv that starts with `--`, or for a row that pins a runtime gap cospec
+closes (a handover key, the readdir order) against the binary under Node itself.
+That pin runs the installed package too, so it satisfies that package's Node
+floor and `apps/cli/package.json`'s `engines.node` (`>=22.12.0`, the launcher's
+floor) (`test/unit/core/engines-floor.test.ts` fails otherwise); the standalone
+binary, mise and Nix installs need no Node. Assert errno failures through
 `test/fixtures/errno.ts` (code, syscall, path), never the OS-specific sentence.
 The apps/cli suites run their files with `--parallel` locally (a worker per
 core, each file isolated: fresh global, preload re-run, `process.env` restored;

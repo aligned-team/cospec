@@ -12,9 +12,8 @@
 // call shape that names a switch, `optOut(env, 'NO_<NAME>')`, is the reader's own API. A runtime
 // guard below backs the text scan for the three consumers. The only code allowed to name one:
 //
-// - the wrapped binary's environment, which sets `OPENSPEC_NO_COMPLETIONS: '1'` (`WRAPPED_ENV` in
-//   `core/openspec.ts` and the two handover environments in `commands/config.ts` and
-//   `commands/workset.ts`): writing a name is not reading it;
+// - the wrapped binary's environment, which sets `OPENSPEC_NO_COMPLETIONS: '1'` (`SILENCED_ENV`
+//   in `core/openspec.ts`, under every wrapped call and handover): writing a name is not reading it;
 // - the `version --check` flag description in `core/command-table.ts`, which names both spellings.
 //
 // The vendored OpenSpec bundle is upstream's code, not cospec's, and is not scanned.
@@ -53,8 +52,6 @@ const READER_CALL = /\boptOut\([^,()]*,\s*"NO_(?:UPDATE_CHECK|AUTO_CONFIG|COMPLE
 /** The only lines that may name a switch, per file (path relative to `src`, comments excluded). */
 const ALLOWED: Readonly<Record<string, RegExp>> = {
   'core/openspec.ts': /^\s*OPENSPEC_NO_COMPLETIONS: "1",?$/,
-  'commands/config.ts': /^\s*OPENSPEC_NO_COMPLETIONS: "1",?$/,
-  'commands/workset.ts': /^\s*OPENSPEC_NO_COMPLETIONS: "1",?$/,
   'core/command-table.ts':
     /^\s*description: "Check the npm registry for a newer cospec \(COSPEC_NO_UPDATE_CHECK=1 or OPENSPEC_NO_UPDATE_CHECK=1 disables\)",?$/,
 }

@@ -3,8 +3,8 @@
 #
 # Regenerate (or drift-check) everything the compiled cospec binary carries of the pinned
 # `@fission-ai/openspec`: the vendored, self-contained bundle of its CLI
-# (apps/cli/src/vendor/openspec.bundle.js.tpl — the `.tpl` suffix keeps it an
-# opaque asset, never resolved as a JS module by tsc/oxlint), plus the
+# (apps/cli/src/vendor/openspec.bundle.js, a module the executable imports; its
+# hand-written types are openspec.bundle.d.ts beside it), plus the
 # THIRD-PARTY-LICENSES.md that reproduces the bundled packages' MIT/ISC notices
 # (apps/cli/THIRD-PARTY-LICENSES.md — shipped in every package + release archive
 # so the redistributed openspec code carries its required copyright/permission
@@ -20,11 +20,10 @@
 #
 # The bundle is one platform-independent JS file produced with
 # `bun build --target=bun --minify` from the pinned openspec's bin entry (via
-# openspec-bundle.ts, which keeps the bundle to one CLI run, resolves every
+# openspec-bundle.ts, which makes it a module that runs nothing when imported, resolves every
 # module the bundle loads at build time and fails on a lookup left for run time). It is
-# a GENERATED, committed, drift-gated asset: the static `{ type: 'file' }` import
-# that embeds it (apps/cli/src/core/openspec-embedded.ts) must resolve on disk at
-# both `bun run` (dev module-load) and `bun build --compile` time, so it is
+# a GENERATED, committed, drift-gated file: the import in apps/cli/src/openspec-entry.ts
+# must resolve on disk for both a source run and `bun build --compile`, so it is
 # committed rather than built on the fly.
 #
 # Usage:
@@ -44,7 +43,7 @@ if [[ "${1:-}" == "--check" ]]; then CHECK=1; fi
 # Repo root = two levels up from scripts/mise-tasks/vendor/.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CLI_DIR="${ROOT}/apps/cli"
-OUT="${CLI_DIR}/src/vendor/openspec.bundle.js.tpl"
+OUT="${CLI_DIR}/src/vendor/openspec.bundle.js"
 SCHEMAS="${CLI_DIR}/src/vendor/openspec-schemas.json"
 SCHEMAS_GEN="${ROOT}/scripts/mise-tasks/vendor/openspec-schemas.ts"
 NOTICES="${CLI_DIR}/THIRD-PARTY-LICENSES.md"
@@ -64,7 +63,7 @@ if [[ ! -f "${BIN_ENTRY}" ]]; then
 fi
 
 # `bun build --target=bun --minify` of the bin entry, through a load transform
-# that strips openspec's main-module self-run, so the bundle runs the CLI once,
+# that exports the CLI instead of running it, strips openspec's main-module self-run,
 # and turns openspec's `createRequire` calls into `require` calls (see
 # openspec-build.ts). A lookup the bundle still makes at run time fails the build.
 BUNDLE_GEN="${ROOT}/scripts/mise-tasks/vendor/openspec-bundle.ts"

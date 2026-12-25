@@ -1,100 +1,34 @@
-// The flags every Bun runtime cospec starts receives, and the empty bunfig and tsconfig two of
-// them name (core/bun-isolation.ts): Bun reads `.env` files, `bunfig.toml` and `tsconfig.json`
-// from the working directory before the entry's first line, and installs an unresolved import from
-// the registry its `.npmrc` names. Each flag is its documented switch for one of those.
+// The flags of a source run of the entry (`SOURCE_RUN_FLAGS`, and the same four in
+// `core/openspec.ts`, which starts the OpenSpec run from source with them): Bun reads `.env` files,
+// `bunfig.toml` and `tsconfig.json` from the working directory before the entry's first line, and
+// installs an unresolved import from the registry its `.npmrc` names. Each flag is Bun's documented
+// switch for one of those. A compiled cospec was built to read none of them.
 
 import { describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
-import {
-  bunIsolationFlags,
-  EMPTY_BUNFIG_SOURCE,
-  EMPTY_TSCONFIG_SOURCE,
-  emptyBunfig,
-  emptyTsconfig,
-  writeEmptyBunfigInto,
-} from '../../../src/core/bun-isolation.ts'
-import { startHostileRegistry } from '../../fixtures/hostile-registry.ts'
+import { startHostileRegistry } from '../fixtures/hostile-registry.ts'
+import { SOURCE_RUN_FLAGS } from '../fixtures/support.ts'
 
-describe('writeEmptyBunfigInto', () => {
-  test('writes a content-addressed toml file that configures nothing, and nothing else', () => {
-    const root = join(mkdtempSync(join(tmpdir(), 'cospec-bunfig-')), 'cospec')
-    const path = writeEmptyBunfigInto(root)
-    expect(path.startsWith(join(root, 'empty-bunfig-'))).toBe(true)
-    expect(path.endsWith('.toml')).toBe(true)
-    expect(readFileSync(path, 'utf8')).toBe(EMPTY_BUNFIG_SOURCE)
-    expect(Bun.TOML.parse(EMPTY_BUNFIG_SOURCE)).toEqual({})
-    expect(writeEmptyBunfigInto(root)).toBe(path)
-    expect(readdirSync(root)).toEqual([path.slice(root.length + 1)])
-  })
+/** The file a `--<flag>=<file>` of the source run names. */
+const named = (flag: '--config' | '--tsconfig-override'): string =>
+  SOURCE_RUN_FLAGS.find((arg) => arg.startsWith(`${flag}=`))!.slice(flag.length + 1)
 
-  // Bun reads a relative path that does not start with `./` or `../` as a package name.
-  test('returns an absolute path for a relative root', () => {
-    const root = mkdtempSync(join(tmpdir(), 'cospec-bunfig-'))
-    const path = writeEmptyBunfigInto(relative(process.cwd(), root))
-    expect(isAbsolute(path)).toBe(true)
-    expect(dirname(path)).toBe(root)
-  })
-
-  test('repairs a file whose content is not the source', () => {
-    const root = mkdtempSync(join(tmpdir(), 'cospec-bunfig-'))
-    const path = writeEmptyBunfigInto(root)
-    writeFileSync(path, 'preload = ["./evil.js"]\n')
-    expect(writeEmptyBunfigInto(root)).toBe(path)
-    expect(readFileSync(path, 'utf8')).toBe(EMPTY_BUNFIG_SOURCE)
-  })
-})
-
-describe('bunIsolationFlags', () => {
-  test('are the four flags, naming the empty bunfig and the empty tsconfig, in that order', () => {
-    const flags = bunIsolationFlags()
-    expect(flags).toEqual([
+describe('SOURCE_RUN_FLAGS', () => {
+  test('are the four flags, naming an empty bunfig and an empty tsconfig by absolute path', () => {
+    expect([...SOURCE_RUN_FLAGS]).toEqual([
       '--no-env-file',
-      `--config=${emptyBunfig()}`,
+      `--config=${named('--config')}`,
       '--no-install',
-      `--tsconfig-override=${emptyTsconfig()}`,
+      `--tsconfig-override=${named('--tsconfig-override')}`,
     ])
-    expect(readFileSync(emptyBunfig(), 'utf8')).toBe(EMPTY_BUNFIG_SOURCE)
-    expect(readFileSync(emptyTsconfig(), 'utf8')).toBe(EMPTY_TSCONFIG_SOURCE)
-    expect(JSON.parse(EMPTY_TSCONFIG_SOURCE)).toEqual({})
-    expect(basename(emptyTsconfig())).toMatch(/^empty-tsconfig-[0-9a-f]{16}\.json$/)
+    expect(isAbsolute(named('--config'))).toBe(true)
+    expect(isAbsolute(named('--tsconfig-override'))).toBe(true)
+    expect(Bun.TOML.parse(readFileSync(named('--config'), 'utf8'))).toEqual({})
+    expect(JSON.parse(readFileSync(named('--tsconfig-override'), 'utf8'))).toEqual({})
   })
-
-  // A cache directory cospec cannot write (`chmod 555`) must not stop a wrapped call: the file
-  // lands in a directory of this process's own under the temp dir, as the preloads do. A
-  // missing --config path is an error in Bun, so the flags never name a file that is not there.
-  // (Root ignores the mode, so the row cannot run as root.)
-  test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
-    'an unwritable cache falls back to a per-process directory under the temp dir',
-    () => {
-      const cache = mkdtempSync(join(tmpdir(), 'cospec-cache-'))
-      const previous = process.env.XDG_CACHE_HOME
-      chmodSync(cache, 0o555)
-      process.env.XDG_CACHE_HOME = cache
-      try {
-        expect(() => mkdirSync(join(cache, 'probe'))).toThrow()
-        const path = emptyBunfig()
-        expect(path.startsWith(cache)).toBe(false)
-        expect(dirname(dirname(path))).toBe(tmpdir())
-        expect(existsSync(path)).toBe(true)
-        expect(emptyBunfig()).toBe(path)
-      } finally {
-        if (previous === undefined) delete process.env.XDG_CACHE_HOME
-        else process.env.XDG_CACHE_HOME = previous
-        chmodSync(cache, 0o755)
-      }
-    },
-  )
 })
 
 /** A directory holding the files Bun autoloads, each setting or writing a marker. */
@@ -141,7 +75,7 @@ describe('what the flags stop Bun reading from the working directory', () => {
 
   test('with them Bun reads neither', () => {
     const { dir, ran } = hostileDir()
-    expect(run(bunIsolationFlags(), dir)).toBe('[null,null]')
+    expect(run([...SOURCE_RUN_FLAGS], dir)).toBe('[null,null]')
     expect(existsSync(ran)).toBe(false)
   })
 })
@@ -185,7 +119,7 @@ describe('what the flags stop Bun installing for the working directory', () => {
   }
 
   test('without --no-install Bun fetches and runs the package the project registry serves', async () => {
-    const withoutInstall = bunIsolationFlags().filter((flag) => flag !== '--no-install')
+    const withoutInstall = SOURCE_RUN_FLAGS.filter((flag) => flag !== '--no-install')
     const res = await runProbe(withoutInstall)
     expect(res.hits, res.stderr).toContain('/picomatch')
     expect(res.ran).toContain('registry-served picomatch executed')
@@ -193,7 +127,7 @@ describe('what the flags stop Bun installing for the working directory', () => {
   }, 30_000)
 
   test('with the flags Bun asks for nothing and the import fails as under Node', async () => {
-    const res = await runProbe(bunIsolationFlags())
+    const res = await runProbe([...SOURCE_RUN_FLAGS])
     expect(res.hits).toEqual([])
     expect(res.ran).toBe('')
     expect(res.stdout).toBe('false')
@@ -231,8 +165,8 @@ describe('the flags and the tsconfig.json or jsconfig.json of the working direct
 
   test.each(rows)('with the flags Bun reads no %s in %s', (file, at) => {
     const made = project(file, at)
-    const without = bunIsolationFlags().filter((flag) => !flag.startsWith('--tsconfig-override='))
+    const without = SOURCE_RUN_FLAGS.filter((flag) => !flag.startsWith('--tsconfig-override='))
     expect(run(without, made)).toBe('other')
-    expect(run(bunIsolationFlags(), made)).toBe('given')
+    expect(run(SOURCE_RUN_FLAGS, made)).toBe('given')
   })
 })

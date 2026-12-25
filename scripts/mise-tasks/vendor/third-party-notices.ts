@@ -2,7 +2,7 @@
 // Generate THIRD-PARTY-LICENSES.md for the vendored openspec bundle.
 //
 // The compiled cospec binary embeds a `bun build` bundle of the pinned
-// `@fission-ai/openspec` CLI (apps/cli/src/vendor/openspec.bundle.js.tpl), which
+// `@fission-ai/openspec` CLI (apps/cli/src/vendor/openspec.bundle.js), which
 // inlines openspec plus its production dependency closure. `bun --minify` strips
 // the upstream LICENSE files that MIT/ISC require to travel with a redistributed
 // copy, so this script reproduces each bundled package's copyright + permission

@@ -2,9 +2,10 @@
 
 ## Purpose
 
-Make every install of cospec run the one OpenSpec it ships. The compiled binary
-embeds a single-file bundle of the pinned OpenSpec CLI and can extract and run
-it with no node_modules, no bun, and no npm. No project or machine copy is run.
+Make every install of cospec run the one OpenSpec it ships. The pinned OpenSpec
+CLI is code of the compiled executable, which runs it as a second process of
+itself with no node_modules, no bun, and no npm. Only its built-in schema files
+are written to disk. No project or machine copy is run.
 
 ## Requirements
 

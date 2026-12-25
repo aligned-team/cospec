@@ -1,4 +1,4 @@
-// The one place that decides where the wrapped runtime's files go (issue #143). A full disk needs a
+// The one place that decides where the files OpenSpec reads by path go (issue #143). A full disk needs a
 // mount to produce, so `ENOSPC` is injected through the write callback.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -19,6 +19,8 @@ import { dirname, join, resolve } from 'node:path'
 
 import {
   cacheRoot,
+  EXTRACTION_FAILURE_LEAD,
+  extractionPlaces,
   ExtractionRootError,
   withExtractionRoot,
   writeExtracted,
@@ -227,8 +229,9 @@ describe('withExtractionRoot', () => {
     const [cache, private_] = roots as [string, string]
     expect(error).toBeInstanceOf(ExtractionRootError)
     expect(error).toMatchObject({ code: 'ENOSPC', syscall: 'write' })
+    expect((error as Error).message).toStartWith(EXTRACTION_FAILURE_LEAD)
     expect((error as Error).message).toBe(
-      `cannot write the files OpenSpec runs from: the cache directory ${cache} failed ` +
+      `cannot write OpenSpec's built-in schema files: the cache directory ${cache} failed ` +
         `(${enospc(join(cache, 'file')).message}) and so did the temporary directory ${private_} ` +
         `(${enospc(join(private_, 'file')).message}). ` +
         'Set XDG_CACHE_HOME to a directory you can write to.',
@@ -263,5 +266,25 @@ describe('withExtractionRoot', () => {
       throw root === cacheRoot() ? enospc(root) : bug
     }
     expect(thrownBy(() => withExtractionRoot(write))).toBe(bug)
+  })
+})
+
+describe('the places', () => {
+  test('are the cache and the temp dir of the environment, both absolute', () => {
+    expect(extractionPlaces()).toEqual({ cache: cacheRoot(), temp: resolve(temp) })
+  })
+
+  test('given ones are used instead of the environment’s', () => {
+    const places = { cache: join(folder(), 'cache'), temp: folder() }
+    expect(withExtractionRoot((root) => root, undefined, places)).toBe(places.cache)
+    const fallen = withExtractionRoot(
+      (root) => {
+        if (root === places.cache) throw enospc(root)
+        return root
+      },
+      undefined,
+      places,
+    )
+    expect(dirname(fallen)).toBe(places.temp)
   })
 })

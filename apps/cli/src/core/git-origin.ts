@@ -6,7 +6,7 @@
 // 1.17.0. `test/unit/core/git-origin.test.ts` compares each with the dist's own.
 //
 // It spawns git through `node:child_process`, never `Bun.spawn` (the CLI also runs
-// under Node) and never the wrapped binary's readdir-preload path. The probe reads
+// under Node) and never as a wrapped call. The probe reads
 // local git config only. It removes the repository-location variables a git hook
 // exports, so a run inside another repository's hook still reads the target
 // directory's `origin`. `check-commit` reads the hook's own index, so it needs them;
@@ -141,8 +141,8 @@ export interface ProbeShell {
  * the process's own, as the binary passes its own on: `PATH` as given, `HOME`, `OLDPWD`
  * (a shell's `cd` would set it from a directory this process cannot know),
  * `GIT_CONFIG_*` and the rest of git's configuration variables. Nothing from the
- * invocation directory is in it: the runtime loads no `.env` there (`core/bun-isolation.ts`
- * and the compile flags), so the environment is the invoking shell's.
+ * invocation directory is in it: the runtime loads no `.env` there (the compile flags, or a
+ * source run's `--no-env-file`), so the environment is the invoking shell's.
  */
 function probeEnv(shellPwd: string | undefined): NodeJS.ProcessEnv {
   const env = envWithoutGitRepoLocation(process.env)

@@ -3,14 +3,20 @@
 // the same script returns under Node — entries sorted by the bytes of each name
 // — where Bun alone returns the filesystem's own order. The sorting itself is
 // proven on entries handed over unsorted by a stand-in `fs`, so it holds on a
-// filesystem that already lists byte order too.
+// filesystem that already lists byte order too. The real `node:fs` is ordered in
+// child processes only: in this one it is the test runner's.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { READDIR_PRELOAD_SOURCE, readdirPreload } from '../../../src/core/readdir-preload.ts'
+import {
+  type ListingFs,
+  type ListingPromises,
+  orderListings,
+} from '../../../src/core/readdir-preload.ts'
+import { SOURCE_RUN_FLAGS } from '../../fixtures/support.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'cospec-readdir-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -74,34 +80,47 @@ function underNode(): Record<string, string[]> {
   return run([node, CONSUMER, dir])
 }
 
+const PRELOAD_MODULE = Bun.fileURLToPath(
+  import.meta.resolve('../../../src/core/readdir-preload.ts'),
+)
+
+/**
+ * A script that orders its listings as the OpenSpec run does, then imports `target`. With
+ * `early`, it links `node:fs` as an ES module before the ordering runs.
+ */
+function ordered(name: string, target: string, early = ''): string {
+  const script = join(scratch, name)
+  writeFileSync(
+    script,
+    `${early}
+const { orderNodeListings } = await import(${JSON.stringify(PRELOAD_MODULE)})
+await orderNodeListings()
+await import(${JSON.stringify(target)})
+`,
+  )
+  return script
+}
+
 const BY_BYTES = [...CREATION_ORDER, 'zfile.txt'].toSorted((a, b) =>
   Buffer.compare(Buffer.from(a), Buffer.from(b)),
 )
 
-interface StandIn {
-  readdirSync: (...args: unknown[]) => unknown
-  readdir: (...args: unknown[]) => unknown
-  promises: { readdir: (...args: unknown[]) => Promise<unknown> }
+interface StandIn extends ListingFs {
+  promises: ListingPromises
 }
 
 /**
- * Runs the preload source against a stand-in `fs` whose listings are `entries()` — always
- * unsorted — on `platform`, and returns that `fs` as the preload left it.
+ * Runs the ordering on a stand-in `fs` whose listings are `entries()`, always unsorted, on
+ * `platform`, and returns that `fs` as it was left.
  */
 function behindPreload(entries: () => unknown[], platform = 'linux'): StandIn {
-  const promises = { readdir: async (): Promise<unknown> => entries() }
+  const promises: ListingPromises = { readdir: async (): Promise<unknown> => entries() }
   const fs: StandIn = {
     readdirSync: () => entries(),
     readdir: (...args) => (args.at(-1) as (e: null, l: unknown) => void)(null, entries()),
     promises,
   }
-  const load = new Function('require', 'process', READDIR_PRELOAD_SOURCE) as (
-    require: (id: string) => unknown,
-    process: { platform: string },
-  ) => void
-  load((id) => (id === 'node:fs' ? fs : id === 'node:fs/promises' ? promises : undefined), {
-    platform,
-  })
+  orderListings(fs, promises, platform)
   return fs
 }
 
@@ -145,24 +164,30 @@ describe.skipIf(process.platform === 'win32')('the readdir preload lists as Node
   })
 
   test('behind the preload, every form returns exactly what Node returns', () => {
-    expect(run([process.execPath, '--preload', readdirPreload(), CONSUMER, dir])).toEqual(
-      underNode(),
-    )
+    const script = ordered('consume.mjs', CONSUMER)
+    expect(run([process.execPath, ...SOURCE_RUN_FLAGS, script, dir])).toEqual(underNode())
   })
 
   test('a recursive read passes through untouched', () => {
     const script = `const fs = require('node:fs'); console.log(JSON.stringify({ r: fs.readdirSync(process.argv[2], { recursive: true }) }))`
     const recursive = join(scratch, 'recursive.cjs')
     writeFileSync(recursive, script)
-    expect(run([process.execPath, '--preload', readdirPreload(), recursive, dir])).toEqual(
+    const behind = ordered('recurse.mjs', recursive)
+    expect(run([process.execPath, ...SOURCE_RUN_FLAGS, behind, dir])).toEqual(
       run([process.execPath, recursive, dir]),
     )
   })
 
-  test('readdirPreload writes the source, content-addressed and stable', () => {
-    const path = readdirPreload()
-    expect(path).toMatch(/readdir-preload-[0-9a-f]{16}\.cjs$/)
-    expect(readFileSync(path, 'utf8')).toBe(READDIR_PRELOAD_SOURCE)
-    expect(readdirPreload()).toBe(path)
+  test('a node:fs loaded too early is reported', () => {
+    const script = ordered('early.mjs', CONSUMER, "import * as early from 'node:fs'\nvoid early")
+    const proc = Bun.spawnSync([process.execPath, ...SOURCE_RUN_FLAGS, script, dir], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect(proc.stderr.toString()).toContain(
+      'node:fs was loaded before its directory listings were ordered',
+    )
+    expect(proc.stdout.toString()).toBe('')
+    expect(proc.exitCode).not.toBe(0)
   })
 })

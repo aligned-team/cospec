@@ -1,6 +1,7 @@
 // Finds the module lookups a bundle leaves for run time. A lookup left for run time resolves
 // against the place the program runs in. `openspec-bundle.ts` fails on one in the OpenSpec bundle,
-// and `apps/cli/test/unit/bundled-modules.test.ts` on one in either bundle.
+// and `apps/cli/test/unit/bundled-modules.test.ts` on one in that bundle or in the executable's,
+// which holds it.
 //
 // The scan reads syntax, so no string or comment can be taken for a lookup, and it reads an
 // unminified bundle, where Bun's name for a builtin's `require` is its own. It refuses every use
@@ -112,14 +113,22 @@ export function runtimeLookups(source: string): string[] {
     ),
   ]
   // `var __require = import.meta.require`, Bun's own: the one place `import.meta.require` may stand.
+  // In a module Bun loads on demand it is `var __require;` and then an assignment.
   const loaders = new Set(['require'])
   const definitions = new Set<AnyNode>()
   for (const { node } of all) {
-    if (node.type !== 'VariableDeclarator' || node.id.type !== 'Identifier') continue
-    if (!node.init || !isImportMetaRequire(node.init as AnyNode)) continue
-    if (!BUN_REQUIRE.test(node.id.name)) continue
-    loaders.add(node.id.name)
-    definitions.add(node.id).add(node.init as AnyNode)
+    const [name, value] =
+      node.type === 'VariableDeclarator'
+        ? [node.id, node.init]
+        : node.type === 'AssignmentExpression' && node.operator === '='
+          ? [node.left, node.right]
+          : []
+    if (name?.type !== 'Identifier' || !BUN_REQUIRE.test(name.name)) continue
+    if (!value) definitions.add(name)
+    else if (isImportMetaRequire(value as AnyNode)) {
+      loaders.add(name.name)
+      definitions.add(name).add(value as AnyNode)
+    }
   }
 
   const looksUp = (visit: Visit): boolean => {

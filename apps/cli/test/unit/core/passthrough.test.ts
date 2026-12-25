@@ -166,7 +166,7 @@ function withStubbedSpawn<T>(
   let capturedCwd: string | undefined
   // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
   Bun.spawn = (cmd: string[], opts: { cwd?: string }) => {
-    // cmd is [execPath, ...preloads, openspecBinPath, '--no-color', ...args].
+    // cmd is [execPath, ...the source entry, '__openspec', '--no-color', ...args].
     const args = fromBinPath(cmd).slice(1)
     captured = args.slice(1) // drop the forced leading --no-color
     capturedCwd = opts.cwd

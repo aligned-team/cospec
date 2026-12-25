@@ -10,20 +10,20 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
 import {
   buildWrappedSpawnEnv,
   COLOR_FORCING_ENV_KEYS,
   PINNED_OPENSPEC_VERSION,
   WRAPPED_ENV,
 } from '../../src/core/openspec.ts'
-import { readdirPreload } from '../../src/core/readdir-preload.ts'
 import {
   cleanupAll,
   mkTempRepo,
   openspec,
   openspecBinPath,
   openspecRaw,
+  ORDERED_LISTINGS_PRELOAD,
+  SOURCE_RUN_FLAGS,
   withSuiteZone,
 } from '../fixtures/support.ts'
 import { oracle, oracleEnv, oracleSpawn } from './support/upstream-oracle.ts'
@@ -48,15 +48,15 @@ function forceColorInParent(): void {
 }
 
 describe('the oracle spawns the pinned binary as cospec does', () => {
-  test('under the running executable (Bun) behind the readdir preload, on the package bin, with argv untouched', () => {
+  test('under the running executable (Bun) with ordered listings, on the package bin, with argv untouched', () => {
     const root = mkTempRepo()
     const argv = ['--store-path', '/x', 'list', '--json']
     const spawn = oracleSpawn(argv, root)
     expect(spawn.cmd).toEqual([
       process.execPath,
       '--preload',
-      readdirPreload(),
-      ...bunIsolationFlags(),
+      ORDERED_LISTINGS_PRELOAD,
+      ...SOURCE_RUN_FLAGS,
       openspecBinPath(),
       ...argv,
     ])
@@ -78,8 +78,8 @@ describe('the oracle spawns the pinned binary as cospec does', () => {
     const root = mkTempRepo()
     const bun = oracleSpawn(['list'], root)
     const node = oracleSpawn(['list'], root, { runtime: 'node' })
-    expect(bun.cmd.slice(1, 3)).toEqual(['--preload', readdirPreload()])
-    expect(node.cmd).toEqual([Bun.which('node')!, ...bun.cmd.slice(3 + bunIsolationFlags().length)])
+    expect(bun.cmd.slice(1, 3)).toEqual(['--preload', ORDERED_LISTINGS_PRELOAD])
+    expect(node.cmd).toEqual([Bun.which('node')!, ...bun.cmd.slice(3 + SOURCE_RUN_FLAGS.length)])
     expect(node.env).toEqual(bun.env)
     expect(node.cwd).toBe(bun.cwd)
   })

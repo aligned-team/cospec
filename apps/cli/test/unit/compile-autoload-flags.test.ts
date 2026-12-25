@@ -6,7 +6,9 @@
 // --tsconfig-override=<an empty tsconfig>`. These are static scans over the build and release
 // scripts, the workflows, every way of running cospec from source and every spawn of Bun in the
 // tests, scripts and harnesses, so a new platform target or a new spawn cannot drop the flags
-// unnoticed. The behaviour the flags buy is proved by
+// unnoticed. Every compile also passes `--splitting`: it keeps OpenSpec's code out of the file
+// every command loads, and the order of OpenSpec's directory listings depends on it. The
+// behaviour the four flags buy is proved by
 // `test/contract/no-cwd-autoload.test.ts` and `test/integration/pack-standalone.test.ts`.
 
 import { describe, expect, test } from 'bun:test'
@@ -28,11 +30,13 @@ import { BUN_VALUE_FLAGS, THREE_FLAG_DIR, UNISOLATED_BUN_ENV } from '../fixtures
 const ROOT = resolve(import.meta.dir, '../../../..')
 const SELF = 'apps/cli/test/unit/compile-autoload-flags.test.ts'
 
+/** What every compile of cospec passes. */
 const COMPILE_FLAGS = [
   '--no-compile-autoload-dotenv',
   '--no-compile-autoload-bunfig',
   '--no-compile-autoload-tsconfig',
   '--no-compile-autoload-package-json',
+  '--splitting',
 ] as const
 
 /** A full-line comment in shell, YAML, TOML or TypeScript: prose may name `--compile`. */
@@ -183,7 +187,7 @@ describe('the scan itself', () => {
   })
 })
 
-describe('every compile invocation carries the four autoload flags', () => {
+describe('every compile invocation carries the autoload flags and --splitting', () => {
   const files = sourceFiles(COMPILE_SOURCES)
 
   test('the scan reaches the invocations that exist', () => {
@@ -191,6 +195,7 @@ describe('every compile invocation carries the four autoload flags', () => {
       files.map((file) => [file, compileInvocations(file, read(file)).length] as const),
     )
     for (const file of [
+      '.github/workflows/ci.yml',
       '.github/workflows/release.yml',
       'apps/cli/mise.toml',
       'apps/cli/test/fixtures/compiled-binary.ts',
@@ -526,7 +531,6 @@ function namesFile(text: string, flag: '--config' | '--tsconfig-override', file:
 function carriesFlags(text: string, file: string): boolean {
   return (
     text.includes('SOURCE_RUN_FLAGS') ||
-    text.includes('bunIsolationFlags(') ||
     (text.includes('--no-env-file') &&
       text.includes('--no-install') &&
       namesFile(text, '--config', EMPTY_BUNFIG) &&
@@ -549,7 +553,7 @@ function flagsBeforeScript(
     const element = rest[i]!
     if (element.startsWith('...')) {
       const name = element.slice(3).trim()
-      if (name !== 'SOURCE_RUN_FLAGS' && !name.startsWith('bunIsolationFlags(')) {
+      if (name !== 'SOURCE_RUN_FLAGS') {
         if (!flaggedArray(name)) break
       }
       own.push('SOURCE_RUN_FLAGS')
@@ -864,7 +868,7 @@ const guardTestRows = (heads: Readonly<Record<string, number>>): BunSpawnRow[] =
 
 /**
  * Every spawn of Bun the repository makes without the isolation flags. A source run of the entry is
- * never a row: it carries them (`entryArgv`, `SOURCE_RUN_FLAGS`, `bunIsolationFlags()`). A row is
+ * never a row: it carries them (`entryArgv`, `SOURCE_RUN_FLAGS`). A row is
  * a run of something else, or a run that leaves them out on purpose, and says which. Its count
  * per file is exact, so a second spawn with the same head fails until the row says so.
  */
@@ -880,8 +884,8 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     'bun ...rest': 1,
     'bun run src/index.ts': 1,
     'bun openspecBinPath() --version': 1,
-    'bun embedded --version': 1,
-    'bun --preload readdirPreload()': 1,
+    'bun ...cmd.slice(1 + SOURCE_RUN_': 1,
+    'bun --preload ORDERED_LISTINGS_PRELOAD': 1,
     'bun CLI_ENTRY_PATH ...SOURCE_RUN_FLAGS': 1,
     'bun --version': 1,
     'bun build --no-bundle': 1,
@@ -890,24 +894,9 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
     'bun ${CLI_ENTRY_PATH}': 1,
   }),
   {
-    files: {
-      'apps/cli/test/contract/handover-prevalidation.test.ts': 1,
-      'apps/cli/test/unit/core/handover-preload.test.ts': 1,
-      'apps/cli/test/unit/json-envelope.test.ts': 1,
-    },
-    head: 'bun --preload preload',
-    reason:
-      'a probe script the test writes, run behind the one preload it observes: not cospec’s entry',
-  },
-  {
-    files: { 'apps/cli/test/unit/core/readdir-preload.test.ts': 2 },
-    head: 'bun --preload readdirPreload()',
-    reason: 'a consumer script run behind the readdir preload it observes: not cospec’s entry',
-  },
-  {
     files: { 'apps/cli/test/unit/core/readdir-preload.test.ts': 1 },
     head: 'bun recursive dir',
-    reason: 'the same consumer script without the preload, as the control: not cospec’s entry',
+    reason: 'a consumer script run without the ordering, as the control: not cospec’s entry',
   },
   {
     files: { 'apps/cli/test/unit/read-site-inventory.test.ts': 1 },
@@ -916,23 +905,19 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
       'the module name `bun` as a key of the scan’s read-module map, not a program: nothing is spawned',
   },
   {
-    files: { 'apps/cli/test/unit/json-envelope.test.ts': 1 },
-    head: 'bun script',
-    reason: 'a probe script the test writes, run without any preload: not cospec’s entry',
-  },
-  {
     files: { 'apps/cli/test/unit/core/openspec.test.ts': 1 },
-    head: 'bun --preload readdirPreload()',
-    reason: 'an argv the test compares with `wrappedBunArgv`’s head; nothing is spawned',
+    head: 'bun OPENSPEC_ENTRY list',
+    reason:
+      'the argv a compiled cospec spawns, compared with `openspecSpawn`’s; nothing is spawned',
   },
   {
-    files: { 'apps/cli/test/unit/core/bun-isolation.test.ts': 1 },
+    files: { 'apps/cli/test/unit/source-run-flags.test.ts': 1 },
     head: 'bun ...argv',
     reason:
       'the flags under test arrive as `argv`: the test runs a probe script once without them, to prove they matter',
   },
   {
-    files: { 'apps/cli/test/unit/core/bun-isolation.test.ts': 2 },
+    files: { 'apps/cli/test/unit/source-run-flags.test.ts': 2 },
     head: 'bun ...flags',
     reason: 'the flags under test arrive as `flags`; the script run is a probe, not the entry',
   },
@@ -965,7 +950,7 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
   {
     files: { 'apps/cli/test/fixtures/compiled-binary.ts': 1 },
     head: 'bun build --compile',
-    reason: 'a compile, which carries the four `--no-compile-autoload-*` flags (scanned above)',
+    reason: 'a compile, which carries the autoload flags and `--splitting` (scanned above)',
   },
   {
     files: {
@@ -1155,12 +1140,9 @@ describe('every spawn of Bun carries the runtime flags or is classified', () => 
       mkdirSync(join(copy, 'apps/cli/test/unit/core'), { recursive: true })
       writeFileSync(join(copy, file), read(file))
       expect(unclassifiedSpawns(copy)).toEqual([])
-      writeFileSync(
-        join(copy, file),
-        `${read(file)}\nBun.spawnSync(['bun', '--preload', readdirPreload(), CLI_ENTRY_PATH])\n`,
-      )
+      writeFileSync(join(copy, file), `${read(file)}\nBun.spawnSync(['bun', recursive, dir])\n`)
       expect(unclassifiedSpawns(copy).map((site) => site.slice(site.indexOf(' ') + 1))).toEqual([
-        'bun --preload readdirPreload()',
+        'bun recursive dir',
       ])
     } finally {
       rmSync(copy, { recursive: true, force: true })
@@ -1238,7 +1220,7 @@ const PLANTED = [
   "const ok2 = ['bun', ...SOURCE_RUN_FLAGS, entry]",
   "const ok3 = [process.execPath, '--no-env-file', `--config=${root}/bunfig.empty.toml`, '--no-install', `--tsconfig-override=${root}/tsconfig.empty.json`, entry]",
   "const ok7 = ['bun', '--no-env-file', `--config=${join(root, 'bunfig.empty.toml')}`, '--no-install', `--tsconfig-override=${join(root, 'tsconfig.empty.json')}`, entry]",
-  "const ok4 = [process.execPath, '--preload', p, ...bunIsolationFlags(), entry]",
+  "const ok4 = [process.execPath, '--preload', p, ...SOURCE_RUN_FLAGS, entry]",
   "const okBase = ['bun', ...SOURCE_RUN_FLAGS]",
   'const ok5 = [...okBase, entry]',
   'execSync(`bun --no-env-file --config=${root}/bunfig.empty.toml --no-install --tsconfig-override=${root}/tsconfig.empty.json ${entry}`)',

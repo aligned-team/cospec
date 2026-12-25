@@ -32,9 +32,8 @@ import '../../src/commands/validate.ts'
 
 afterAll(cleanupAll)
 
-const PROBE = `import { appendFileSync } from 'node:fs'
-
-appendFileSync(
+const PROBE = `// \`require\`, never a static import: see \`fixtures/wrapped-preload.ts\`.
+require('node:fs').appendFileSync(
   process.env.COSPEC_TEST_PTY_LOG,
   JSON.stringify({
     argv: process.argv.slice(1),
@@ -124,10 +123,11 @@ describe('4.5: validate --all on a zero-column pty', () => {
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as Probe)
-      const mine = probes.find((p) => p.argv[0] === CLI_ENTRY)
+      const openspecRun = (p: Probe): boolean => p.argv.includes('__openspec')
+      const mine = probes.find((p) => p.argv[0] === CLI_ENTRY && !openspecRun(p))
       expect(mine).toMatchObject({ isTTY: true, columns: 0 })
       // Every wrapped binary call ran with redraws off.
-      const wrapped = probes.filter((p) => p.argv.some((a) => a.endsWith('openspec.js')))
+      const wrapped = probes.filter(openspecRun)
       expect(wrapped.length).toBeGreaterThan(0)
       for (const call of wrapped) expect(call.interactive).toBe('0')
 

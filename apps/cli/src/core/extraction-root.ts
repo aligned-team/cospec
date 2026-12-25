@@ -1,6 +1,5 @@
-// Where cospec writes the files the wrapped runtime reads: the embedded OpenSpec's
-// bundle and built-in schemas (`openspec-embedded.ts`), the preloads and the empty
-// bunfig and tsconfig (`preload-file.ts`). They go to cospec's cache. When the file system refuses them
+// Where cospec writes the files OpenSpec reads by path: its built-in schemas
+// (`openspec-embedded.ts`). They go to cospec's cache. When the file system refuses them
 // there, they go to a directory of this process's own under the temp dir. A new
 // file of this kind takes its directory from `withExtractionRoot` and is written
 // with `writeExtracted`, so it has the same fallback and the same check.
@@ -21,9 +20,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { errnoMessage } from './errno.ts'
 
 /**
- * cospec's cache (`${XDG_CACHE_HOME:-~/.cache}/cospec`), always absolute: Bun reads
- * a relative `--preload` as a package name, and a wrapped call may run in another
- * directory.
+ * cospec's cache (`${XDG_CACHE_HOME:-~/.cache}/cospec`), always absolute: the
+ * OpenSpec run that writes there may have another working directory.
  */
 export function cacheRoot(): string {
   const xdg = process.env.XDG_CACHE_HOME
@@ -71,6 +69,12 @@ export function writeExtracted(
 }
 
 /**
+ * How `ExtractionRootError`'s message starts. The OpenSpec run prints it, and
+ * `core/openspec.ts` knows the failure by it.
+ */
+export const EXTRACTION_FAILURE_LEAD = "cannot write OpenSpec's built-in schema files: "
+
+/**
  * Neither the cache nor the temp dir can hold the files. It carries the temp dir's
  * `code` and `syscall`, so a command that answers an errno failure under `--json`
  * answers this one too.
@@ -81,7 +85,7 @@ export class ExtractionRootError extends Error {
 
   constructor(cache: { path: string; reason: string }, temp: { path: string; error: unknown }) {
     super(
-      `cannot write the files OpenSpec runs from: the cache directory ${cache.path} failed ` +
+      `${EXTRACTION_FAILURE_LEAD}the cache directory ${cache.path} failed ` +
         `(${cache.reason}) and so did the temporary directory ${temp.path} ` +
         `(${errnoMessage(temp.error)}). Set XDG_CACHE_HOME to a directory you can write to.`,
       { cause: temp.error },
@@ -113,6 +117,17 @@ function privateRoot(temp: string): string {
   return dir
 }
 
+/** The two places a file may be written, both absolute. */
+export interface ExtractionPlaces {
+  cache: string
+  temp: string
+}
+
+export const extractionPlaces = (): ExtractionPlaces => ({
+  cache: cacheRoot(),
+  temp: resolve(tmpdir()),
+})
+
 /**
  * `write` run against cospec's cache, or against `privateRoot` when the file system
  * refuses the cache for any reason. Everything one `write` lays out ends up under
@@ -124,8 +139,8 @@ function privateRoot(temp: string): string {
 export function withExtractionRoot<T>(
   write: (root: string) => T,
   lastResort?: (cache: string) => T,
+  { cache, temp }: ExtractionPlaces = extractionPlaces(),
 ): T {
-  const cache = cacheRoot()
   let reason: string
   try {
     return write(cache)
@@ -134,7 +149,6 @@ export function withExtractionRoot<T>(
     if (message === undefined) throw error
     reason = message
   }
-  const temp = resolve(tmpdir())
   try {
     return write(privateRoot(temp))
   } catch (error) {

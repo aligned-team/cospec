@@ -118,7 +118,7 @@ export type FsReads = { readonly reads: readonly string[] } | { readonly none: s
 export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/fixtures/compiled-binary.ts': { none: 'the working directory of the compile' },
   'test/unit/bundled-modules.test.ts': {
-    reads: ['apps/cli/src/vendor/openspec.bundle.js.tpl', 'apps/cli/THIRD-PARTY-LICENSES.md'],
+    reads: ['apps/cli/src/vendor/openspec.bundle.js', 'apps/cli/THIRD-PARTY-LICENSES.md'],
   },
   'test/contract/archive-no-validate.test.ts': {
     reads: ['apps/cli/test/contract/parity-pending.yaml'],
@@ -141,7 +141,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/contract/reachability.test.ts': {
     reads: ['apps/cli/src/canon/parity/**', 'apps/cli/test/contract/parity-pending.yaml'],
   },
-  'test/contract/readdir-order.test.ts': { reads: ['apps/cli/src/vendor/openspec.bundle.js.tpl'] },
+  'test/contract/readdir-order.test.ts': { reads: ['apps/cli/src/vendor/openspec.bundle.js'] },
   // It writes the supplement under COSPEC_FIXTURE_WRITE=1 and imports it, so it reaches it too.
   'test/contract/released-output-coverage.test.ts': {
     reads: ['apps/cli/src/harness/released-fingerprints-pinned.ts'],
@@ -172,9 +172,9 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
       'apps/cli/test/fixtures/released-corpus/**',
     ],
   },
-  'test/fixtures/support.ts': {
-    none: 'the CLI entry it spawns (the spawn guard checks those), and the fixture tree a caller names (`fixtureUses`)',
-  },
+  // Also the CLI entry it spawns (the spawn guard checks those) and the fixture tree a caller
+  // names (`fixtureUses`).
+  'test/fixtures/support.ts': { reads: ['apps/cli/test/fixtures/ordered-listings-preload.ts'] },
   'test/fixtures/test-scope.ts': { none: 'the selector itself' },
   // `scripts/generate-self update --check` over this repository: what it manages, and the root
   // config files whose legacy OpenSpec block it looks for.

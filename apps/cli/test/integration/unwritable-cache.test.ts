@@ -1,6 +1,6 @@
-// The compiled binary with a cache it cannot use (issue #143). Only a compiled binary extracts the
-// embedded OpenSpec: a source run uses the installed package and never writes the bundle. So these
-// rows run the compiled binary on projects with no OpenSpec install of their own.
+// The compiled binary with a cache it cannot use (issue #143). The built-in schema files are what
+// a wrapped call writes there, so the rows run commands that ask for them beside commands that ask
+// for none, on projects with no OpenSpec install of their own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -166,6 +166,7 @@ describe('an unusable cache, a usable temp dir', () => {
       for (const args of [
         ['list', '--json'],
         ['config', 'path'],
+        ['schemas'],
         ['instructions', 'proposal', '--change', 'x'],
         ['status', '--change', 'x', '--json'],
       ])
@@ -181,28 +182,31 @@ describe('an unusable cache, a usable temp dir', () => {
   ])('a file at %s', async (_, file) => {
     const box = machine()
     writeFiles(box.root, { [file]: '' })
-    await expectAsGood(['config', 'path'], box.good, box.env(box.cache))
+    await expectAsGood(['schemas'], box.good, box.env(box.cache))
     expect(readdirSync(box.tmp)).toEqual([])
   })
 
-  test.skipIf(!CAN_LOCK)('a version folder with a read-only bin/ and no bundle', async () => {
-    const box = machine()
-    const warm = await run(['config', 'path'], box.env(box.cache))
-    expect(warm.exitCode, warm.stderr).toBe(0)
-    const root = join(box.cache, 'cospec')
-    const version = readdirSync(root).find((name) => name.startsWith('openspec-'))!
-    const bin = join(root, version, 'cli', 'vendor', 'bin')
-    rmSync(join(bin, 'openspec.js'))
-    await readOnly(bin, async () => {
-      await expectAsGood(['config', 'path'], box.good, box.env(box.cache))
-      expect(readdirSync(bin)).toEqual([])
-      // The staged copy that could not be renamed into `bin/` is gone too.
-      expect(readdirSync(join(root, version)).toSorted()).toEqual(['cli', 'schemas'])
-      expect(readdirSync(box.tmp)).toEqual([])
-    })
-  })
+  test.skipIf(!CAN_LOCK)(
+    'a version folder with a read-only schema folder and a missing file',
+    async () => {
+      const box = machine()
+      const warm = await run(['schemas'], box.env(box.cache))
+      expect(warm.exitCode, warm.stderr).toBe(0)
+      const root = join(box.cache, 'cospec')
+      const version = readdirSync(root).find((name) => name.startsWith('openspec-'))!
+      const schema = join(root, version, 'schemas', 'spec-driven')
+      rmSync(join(schema, 'schema.yaml'))
+      await readOnly(schema, async () => {
+        await expectAsGood(['schemas'], box.good, box.env(box.cache))
+        expect(readdirSync(schema)).toEqual(['templates'])
+        // The staged copy that could not be renamed into the folder is gone too.
+        expect(readdirSync(join(root, version))).toEqual(['schemas'])
+        expect(readdirSync(box.tmp)).toEqual([])
+      })
+    },
+  )
 
-  // The built-in schema files go to the private folder with the bundle.
+  // The built-in schema files go to the private folder.
   test.skipIf(!CAN_LOCK)('a read-only cache: instructions on a spec-driven change', async () => {
     const box = machine()
     const cwd = specDrivenProject()
@@ -229,7 +233,7 @@ describe('an unusable cache, a usable temp dir', () => {
     const want = await run(args, box.good, reference)
     expect(want.exitCode, want.stderr).toBe(0)
     mkdirSync(box.cache)
-    if (warm) expect((await run(['config', 'path'], box.env(box.cache))).exitCode).toBe(0)
+    if (warm) expect((await run(['schemas'], box.env(box.cache))).exitCode).toBe(0)
     await (warm ? readOnlyFiles : readOnly)(box.cache, async () => {
       const before = hashTree(box.cache)
       const got = await run(args, box.env(box.cache), cwd)
@@ -252,6 +256,7 @@ describe('an unusable cache, a usable temp dir', () => {
     const box = machine()
     const commands = [
       ['config', 'path'],
+      ['schemas'],
       ['list', '--json'],
       ['instructions', 'proposal', '--change', 'x'],
     ]
@@ -274,8 +279,9 @@ describe('an unusable cache, a usable temp dir', () => {
     const cwd = mkTempRepo()
     cpSync(project, cwd, { recursive: true })
     const relative = box.env('relcache')
-    await expectAsGood(['config', 'path'], box.good, relative, { cwd })
+    await expectAsGood(['schemas'], box.good, relative, { cwd })
     expect(existsSync(join(cwd, 'relcache', 'cospec'))).toBe(true)
+    await expectAsGood(['schemas', '--cwd', project], box.good, relative, { cwd })
     await expectAsGood(['context', '--cwd', project], box.good, relative, { cwd })
     expect(readdirSync(box.tmp)).toEqual([])
   })
@@ -298,10 +304,22 @@ describe('an unusable cache, a usable temp dir', () => {
 describe('neither the cache nor the temp dir is usable', () => {
   test('one line names both, and a --json command carries it as its message', async () => {
     const { env, cache, temp } = nowhere(machine())
-    const message = expectBothNamed(await run(['config', 'path'], env), cache, temp)
-    expect(statusOf(await run(['status', '--change', 'x', '--json'], env))).toMatchObject([
+    const cwd = specDrivenProject()
+    const message = expectBothNamed(await run(['schemas'], env), cache, temp)
+    expect(statusOf(await run(['status', '--change', 'demo', '--json'], env, cwd))).toMatchObject([
       { severity: 'error', code: 'change_error', message },
     ])
+  })
+
+  // These ask for no built-in schema, so they have no file to write.
+  test.each([
+    ['config path', ['config', 'path']],
+    ['workset list', ['workset', 'list']],
+    ['store list', ['store', 'list']],
+    ['context', ['context']],
+  ])('%s needs neither place', async (_, args) => {
+    const box = machine()
+    await expectAsGood(args, box.good, nowhere(box).env)
   })
 
   // A guard: cospec reads typed changes itself, so it has no file to write.
@@ -326,7 +344,7 @@ describe('neither the cache nor the temp dir is usable', () => {
     rmSync(join(cwd, 'openspec/changes/x/proposal.md'))
     const { env, cache, temp } = nowhere(machine())
     const message = expectBothNamed(await run(args, env, cwd), cache, temp)
-    expect(message).toStartWith('cannot write the files OpenSpec runs from:')
+    expect(message).toStartWith("cannot write OpenSpec's built-in schema files:")
   })
 
   test('validate --all reports its own failure, never one against a change', async () => {

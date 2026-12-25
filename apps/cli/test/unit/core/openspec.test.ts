@@ -1,32 +1,41 @@
-import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 
-import { bunIsolationFlags } from '../../../src/core/bun-isolation.ts'
-import { extractEmbeddedOpenspec } from '../../../src/core/openspec-embedded.ts'
+import { cacheRoot, ExtractionRootError } from '../../../src/core/extraction-root.ts'
+import {
+  OPENSPEC_CALL_ENV,
+  OPENSPEC_ENTRY,
+  TRANSPILER_CACHE_ENV,
+} from '../../../src/core/openspec-child.ts'
 import {
   buildWrappedSpawnEnv,
   COLOR_FORCING_ENV_KEYS,
   enforceExpectation,
   localRoot,
+  makeWrappedScratchDir,
   openspecApplyInstructions,
-  openspecArgv,
   openspecArtifactInstructions,
   OpenspecCallError,
+  openspecHandover,
   openspecList,
   type OpenspecResult,
+  openspecSpawn,
   openspecStatus,
   PINNED_OPENSPEC_VERSION,
   runOpenspec,
+  spawnOpenspec,
   threadedArgv,
   WITHHELD_BUN_ENV_KEYS,
   withoutWithheldBunEnv,
   WRAPPED_ENV,
-  wrappedBunArgv,
   wrappedCallLabel,
 } from '../../../src/core/openspec.ts'
-import { readdirPreload } from '../../../src/core/readdir-preload.ts'
+import { CLI_ENTRY, SOURCE_RUN_FLAGS } from '../../fixtures/support.ts'
+
+// The wrapped calls run the whole source entry: cli.ts's registry keeps this file selected.
+import '../../../src/cli.ts'
 
 function result(partial: Partial<OpenspecResult>): OpenspecResult {
   return { stdout: '', stderr: '', exitCode: 0, ...partial }
@@ -36,7 +45,6 @@ describe('WRAPPED_ENV — the env every wrapped spawn forces', () => {
   test('silences openspec first-run stdout/stderr notices and its update check', () => {
     // Deterministic, parseable output.
     expect(WRAPPED_ENV.NO_COLOR).toBe('1')
-    expect(WRAPPED_ENV.BUN_BE_BUN).toBe('1')
     // The telemetry notice goes to STDOUT and would corrupt every --json read;
     // the same key is what openspec's own update check reads to stay offline.
     expect(WRAPPED_ENV.OPENSPEC_TELEMETRY).toBe('0')
@@ -48,10 +56,9 @@ describe('WRAPPED_ENV — the env every wrapped spawn forces', () => {
   // The opt-out switches (core/opt-out.ts) are read by cospec, never forced on the binary: it is
   // never asked to check for an update, and its rc edit is only reached through `cospec`, which
   // does its own. The set is exactly what it was before the switches took two prefixes.
-  test('is exactly the four keys it set before, and no opt-out switch beyond NO_COMPLETIONS', () => {
+  test('is exactly three keys, and no opt-out switch beyond NO_COMPLETIONS', () => {
     expect(WRAPPED_ENV).toEqual({
       NO_COLOR: '1',
-      BUN_BE_BUN: '1',
       OPENSPEC_TELEMETRY: '0',
       OPENSPEC_NO_COMPLETIONS: '1',
     })
@@ -77,7 +84,6 @@ describe('buildWrappedSpawnEnv — strips color-forcing env before applying WRAP
   test('still forces WRAPPED_ENV and leaves unrelated keys untouched', () => {
     const built = buildWrappedSpawnEnv({ FORCE_COLOR: '1', SOME_OTHER_VAR: 'kept' })
     expect(built.NO_COLOR).toBe('1')
-    expect(built.BUN_BE_BUN).toBe('1')
     expect(built.OPENSPEC_TELEMETRY).toBe('0')
     expect(built.OPENSPEC_NO_COMPLETIONS).toBe('1')
     expect(built.SOME_OTHER_VAR).toBe('kept')
@@ -248,40 +254,161 @@ describe('threading flags onto a wrapped call', () => {
   })
 })
 
-describe('openspecArgv — the one place the embedded OpenSpec is started from', () => {
-  // The wrapped call runs in the project's directory under the executable's Bun, which reads
-  // `.env` files and `bunfig.toml` there unless `--no-env-file` and `--config` say otherwise; the
-  // readdir preload stays the first `--preload`, whatever else the argv carries.
-  const bundle = (): string => extractEmbeddedOpenspec(PINNED_OPENSPEC_VERSION)
+describe('openspecSpawn: the one place the OpenSpec entry is started from', () => {
+  const places = () => ({ cache: cacheRoot(), temp: resolve(tmpdir()) })
 
-  test('names the extracted bundle, the runtime flags between the preload and it', () => {
-    expect(openspecArgv(['config', 'edit'])).toEqual([
+  /** The call a spawn's environment carries. */
+  const call = (env: Record<string, string | undefined>): unknown =>
+    JSON.parse(env[OPENSPEC_CALL_ENV]!)
+
+  test('from source: the entry under the four flags, then the hidden word', () => {
+    const { cmd, env } = openspecSpawn(['config', 'edit'], { HOME: '/home/x' })
+    expect(cmd).toEqual([
       process.execPath,
-      '--preload',
-      readdirPreload(),
-      ...bunIsolationFlags(),
-      bundle(),
+      ...SOURCE_RUN_FLAGS,
+      CLI_ENTRY,
+      OPENSPEC_ENTRY,
       'config',
       'edit',
     ])
+    expect(env).toEqual({
+      HOME: '/home/x',
+      [TRANSPILER_CACHE_ENV]: '0',
+      [OPENSPEC_CALL_ENV]: env[OPENSPEC_CALL_ENV],
+    })
+    expect(call(env)).toEqual({
+      parent: process.pid,
+      prompts: false,
+      places: places(),
+      transpilerCache: null,
+    })
   })
 
-  test('a piped wrapped call is that argv with --no-color ahead of its arguments', () => {
-    expect(wrappedBunArgv(['list', '--json'])).toEqual(
-      openspecArgv(['--no-color', 'list', '--json']),
-    )
+  test('from source: the call carries the transpiler cache variable it turns off', () => {
+    const { env } = openspecSpawn([], { [TRANSPILER_CACHE_ENV]: '/bun-cache' })
+    expect(env[TRANSPILER_CACHE_ENV]).toBe('0')
+    expect(call(env)).toMatchObject({ transpilerCache: '/bun-cache' })
   })
 
-  test('keeps the readdir preload first and a second preload next, the flags after both', () => {
-    const argv = wrappedBunArgv(['config', 'reset'], '/p/handover.mjs')
-    expect(argv.slice(0, 5)).toEqual([
-      process.execPath,
-      '--preload',
-      readdirPreload(),
-      '--preload',
-      '/p/handover.mjs',
-    ])
-    expect(argv.slice(5, 5 + bunIsolationFlags().length)).toEqual(bunIsolationFlags())
-    expect(argv[5 + bunIsolationFlags().length]).toBe(bundle())
+  test('compiled: the executable is the entry and takes no runtime flag', () => {
+    const { cmd, env } = openspecSpawn(['list'], {}, { standalone: true, prompts: true })
+    expect(cmd).toEqual([process.execPath, OPENSPEC_ENTRY, 'list'])
+    expect(env).not.toHaveProperty(TRANSPILER_CACHE_ENV)
+    expect(call(env)).toEqual({ parent: process.pid, prompts: true, places: places() })
+  })
+
+  test('withholds BUN_OPTIONS and BUN_INSPECT_PRELOAD, and replaces a leftover marker', () => {
+    const { env } = openspecSpawn([], {
+      BUN_OPTIONS: './other.js',
+      BUN_INSPECT_PRELOAD: './other.js',
+      [OPENSPEC_CALL_ENV]: 'leftover',
+    })
+    for (const key of WITHHELD_BUN_ENV_KEYS) expect(env).not.toHaveProperty(key)
+    expect(call(env)).toMatchObject({ parent: process.pid })
+  })
+
+  test('resolves a relative cache against this directory, for a run that has another', () => {
+    const previous = process.env.XDG_CACHE_HOME
+    process.env.XDG_CACHE_HOME = 'relcache'
+    try {
+      const { places: sent } = call(openspecSpawn([], {}).env) as {
+        places: { cache: string; temp: string }
+      }
+      expect(sent.cache).toBe(resolve('relcache', 'cospec'))
+      expect(isAbsolute(sent.temp)).toBe(true)
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CACHE_HOME
+      else process.env.XDG_CACHE_HOME = previous
+    }
+  })
+
+  test('openspecHandover: the invoking environment, telemetry and the tip off, prompts on', () => {
+    const { cmd, env } = openspecHandover(['config', 'edit'], { PWD: '/elsewhere' })
+    expect(cmd.slice(cmd.indexOf(OPENSPEC_ENTRY))).toEqual([OPENSPEC_ENTRY, 'config', 'edit'])
+    expect(env).toEqual({
+      ...withoutWithheldBunEnv(process.env),
+      PWD: '/elsewhere',
+      OPENSPEC_TELEMETRY: '0',
+      OPENSPEC_NO_COMPLETIONS: '1',
+      [TRANSPILER_CACHE_ENV]: '0',
+      [OPENSPEC_CALL_ENV]: env[OPENSPEC_CALL_ENV],
+    })
+    expect(call(env)).toMatchObject({ parent: process.pid, prompts: true })
+  })
+
+  test.each([
+    ['a plain call', undefined, false],
+    ['a call that may prompt', true, true],
+  ])('%s is piped with --no-color ahead of its arguments', async (_, prompts, marked) => {
+    const spawn = Bun.spawn
+    let seen: { cmd: string[]; env: Record<string, string | undefined> } | undefined
+    // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
+    Bun.spawn = (cmd: string[], opts: { env: Record<string, string> }) => {
+      seen = { cmd, env: opts.env }
+      return {
+        stdout: new Response('').body,
+        stderr: new Response('').body,
+        exited: Promise.resolve(0),
+      }
+    }
+    try {
+      await spawnOpenspec(['list', '--json'], '/repo', { prompts })
+    } finally {
+      Bun.spawn = spawn
+    }
+    const argv = seen!.cmd.slice(seen!.cmd.indexOf(OPENSPEC_ENTRY))
+    expect(argv).toEqual([OPENSPEC_ENTRY, '--no-color', 'list', '--json'])
+    expect(seen!.env).toMatchObject(WRAPPED_ENV)
+    expect(call(seen!.env)).toMatchObject({ prompts: marked })
   })
 })
+
+describe.skipIf(process.platform === 'win32')(
+  'when the schema files can be written nowhere',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'cospec-nowhere-'))
+    const file = join(root, 'file')
+    writeFileSync(file, '')
+    const KEYS = ['XDG_CACHE_HOME', 'TMPDIR'] as const
+    const saved = KEYS.map((key) => [key, process.env[key]] as const)
+
+    afterEach(() => {
+      for (const [key, value] of saved)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    })
+
+    const nowhere = (cache: string = file): void => {
+      process.env.XDG_CACHE_HOME = cache
+      process.env.TMPDIR = join(root, 'missing')
+    }
+
+    test('a wrapped call that needs them throws ExtractionRootError, as cospec’s own', async () => {
+      nowhere()
+      await expect(runOpenspec(['schemas'], { cwd: root })).rejects.toBeInstanceOf(
+        ExtractionRootError,
+      )
+    }, 30_000)
+
+    test('a wrapped call that needs none answers', async () => {
+      nowhere()
+      const res = await runOpenspec(['config', 'path'], { cwd: root })
+      expect(res.stdout).toContain('config.json')
+    }, 30_000)
+
+    test('a scratch directory that cannot be made says why the files cannot be written', () => {
+      nowhere()
+      expect(() => makeWrappedScratchDir('cospec-x-')).toThrow(ExtractionRootError)
+    })
+
+    test('with a usable cache, a scratch directory fails with its own errno', () => {
+      const cache = join(root, 'cache')
+      nowhere(cache)
+      expect(() => makeWrappedScratchDir('cospec-x-')).toThrow(
+        expect.objectContaining({ code: 'ENOENT' }),
+      )
+      expect(existsSync(join(cache, 'cospec'))).toBe(true)
+      rmSync(cache, { recursive: true, force: true })
+    })
+  },
+)

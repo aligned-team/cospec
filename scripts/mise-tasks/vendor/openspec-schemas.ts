@@ -1,7 +1,7 @@
 // Generate apps/cli/src/vendor/openspec-schemas.json: every file of the pinned openspec's built-in
 // `schemas/`, as `{ "<name>/<path>": "<text>" }`. The compiled binary embeds that document and
-// writes the files out beside the bundle (`core/openspec-embedded.ts`). One document, so a pin
-// that adds a file needs no new import.
+// writes the files out when OpenSpec asks for them (`core/openspec-embedded.ts`). One document, so
+// a pin that adds a file needs no new import.
 //
 // Usage: bun run openspec-schemas.ts <package-dir> <outfile>
 // `scripts/mise-tasks/vendor/openspec` runs it in both modes. No shebang: a test imports this

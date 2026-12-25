@@ -41,6 +41,7 @@ export function compileCospec(
     '--no-compile-autoload-bunfig',
     '--no-compile-autoload-tsconfig',
     '--no-compile-autoload-package-json',
+    '--splitting',
     opts.entry ?? 'src/index.ts',
     '--outfile',
     outfile,

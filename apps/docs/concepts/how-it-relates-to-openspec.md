@@ -107,25 +107,25 @@ those changes:
 
 ## cospec is an opinionated implementation of OpenSpec
 
-cospec spawns OpenSpec; it never imports it — functionally a drop-in
-replacement, with compatibility upheld. Two rules keep the boundary solid:
+cospec runs OpenSpec as a separate process, and its own commands never load
+OpenSpec's code. It is functionally a drop-in replacement, with compatibility
+upheld. Two rules keep the boundary solid:
 
-- **One copy, never `$PATH`.** cospec ships OpenSpec inside its executable,
-  writes it to
-  [its cache directory](/reference/configuration#the-cache-directory), checks
-  each file's content and starts it by that path with a fixed working directory.
-  It never looks for a copy in your project or on your `PATH`, so you get the
-  same OpenSpec behavior whatever else is installed on the machine. See
+- **One copy, never `$PATH`.** OpenSpec is compiled into the cospec executable,
+  which runs it as a second process of itself. Only OpenSpec's built-in schema
+  files are written to disk, in cospec's
+  [cache directory](/reference/configuration#the-cache-directory). cospec never
+  looks for a copy in your project or on your `PATH`, so you get the same
+  OpenSpec behavior whatever else is installed on the machine. See
   [Resolving OpenSpec](/guide/installation#resolving-openspec).
 - **Lists come out in OpenSpec's order.** cospec runs OpenSpec with its own
   runtime, not Node, and the two list a directory differently: Node returns the
   entries sorted by name on macOS and Linux, cospec's runtime in whatever order
-  the filesystem keeps them. So every OpenSpec call runs behind a small preload
+  the filesystem keeps them. So every OpenSpec run first loads a small module
   that sorts each directory listing the way Node does, and every list OpenSpec
   prints — the available changes an `instructions` refusal names, specs, schemas
   — comes out in the order OpenSpec itself prints it. On Windows, where Node
-  does not sort either, nothing changes. cospec keeps the preload in
-  [its cache directory](/reference/configuration#the-cache-directory).
+  does not sort either, nothing changes.
 
 On top of that wrapped binary, cospec adds:
 

@@ -12,7 +12,7 @@
 // `standalone` is only the fallback.
 //
 // The wrapped OpenSpec is a constant, the copy cospec embeds at the pin, so the
-// report neither spawns it nor extracts it.
+// report neither spawns it nor writes anything for it.
 //
 // `--check` makes one GET to the npm registry (`COSPEC_REGISTRY_URL` overrides
 // the whole URL, so tests answer from a local fixture), with a 3 s budget. It
