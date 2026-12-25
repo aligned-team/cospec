@@ -187,13 +187,14 @@ Pull-request CI runs the same contract and integration selection (and the whole
 unit suite, for its coverage gate); pushes to `main` and the merge queue run
 every suite whole, and a release bumps only a `main` commit whose own CI passed.
 CI runs test files one at a time, since a runner's few cores leave parallel
-files contending rather than faster. The contract suite is split across four
-`ci-contract` jobs instead: `bun test --shard` cuts the slices by the per-file
-durations that `main`'s last run recorded (`--timings`, kept in the Actions
-cache), or by file count before any are recorded. Only `main` records them, so a
-pull request's partial run never skews the next. A contract file too slow for
-one shard splits into files that share a support module, as
-`profiles-matrix-<n>.test.ts` share `test/contract/support/profile-matrix.ts`.
+files contending rather than faster. The contract and integration suites are
+split across the eight `ci-suites` jobs instead: `bun test --shard` cuts the
+slices by the per-file durations that `main`'s last run recorded (`--timings`,
+kept in the Actions cache), or by file count before any are recorded. Only
+`main` records them, so a pull request's partial run never skews the next. A CI
+run takes ten minutes or less. A test file too slow for one shard splits into
+files that share a support module, as `profiles-matrix-<n>.test.ts` share
+`test/contract/support/profile-matrix.ts`.
 
 ## The cospec change workflow (we self-host)
 

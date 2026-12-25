@@ -75,64 +75,24 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/actions/setup-mise/**'
 
-  # Runs on every pull request: `bun fmt` checks every change's openspec Markdown, the unit tests
-  # read the docs trees, and the integration tests are scoped below (the contract tests run in
-  # ci-contract).
+  # Runs on every pull request: `bun fmt` checks every change's openspec Markdown, and the unit
+  # tests read the docs trees (the contract and integration tests run in ci-suites).
   ci-bun:
     needs: detect-changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0 # a pull request's test selection diffs against its base commit
-      - uses: ./.github/actions/setup-mise
+      - uses: ./.github/actions/setup-tests
       # mise.lock must be exactly what the min_version mise release writes, for
       # every platform — the release setup-mise pins.
       - name: mise lockfile drift gate
         run: mise run lock:check
-      - run: bun install --frozen-lockfile
-      # Neither fish nor zsh has a mise/aqua registry entry (checked:
-      # `mise registry | grep -iE 'fish|zsh'` — nothing), so both are
-      # installed via apt rather than mise-managed like every other tool
-      # here. zsh turned out to be absent from the ubuntu-latest image too
-      # (the "required completion shells present" step below caught it the
-      # first time this gate ran). ubuntu-latest's apt repos don't carry
-      # historical package versions, so `apt-get install -y` (unpinned) is
-      # the only reproducible option; the "required completion shells
-      # present" step right after this one is what actually keeps CI honest
-      # if either install ever silently stops providing its binary.
-      - name: Install fish and zsh (no mise/aqua registry entry)
-        run: sudo apt-get update && sudo apt-get install -y fish zsh
-      - name: Required completion shells present
-        run: |
-          missing=()
-          for shell in bash zsh fish; do
-            command -v "$shell" >/dev/null 2>&1 || missing+=("$shell")
-          done
-          if [[ ${#missing[@]} -gt 0 ]]; then
-            echo "missing required shell(s): ${missing[*]}" >&2
-            exit 1
-          fi
       - run: mise run lint
       - run: mise run format:check
       - run: mise run typecheck
-      # CI runs every suite's files one at a time, never `--parallel`: each test spawns the pinned
-      # binary, so a runner's few cores leave parallel files contending, not faster.
       # The coverage gate measures the whole unit suite, so every event runs all of it.
       - name: Unit tests (coverage gate)
         run: bun test apps/cli/test/unit --coverage --timeout 30000
-      # A pull request runs the integration tests its changes (its diff from its base) reach — the
-      # test files whose import graph reaches a changed file, or the whole suite when a change sits
-      # outside the graph (`mise run test:changed`, apps/cli/test/fixtures/test-scope.ts).
-      - name: Integration tests (what the pull request reaches)
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: mise run test:changed -- --base "$BASE" --no-parallel integration
-      - name: Integration tests
-        if: github.event_name != 'pull_request'
-        working-directory: apps/cli
-        run: bun test ./test/integration --timeout 30000
       - name: Bench unit tests
         run: mise run test:bench
       - name: Release script test
@@ -142,51 +102,50 @@ jobs:
       - name: Pack smoke
         run: mise run test:pack
 
-  # The contract suite, split across four runners: on one runner, `--parallel` workers only contend
-  # for its cores. bun cuts the slices (`--shard`) by the per-file durations main's last run
-  # recorded (`--timings`), or by file count when none are recorded yet; each runner runs its slice
-  # one file at a time. A pull request slices what it reaches, as ci-bun selects integration.
-  ci-contract-timings:
+  # The contract and integration suites, split across eight runners. bun cuts the slices
+  # (`--shard`) by the per-file durations main's last run recorded (`--timings`), or by file count
+  # when none are recorded yet; each runner runs its slice one file at a time: every test spawns
+  # the CLI and the pinned binary, so on a runner's few cores `--parallel` workers contend.
+  ci-suites-timings:
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.lookup.outputs.cache-matched-key }}
     steps:
-      # The slices add up to the suite only when every shard reads the same durations, so this one
+      # The slices add up to the suites only when every shard reads the same durations, so this one
       # lookup names the entry they all restore: a save landing mid-run cannot reach some shards
       # and not others.
       - id: lookup
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/cli/.bun-test-timings
-          key: contract-timings-${{ github.run_id }}
-          restore-keys: contract-timings-
+          key: suite-timings-${{ github.run_id }}
+          restore-keys: suite-timings-
           lookup-only: true
 
-  ci-contract:
-    needs: ci-contract-timings
-    name: ci-contract (${{ matrix.shard }}/4)
+  ci-suites:
+    needs: ci-suites-timings
+    name: ci-suites (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0 # a pull request's test selection diffs against its base commit
-      - uses: ./.github/actions/setup-mise
-      - run: bun install --frozen-lockfile
-      # upstream-spellings.test.ts runs `completion zsh` and `completion fish` (see ci-bun).
-      - name: Install fish and zsh (no mise/aqua registry entry)
-        run: sudo apt-get update && sudo apt-get install -y fish zsh
+      - uses: ./.github/actions/setup-tests
       - name: Restore the recorded durations
-        if: needs.ci-contract-timings.outputs.key != ''
+        if: needs.ci-suites-timings.outputs.key != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/cli/.bun-test-timings
-          key: ${{ needs.ci-contract-timings.outputs.key }}
+          key: ${{ needs.ci-suites-timings.outputs.key }}
           fail-on-cache-miss: true
-      - name: Contract tests, shard ${{ matrix.shard }} of 4
+      # A pull request runs the tests its changes (its diff from its base) reach — the test files
+      # whose import graph reaches a changed file, or a whole suite when a change sits outside the
+      # graph (`mise run test:changed`, apps/cli/test/fixtures/test-scope.ts).
+      - name: Contract and integration tests, shard ${{ matrix.shard }} of 8
         working-directory: apps/cli
         env:
           EVENT: ${{ github.event_name }}
@@ -195,7 +154,7 @@ jobs:
           RECORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           shopt -s nullglob
-          flags=("--shard=$SHARD/4")
+          flags=("--shard=$SHARD/8")
           # --update-timings writes the first --timings path, with only the files this shard ran.
           if [[ "$RECORD" == true ]]; then
             flags+=(--update-timings "--timings=.bun-test-timings/next/$SHARD.json")
@@ -204,35 +163,35 @@ jobs:
             flags+=("--timings=$recorded")
           done
           if [[ "$EVENT" == pull_request ]]; then
-            bun test/fixtures/run-changed.ts --base "$BASE" --no-parallel contract -- "${flags[@]}"
+            bun test/fixtures/run-changed.ts --base "$BASE" --no-parallel contract integration -- "${flags[@]}"
           else
-            bun test ./test/contract --timeout 30000 "${flags[@]}"
+            bun test ./test/contract ./test/integration --timeout 30000 "${flags[@]}"
           fi
       - name: Keep this shard's durations
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: contract-timings-${{ matrix.shard }}
+          name: suite-timings-${{ matrix.shard }}
           path: apps/cli/.bun-test-timings/next/${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 1
 
   # Only main's run records the durations later runs slice by: a pull request's run times only what
   # it reaches, and its own cache entry would shadow main's for its later runs.
-  ci-contract-timings-save:
-    needs: ci-contract
+  ci-suites-timings-save:
+    needs: ci-suites
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          pattern: contract-timings-*
+          pattern: suite-timings-*
           path: apps/cli/.bun-test-timings
           merge-multiple: true
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/cli/.bun-test-timings
-          key: contract-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          key: suite-timings-${{ github.run_id }}-${{ github.run_attempt }}
 
   ci-openspec:
     needs: detect-changes
@@ -377,7 +336,7 @@ jobs:
       [
         detect-changes,
         ci-bun,
-        ci-contract,
+        ci-suites,
         ci-openspec,
         ci-shell,
         ci-actions-lint,
@@ -392,7 +351,7 @@ jobs:
         env:
           DETECT: ${{ needs.detect-changes.result }}
           BUN: ${{ needs.ci-bun.result }}
-          CONTRACT: ${{ needs.ci-contract.result }}
+          SUITES: ${{ needs.ci-suites.result }}
           OPENSPEC: ${{ needs.ci-openspec.result }}
           SHELL_JOB: ${{ needs.ci-shell.result }}
           ACTIONS: ${{ needs.ci-actions-lint.result }}
@@ -404,9 +363,9 @@ jobs:
           if [[ "$DETECT" != "success" ]]; then
             echo "detect-changes did not succeed: $DETECT — gate fails"; exit 1
           fi
-          # ci-contract always runs; skipped means its timings lookup failed, so nothing ran.
-          if [[ "$CONTRACT" != "success" ]]; then
-            echo "ci-contract did not succeed: $CONTRACT — gate fails"; exit 1
+          # ci-suites always runs; skipped means its timings lookup failed, so nothing ran.
+          if [[ "$SUITES" != "success" ]]; then
+            echo "ci-suites did not succeed: $SUITES — gate fails"; exit 1
           fi
           for r in "$BUN" "$OPENSPEC" "$SHELL_JOB" "$ACTIONS" "$DOCS" "$INSTALL_SH" "$INSTALL_PS1" "$NIX"; do
             if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then

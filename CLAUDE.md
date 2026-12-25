@@ -794,14 +794,14 @@ file's state and writes only to its own temporary directories, never to a
 repository path another file reads. `mise run check` runs the suites one after
 another (`check:tests`), since side by side they would oversubscribe the cores;
 the bench suite stays serial, its rows timing code. CI runs files one at a time
-instead (a runner's few cores only contend), and splits the contract suite
-across the four `ci-contract` shards, cut by the per-file durations main's last
-run recorded (`bun test --shard` with `--timings`, kept in the Actions cache;
-only main writes them). A contract file too slow for a shard splits into files
-that share a support module, as `profiles-matrix-<n>.test.ts` share
-`test/contract/support/profile-matrix.ts`. A test that runs the compiled binary
-takes it from `test/fixtures/compiled-binary.ts`, which compiles it once per
-file.
+instead (a runner's few cores only contend), and splits the contract and
+integration suites across the eight `ci-suites` shards, cut by the per-file
+durations main's last run recorded (`bun test --shard` with `--timings`, kept in
+the Actions cache; only main writes them). A CI run takes ten minutes or less. A
+test file too slow for a shard splits into files that share a support module, as
+`profiles-matrix-<n>.test.ts` share `test/contract/support/profile-matrix.ts`. A
+test that runs the compiled binary takes it from
+`test/fixtures/compiled-binary.ts`, which compiles it once per file.
 
 **Tests run what a change reaches** — the hooks and PR CI run
 `mise run test:changed` (`apps/cli/test/fixtures/test-scope.ts`) over a change —

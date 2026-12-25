@@ -26,7 +26,7 @@ run = "bun --no-env-file --config=../../bunfig.empty.toml --no-install run src/i
 # files, so these tasks and the hooks' `test:changed` runner pass both. CI passes only
 # --timeout (ci.yml, and `test:changed --no-parallel`): a runner's few cores leave
 # parallel files contending, so it runs them one at a time and shards the contract
-# suite across jobs instead. The machine-state isolation is no flag: bunfig.toml
+# and integration suites across jobs instead. The machine-state isolation is no flag: bunfig.toml
 # preloads it.
 [tasks.test]
 description = "Run unit tests"

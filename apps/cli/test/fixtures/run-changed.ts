@@ -11,9 +11,9 @@
 //                 `<local ref> <local sha> <remote ref> <remote sha>` lines git hands a pre-push
 //                 hook (hk passes them on as `hook_args` and `hook_stdin`)
 //
-// Each suite's files run with `--parallel` unless `--no-parallel` is given: CI runs them one at a
-// time, since a runner has too few cores for the subprocess-heavy files to share. Flags after `--`
-// go to every `bun test` run as they are (CI's `--shard` and `--timings`).
+// The files run in one `bun test`, with `--parallel` unless `--no-parallel` is given: CI runs them one
+// at a time, since a runner has too few cores for the subprocess-heavy files to share. Flags after
+// `--` go to it as they are (CI's `--shard` and `--timings`).
 
 import {
   changedFiles,
@@ -100,29 +100,29 @@ async function main(): Promise<number> {
     return 2
   }
   const { what, ...changed } = await change(parsed.source)
-  let failed = 0
+  const targets: string[] = []
   for (const suite of parsed.suites) {
     const selection: ReturnType<typeof selectTests> =
       'unknown' in changed ? { whole: changed.unknown } : selectTests(suite, changed.files)
-    let targets: string[]
     if ('whole' in selection) {
       console.log(`test:changed ${suite}: the whole suite — ${selection.whole}`)
-      targets = [`./test/${suite}`]
+      targets.push(`./test/${suite}`)
     } else {
-      targets = selection.tests.map((file) => `./${file}`)
+      const { tests } = selection
       const files = 'files' in changed ? changed.files.length : 0
       console.log(
-        `test:changed ${suite}: ${targets.length} test file(s) ${what} reach (${files} changed file(s))`,
+        `test:changed ${suite}: ${tests.length} test file(s) ${what} reach (${files} changed file(s))`,
       )
-      if (targets.length === 0) continue
+      targets.push(...tests.map((file) => `./${file}`))
     }
-    const run = Bun.spawnSync([process.execPath, ...bunTestArgs(parsed, targets)], {
-      cwd: CLI_DIR,
-      stdio: ['inherit', 'inherit', 'inherit'],
-    })
-    if (run.exitCode !== 0 && failed === 0) failed = run.exitCode ?? 1
   }
-  return failed
+  if (targets.length === 0) return 0
+  // One run over every suite's files, so `--shard` balances them together.
+  const run = Bun.spawnSync([process.execPath, ...bunTestArgs(parsed, targets)], {
+    cwd: CLI_DIR,
+    stdio: ['inherit', 'inherit', 'inherit'],
+  })
+  return run.exitCode ?? 1
 }
 
 if (import.meta.main) process.exit(await main())
