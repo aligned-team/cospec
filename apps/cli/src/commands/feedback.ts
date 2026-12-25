@@ -33,7 +33,7 @@ import type { CommandContext } from '../cli.ts'
 import { flagValue, hasFlag, type ParsedArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
 import { resolveOpenspec, spawnOpenspec, threadedArgv } from '../core/openspec.ts'
-import { currentInstall } from './version.ts'
+import { reportedInstall } from './version.ts'
 
 /** cospec's own tracker (`apps/cli/package.json` `bugs`). */
 export const COSPEC_REPO = 'aligned-team/cospec'
@@ -129,7 +129,7 @@ export function currentFacts(): BugFacts {
   return {
     version: pkg.version,
     openspec: wrappedOpenspecDescription(),
-    environment: `${platform()} ${arch()}, ${currentInstall().type}`,
+    environment: `${platform()} ${arch()}, ${reportedInstall().type}`,
   }
 }
 

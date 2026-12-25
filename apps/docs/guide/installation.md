@@ -138,6 +138,22 @@ stay on one release, lock your input to that commit
 (`github:aligned-team/cospec/<commit>`). A release tag does not carry its own
 pin, because the archive hashes only exist after the tag is cut.
 
+Update a Nix install with Nix. For a flake input named `cospec`, update the
+input and then rebuild:
+
+```sh
+nix flake update cospec
+```
+
+For a profile install:
+
+```sh
+nix profile upgrade cospec
+```
+
+`cospec version --check` reports a Nix install as `nix` and says this in words,
+with no upgrade command. Do not use `cospec install` to update it.
+
 ## Via mise
 
 ```sh
