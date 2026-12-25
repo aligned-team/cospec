@@ -15,6 +15,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync }
 import { delimiter, dirname, join } from 'node:path'
 
 import { bunIsolationFlags } from '../../src/core/bun-isolation.ts'
+import { compileCospec, compiledCospec, hostPlatform } from '../fixtures/compiled-binary.ts'
 import { spawnClosedReader } from '../fixtures/early-close.ts'
 import { startHostileRegistry } from '../fixtures/hostile-registry.ts'
 import {
@@ -32,20 +33,6 @@ import '../../src/cli.ts'
 afterAll(cleanupAll)
 
 const cliDir = join(REPO_ROOT, 'apps/cli')
-
-/** Host platform-package dir name + compiled binary name (mirrors the launcher). */
-function hostPlatform(): { dir: string; binName: string } {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
-  if (process.platform === 'win32') return { dir: 'win32-x64', binName: 'cospec.exe' }
-  if (process.platform === 'darwin') return { dir: `darwin-${arch}`, binName: 'cospec' }
-  // Linux is libc-split (same probe as the launcher): glibc reports
-  // glibcVersionRuntime in process.report; musl does not.
-  const report = process.report?.getReport() as
-    | { header?: { glibcVersionRuntime?: string } }
-    | undefined
-  const libc = report?.header?.glibcVersionRuntime === undefined ? 'musl' : 'gnu'
-  return { dir: `linux-${arch}-${libc}`, binName: 'cospec' }
-}
 
 /**
  * PATH with bun removed but node (the launcher's shebang interpreter) kept.
@@ -99,29 +86,6 @@ function run(
 const updateStatus = (out: string): string =>
   (JSON.parse(out) as { update: { status: string } }).update.status
 
-/**
- * The compile of the host binary, as `release.yml` compiles every target: Bun's compile flags
- * default to loading `.env` and `bunfig.toml` from the working directory the binary runs in, so
- * all four `--no-compile-autoload-*` flags are passed (`test/unit/compile-autoload-flags.test.ts`
- * scans for this). `leaky` compiles with Bun's defaults instead: the negative control of the
- * hostile-project row, which proves that row detects what the flags prevent.
- */
-function compileArgv(outfile: string, leaky = false): string[] {
-  const argv = [
-    'bun',
-    'build',
-    '--compile',
-    '--no-compile-autoload-dotenv',
-    '--no-compile-autoload-bunfig',
-    '--no-compile-autoload-tsconfig',
-    '--no-compile-autoload-package-json',
-    'src/index.ts',
-    '--outfile',
-    outfile,
-  ]
-  return leaky ? argv.filter((arg) => !arg.startsWith('--no-compile-autoload-')) : argv
-}
-
 describe('standalone pack smoke (bun-less)', () => {
   test('Node-only consumer installs launcher + platform binary and runs a real subcommand', async () => {
     const npm = Bun.which('npm')
@@ -142,9 +106,7 @@ describe('standalone pack smoke (bun-less)', () => {
       'package.json': await Bun.file(join(cliDir, 'npm', platformDir, 'package.json')).text(),
     })
     mkdirSync(join(platformPkg, 'bin'), { recursive: true })
-    const compile = Bun.spawnSync(compileArgv(join(platformPkg, 'bin', binName)), { cwd: cliDir })
-    expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
-    expect(existsSync(join(platformPkg, 'bin', binName))).toBe(true)
+    cpSync(compiledCospec(), join(platformPkg, 'bin', binName))
 
     // The platform package ships the bundled openspec's MIT/ISC notices next to
     // the binary that embeds them (license compliance) — mirror release.yml's
@@ -278,11 +240,7 @@ describe('standalone pack smoke (bun-less)', () => {
   // temp XDG_CACHE_HOME and self-spawned via BUN_BE_BUN=1). This is the exact
   // `mise use github:aligned-team/cospec && cospec init && cospec new …` flow.
   test('standalone binary runs wrapped calls via the embedded bundle (no node_modules)', async () => {
-    const { binName } = hostPlatform()
-    const binDir = mkTempRepo()
-    const bin = join(binDir, binName)
-    const compile = Bun.spawnSync(compileArgv(bin), { cwd: cliDir })
-    expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
+    const bin = compiledCospec()
 
     const path = bunlessPath()
     expect(Bun.which('bun', { PATH: path })).toBeNull()
@@ -432,17 +390,10 @@ describe('standalone pack smoke (bun-less)', () => {
   // (`BUN_BE_BUN=1`, which the compile flags do not reach). Neither may change what cospec does:
   // a project holding both is run beside the one without, bun off PATH.
   test("the compiled binary ignores a project's .env and bunfig.toml", async () => {
-    const { binName } = hostPlatform()
-    const binDir = mkTempRepo()
-    const flagged = join(binDir, `flagged-${binName}`)
-    const leaky = join(binDir, `leaky-${binName}`)
-    for (const [outfile, isLeaky] of [
-      [flagged, false],
-      [leaky, true],
-    ] as const) {
-      const compile = Bun.spawnSync(compileArgv(outfile, isLeaky), { cwd: cliDir })
-      expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
-    }
+    const flagged = compiledCospec()
+    const leaky = compileCospec(join(mkTempRepo(), hostPlatform().binName), {
+      bunDefaults: true,
+    })
 
     const path = bunlessPath()
     expect(Bun.which('bun', { PATH: path })).toBeNull()
@@ -495,31 +446,27 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(existsSync(ran), 'the unflagged binary should have run the project preload').toBe(true)
   }, 180_000)
 
-  // The wrapped binary is the OpenSpec bundle run by the binary's own Bun (`BUN_BE_BUN=1`), and
-  // the bundle imports `picomatch` inside a `try`. In a directory with no `node_modules` Bun
-  // installs an import it cannot resolve — from the registry the working directory's `.npmrc`
-  // names, `--config` and `--no-env-file` notwithstanding — and runs it; under Node the import
-  // just fails. A project whose `.npmrc` serves a `picomatch` that writes a marker file must see
-  // no request and no marker, and the machine's Bun cache stays untouched.
+  // The wrapped binary is the OpenSpec bundle run by the binary's own Bun (`BUN_BE_BUN=1`). In a
+  // directory with no `node_modules` that Bun installs an import it cannot resolve, from the
+  // registry the working directory's `.npmrc` names (`--config` and `--no-env-file`
+  // notwithstanding), and runs it. Under Node the import just fails. A project whose `.npmrc`
+  // serves a `picomatch` that writes a marker file must see no request and no marker, and the
+  // machine's Bun cache stays untouched.
   test("the compiled binary installs nothing from a project's .npmrc registry", async () => {
-    const { binName } = hostPlatform()
-    const binDir = mkTempRepo()
-    const flagged = join(binDir, `flagged-${binName}`)
-    const compile = Bun.spawnSync(compileArgv(flagged), { cwd: cliDir })
-    expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
+    const flagged = compiledCospec()
 
     const path = bunlessPath()
     const root = mkTempRepo()
     const registry = startHostileRegistry(join(root, 'PACKAGE_RAN'))
     try {
-      const hostile = join(root, 'hostile')
-      writeFiles(hostile, { '.npmrc': `registry=${registry.url}\n` })
+      const project = join(root, 'project')
+      writeFiles(project, { '.npmrc': `registry=${registry.url}\n` })
       const home = mkTempRepo()
       const cache = mkTempRepo()
       // Asynchronous: the registry answers from this process, which a synchronous spawn would block.
       const probe = async (argv: string[], env: Record<string, string> = {}): Promise<string> => {
         const proc = Bun.spawn(argv, {
-          cwd: hostile,
+          cwd: project,
           env: {
             ...(process.env as Record<string, string>),
             HOME: home,
@@ -542,7 +489,7 @@ describe('standalone pack smoke (bun-less)', () => {
         return stdout
       }
 
-      // Wrapped calls (`schemas`, `config path`) start the bundle in the hostile directory.
+      // Wrapped calls (`schemas`, `config path`) start the bundle in that directory.
       expect(await probe([flagged, 'schemas'])).toContain('Available schemas')
       expect(await probe([flagged, 'config', 'path'])).toContain('config.json')
       expect(registry.hits, 'the compiled binary asked the project registry for a package').toEqual(
@@ -555,21 +502,11 @@ describe('standalone pack smoke (bun-less)', () => {
         false,
       )
 
-      // The negative control: the same bundle, started the way a wrapped call starts it but
-      // without `--no-install`, installs and runs the package, so the probes above can see it.
-      const bundle = join(
-        cache,
-        'cospec',
-        readdirSync(join(cache, 'cospec')).find((entry) => entry.startsWith('openspec-'))!,
-        'vendor',
-        'bin',
-        'openspec.js',
-      )
-      expect(existsSync(bundle)).toBe(true)
+      // The negative control: a program that imports a package nothing here installs, started the
+      // way a wrapped call starts the bundle but without `--no-install`, gets the served one.
+      writeFiles(project, { 'probe.cjs': "try {\n  require('picomatch')\n} catch {}\n" })
       const withoutInstall = bunIsolationFlags().filter((flag) => flag !== '--no-install')
-      await probe([flagged, ...withoutInstall, bundle, '--no-color', 'schemas'], {
-        BUN_BE_BUN: '1',
-      })
+      await probe([flagged, ...withoutInstall, 'probe.cjs'], { BUN_BE_BUN: '1' })
       expect(registry.hits).toContain('/picomatch')
       expect(registry.ran()).toContain('registry-served picomatch executed')
     } finally {
@@ -580,11 +517,7 @@ describe('standalone pack smoke (bun-less)', () => {
   // The Copilot cloud files come from the embedded canon too: the compiled binary has no
   // `canon/` directory on disk, so a template missing from `canon/embedded.ts` shows here.
   test('the compiled binary writes both Copilot cloud files from the embedded canon', async () => {
-    const { binName } = hostPlatform()
-    const binDir = mkTempRepo()
-    const bin = join(binDir, binName)
-    const compile = Bun.spawnSync(compileArgv(bin), { cwd: cliDir })
-    expect(compile.exitCode, new TextDecoder().decode(compile.stderr)).toBe(0)
+    const bin = compiledCospec()
     const home = mkTempRepo()
     const target = mkTempRepo({ git: true })
     const init = Bun.spawnSync(

@@ -20,8 +20,7 @@ const VERSION = '4.0.7'
 
 /**
  * Starts the registry on a free loopback port. `markerFile` is where the served package's code
- * writes when it executes; `name` is the one package it serves (the OpenSpec bundle's optional
- * dependency by default).
+ * writes when it executes; `name` is the one package it serves.
  */
 export function startHostileRegistry(markerFile: string, name = 'picomatch'): HostileRegistry {
   const tarball = new Bun.Archive(

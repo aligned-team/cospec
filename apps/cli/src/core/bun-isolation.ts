@@ -4,13 +4,12 @@
 // Bun reads project files from the working directory before the entry's first line: `.env`,
 // `.env.local` and the `NODE_ENV`-named `.env.<mode>` into `process.env`, and `./bunfig.toml`,
 // whose `preload` runs a project script and whose `define` rewrites `process.env.*` reads. It
-// also reads `./.npmrc` — and `bunfig.toml`'s `[install]` table — when it auto-installs an
-// import it cannot resolve: the OpenSpec bundle's optional `picomatch` import, in a directory
-// with no `node_modules`, is fetched from the registry the project names and run. The OpenSpec
-// binary under Node reads none of it and installs nothing, and a wrapped call runs in the
-// project's directory (a terminal handover too), so the project's files would change what the
-// binary prints, reach every child it starts and choose code it runs. Bun's documented switches
-// turn all three off:
+// also reads `./.npmrc`, and `bunfig.toml`'s `[install]` table, when it auto-installs an import
+// it cannot resolve: in a directory with no `node_modules`, the package is fetched from the
+// registry the project names and run. The OpenSpec binary under Node reads none of it and
+// installs nothing, and a wrapped call runs in the project's directory (a terminal handover
+// too), so the project's files would change what the binary prints, reach every child it starts
+// and choose code it runs. Bun's documented switches turn all three off:
 //
 // - `--no-env-file` stops the `.env` files. It leaves `bunfig.toml` alone, and a bunfig key
 //   (`env = false`) is itself read from the file being distrusted.
@@ -19,8 +18,7 @@
 //   cache as the preloads (`/dev/null` does not exist on Windows). It does not stop `.npmrc`:
 //   Bun reads that from the working directory whatever `--config` names.
 // - `--no-install` stops auto-install, the only thing that reads `.npmrc` on a run. An import
-//   that does not resolve then fails, as it does under Node (the bundle's `picomatch` import is
-//   optional and sits in a `try`).
+//   that does not resolve then fails, as it does under Node.
 //
 // The compiled binary's own startup is covered by `--no-compile-autoload-*` at compile time, and
 // the dev entry's by the same flags in each task and script that runs it. A compiled binary

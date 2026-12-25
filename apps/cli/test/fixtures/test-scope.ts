@@ -41,6 +41,7 @@ const MODULE = /\.(?:[cm]?[jt]sx?)$/
 export const GLOBAL_INPUTS: readonly string[] = [
   'package.json',
   'bun.lock',
+  'patches/**',
   'bunfig.toml',
   'mise.toml',
   'mise.lock',
@@ -115,6 +116,10 @@ export type FsReads = { readonly reads: readonly string[] } | { readonly none: s
  * `support-test-scope.test.ts` fails on a file that builds such a path without an entry here.
  */
 export const FS_READERS: Readonly<Record<string, FsReads>> = {
+  'test/fixtures/compiled-binary.ts': { none: 'the working directory of the compile' },
+  'test/unit/bundled-modules.test.ts': {
+    reads: ['apps/cli/src/vendor/openspec.bundle.js.tpl', 'apps/cli/THIRD-PARTY-LICENSES.md'],
+  },
   'test/contract/archive-no-validate.test.ts': {
     reads: ['apps/cli/test/contract/parity-pending.yaml'],
   },
@@ -193,6 +198,9 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/install.test.ts': { reads: ['scripts/install/install.sh'] },
   // A copy of the script runs in a temporary repository: what the test reads is the script.
   'test/integration/lock-hook-env.test.ts': { reads: ['scripts/mise-tasks/lock'] },
+  'test/integration/compiled-module-lookup.test.ts': {
+    reads: ['apps/cli/THIRD-PARTY-LICENSES.md'],
+  },
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
@@ -208,8 +216,9 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/unit/canon-render.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   'test/unit/canon/workflow-references.test.ts': { reads: ['apps/cli/src/canon/workflows/**'] },
   // Every non-test file that could hold a `--compile` invocation, a source run of the entry or a
-  // spawn of Bun, and the one test that compiles. The scan also reads the other test files; listing them all
-  // would select it for any changed test, and PR CI runs the whole unit suite anyway.
+  // spawn of Bun, and the one test helper that compiles. The scan also reads the other test files;
+  // listing them all would select it for any changed test, and PR CI runs the whole unit suite
+  // anyway.
   'test/unit/compile-autoload-flags.test.ts': {
     reads: [
       '.github/**/*.yml',
@@ -223,7 +232,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
       'flake.nix',
       'nix/**/*.nix',
       'scripts/**/*',
-      'apps/cli/test/integration/pack-standalone.test.ts',
+      'apps/cli/test/fixtures/compiled-binary.ts',
       'packages/**/*.ts',
       'e2e/**/*.ts',
       'bunfig.empty.toml',

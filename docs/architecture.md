@@ -23,19 +23,21 @@ cospec spawns OpenSpec; it never imports it.
   OpenSpec files by) via a static `{ type: 'file' }` import. The vendor build
   strips OpenSpec's main-module self-run from `dist/cli/index.js` (single-file,
   it would fire alongside the bin's own `runCli()` and run every command twice)
-  and fails unless it finds that block exactly once. When no project copy
+  and fails unless it finds that block exactly once. It also turns OpenSpec's
+  own `createRequire` lookups into `require` calls, so the modules they name are
+  bundled, and fails on a module lookup left for run time. When no project copy
   resolves, `core/openspec-embedded.ts` extracts it (atomic rename) to a
   content-addressed cache dir
   `${XDG_CACHE_HOME:-~/.cache}/cospec/openspec-<version>-<hash>/vendor/bin/openspec.js`
-  next to a synthesized `package.json` two levels up (the bundle reads
-  `../../package.json` for its version at load time, repaired on every run so a
-  bin-good/manifest-missing cache self-heals), with a content-hash
-  post-condition on the extracted file — a re-vendored bundle at the same
-  openspec version lands in a fresh dir, and length-preserving corruption is
-  caught by re-hashing rather than only re-measuring. OpenSpec's built-in
-  `schemas/` are not embedded: a cospec-managed project always has project-local
-  `openspec/schemas/`, which wins OpenSpec's own resolution order. Either way
-  cospec spawns
+  next to a synthesized `package.json` two levels up (the bundle has its version
+  built in; the file is there because OpenSpec tests that its package directory
+  exists, and is repaired on every run so a bin-good/manifest-missing cache
+  self-heals), with a content-hash post-condition on the extracted file — a
+  re-vendored bundle at the same openspec version lands in a fresh dir, and
+  length-preserving corruption is caught by re-hashing rather than only
+  re-measuring. OpenSpec's built-in `schemas/` are not embedded: a
+  cospec-managed project always has project-local `openspec/schemas/`, which
+  wins OpenSpec's own resolution order. Either way cospec spawns
   `<execPath> --preload <readdir-preload> --no-env-file --config=<empty-bunfig> --no-install <bin> <args>`
   (the readdir preload below; a handover adds its own preload after it; the
   three flags are the next bullet's) under the forced spawn environment,
@@ -53,40 +55,59 @@ cospec spawns OpenSpec; it never imports it.
   tip so a cospec user is never told to run a bare `openspec` command. `cwd` is
   set to the target repo — never whatever happens to be on the developer's
   `$PATH`.
+- **Every bundled module is resolved at build time.** The compiled binary and
+  the OpenSpec bundle it embeds carry every module they load, so which module
+  loads does not depend on the working directory, on a parent of it, or on where
+  the cache directory is. The exceptions are a Node builtin and the project's
+  own `@fission-ai/openspec` of item (1). The bundler follows a static `import`
+  or `require`, not `createRequire(import.meta.url)`: a dependency that uses it
+  is patched in `patches/` through `patchedDependencies` (`fdir` today), and
+  OpenSpec's own calls are rewritten by the vendor build. cospec names every
+  file it hands its own Bun runtime by an absolute path, because Bun reads a
+  relative path that starts with neither `./` nor `../` as a package name.
+  `test/unit/bundled-modules.test.ts` fails on a lookup left for run time in
+  either bundle, and the vendor build fails on one in the OpenSpec bundle. Both
+  use `scripts/mise-tasks/vendor/module-lookups.ts`, which reads the syntax of
+  an unminified bundle. It cannot see a loader that the code names only in a
+  string it puts together while it runs. Bun writes the builder's `NODE_ENV` and
+  `BUN_ENV` into a build and drops the branches they rule out, so the vendor
+  build, that test and the tests' compile take a release's values (neither set,
+  read as `development`). `test/integration/compiled-module-lookup.test.ts` runs
+  the compiled binary.
 - **The working directory configures nothing.** A wrapped call runs in the
   project's directory, and Bun reads `.env`, `.env.local` and `.env.<NODE_ENV>`
   into `process.env` there, and `bunfig.toml` (its `preload` runs a project
   script, its `define` rewrites `process.env.*` reads) — before the entry's
-  first line — and an import it cannot resolve (the bundle's optional
-  `picomatch`, in a directory with no `node_modules`) is installed from the
-  registry the directory's `.npmrc` names, and run. The OpenSpec binary under
-  Node reads none of it and installs nothing, so a project's files would change
-  what the binary prints, reach every child it starts and choose code it runs.
-  `core/bun-isolation.ts` returns the three documented switches that stop it:
-  `--no-env-file` (the `.env` files; it leaves `bunfig.toml`, and a bunfig key
-  such as `env = false` is read from the very file being distrusted) and
-  `--config=<file>`, which replaces the directory's `bunfig.toml` with an empty
-  one cospec writes (content-addressed, by the same `core/preload-file.ts` as
-  the preloads — `/dev/null` does not exist on Windows and a missing `--config`
-  path is an error; it does not stop `.npmrc`, which Bun reads from the working
-  directory whatever `--config` names) and `--no-install` (auto-install, the
-  only thing that reads `.npmrc` on a run: an import that does not resolve fails
-  as under Node, where the bundle's `picomatch` import sits in a `try`). They
-  follow the `--preload` pairs, so the readdir preload stays first:
-  `wrappedBunArgv` (`spawnRaw`) and `preloadedArgv` (every handover,
-  `workset open` and `config edit|profile|reset` included) are the only builders
-  of a Bun argv. A compiled binary's own startup is covered at compile time
-  instead: every `bun build --compile` passes all four
+  first line — and an import it cannot resolve, in a directory with no
+  `node_modules`, is installed from the registry the directory's `.npmrc` names,
+  and run. The OpenSpec binary under Node reads none of it and installs nothing,
+  so a project's files would change what the binary prints, reach every child it
+  starts and choose code it runs. `core/bun-isolation.ts` returns the three
+  documented switches that stop it: `--no-env-file` (the `.env` files; it leaves
+  `bunfig.toml`, and a bunfig key such as `env = false` is read from the very
+  file being distrusted) and `--config=<file>`, which replaces the directory's
+  `bunfig.toml` with an empty one cospec writes (content-addressed, by the same
+  `core/preload-file.ts` as the preloads — `/dev/null` does not exist on Windows
+  and a missing `--config` path is an error; it does not stop `.npmrc`, which
+  Bun reads from the working directory whatever `--config` names) and
+  `--no-install` (auto-install, the only thing that reads `.npmrc` on a run: an
+  import that does not resolve fails as under Node). They follow the `--preload`
+  pairs, so the readdir preload stays first: `wrappedBunArgv` (`spawnRaw`) and
+  `preloadedArgv` (every handover, `workset open` and
+  `config edit|profile|reset` included) are the only builders of a Bun argv. A
+  compiled binary's own startup is covered at compile time instead: every
+  `bun build --compile` passes all four
   `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json` flags
-  (`.github/workflows/release.yml`, `apps/cli/mise.toml`, the pack smoke) — but
-  `BUN_BE_BUN=1`, the wrapped call's runtime, makes the executable a plain `bun`
-  that ignores them, which is why the runtime flags exist too. A source run of
-  the entry (`mise run cospec`, `scripts/generate-self`, the tests' spawner, the
-  eval and bench harnesses) passes the same three flags with the committed
-  `bunfig.empty.toml`. Nothing is scrubbed from `process.env` after startup. The
-  one thing in the invocation directory that chooses what cospec runs is the
-  project's own `node_modules/@fission-ai/openspec` copy of item (1) above,
-  resolved before the embedded bundle by design, not by Bun.
+  (`.github/workflows/release.yml`, `apps/cli/mise.toml`,
+  `apps/cli/test/fixtures/compiled-binary.ts`) — but `BUN_BE_BUN=1`, the wrapped
+  call's runtime, makes the executable a plain `bun` that ignores them, which is
+  why the runtime flags exist too. A source run of the entry (`mise run cospec`,
+  `scripts/generate-self`, the tests' spawner, the eval and bench harnesses)
+  passes the same three flags with the committed `bunfig.empty.toml`. Nothing is
+  scrubbed from `process.env` after startup. The one thing in the invocation
+  directory that chooses what cospec runs is the project's own
+  `node_modules/@fission-ai/openspec` copy of item (1) above, resolved before
+  the embedded bundle by design, not by Bun.
   `test/unit/compile-autoload-flags.test.ts` scans every compile invocation and
   every source run for the flags. It also reads the TypeScript under
   `apps/cli/test`, `packages` and `e2e` and every file under `scripts` for each

@@ -747,7 +747,23 @@ you have installed: `mise run lock` downloads that release (checksum-verified)
 and runs its `mise lock`, CI runs mise at that same release
 (`.github/actions/setup-mise` reads `min_version`), and `mise run lock:check` —
 CI's "mise lockfile drift gate" and part of `mise run check` — fails otherwise.
-Bumping `min_version` means `mise run lock` again.
+Bumping `min_version` means `mise run lock` again. Every module the compiled
+binary and the vendored OpenSpec bundle load is resolved at build time, so no
+module lookup depends on the working directory.
+`test/unit/bundled-modules.test.ts` fails on a lookup left for run time in
+either bundle, the project's own `@fission-ai/openspec` excepted, and
+`mise run vendor:openspec` on one in the OpenSpec bundle. Both use
+`scripts/mise-tasks/vendor/module-lookups.ts`, which reads syntax and so cannot
+see a loader named only in a string put together at run time.
+`test/integration/compiled-module-lookup.test.ts` runs the compiled binary. A
+package that looks a module up at run time is patched in `patches/` through
+`patchedDependencies`, never in a compile command, which a new compile site
+could leave out. A patch names one exact version: a bump re-makes it or drops
+it, and package.json and bun.lock change together. The root `overrides` entry
+gives `cross-spawn` 7.1.2, the current 7.x release, in place of the exact
+version OpenSpec 1.17.0 names, so the vendored bundle takes it. On an OpenSpec
+pin bump, drop the entry or re-check it, then `mise run vendor:openspec`;
+`test/unit/bundled-modules.test.ts` holds the version.
 
 **Tests** — every command change lands with a contract or integration test.
 Contract tests run the real pinned binary; a false archive PASS is a release
@@ -787,7 +803,9 @@ across the four `ci-contract` shards, cut by the per-file durations main's last
 run recorded (`bun test --shard` with `--timings`, kept in the Actions cache;
 only main writes them). A contract file too slow for a shard splits into files
 that share a support module, as `profiles-matrix-<n>.test.ts` share
-`test/contract/support/profile-matrix.ts`.
+`test/contract/support/profile-matrix.ts`. A test that runs the compiled binary
+takes it from `test/fixtures/compiled-binary.ts`, which compiles it once per
+file.
 
 **Tests run what a change reaches** — the hooks and PR CI run
 `mise run test:changed` (`apps/cli/test/fixtures/test-scope.ts`) over a change —

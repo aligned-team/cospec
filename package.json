@@ -19,9 +19,16 @@
   "devDependencies": {
     "@commitlint/cli": "21.1.0",
     "@commitlint/config-conventional": "21.1.0",
+    "acorn": "8.19.2",
     "bun-types": "1.4.4"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   },
   "engines": {
     "bun": ">=1.4.4"
+  },
+  "patchedDependencies": {
+    "fdir@6.5.0": "patches/fdir@6.5.0.patch"
   }
 }
