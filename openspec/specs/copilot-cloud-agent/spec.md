@@ -193,10 +193,11 @@ only `cospec` commands, never bare `openspec`.
 
 An opt-out SHALL delete a cloud file only when cospec wrote it unedited: the
 workflow when the manifest has its path and its hash still matches, the agent
-file when its frontmatter says `metadata.author: cospec` and its `contentHash`
-matches its body. An edited file SHALL be left and reported as left in place. A
-file with no cospec provenance, such as OpenSpec's own `openspec.agent.md` or
-`copilot-setup-steps.yml`, SHALL never be removed or overwritten.
+file when its frontmatter says `metadata.author: cospec`, its `contentHash`
+matches its body and its header is one cospec wrote for it. An edited file SHALL
+be left and reported as left in place. A file with no cospec provenance, such as
+OpenSpec's own `openspec.agent.md` or `copilot-setup-steps.yml`, SHALL never be
+removed or overwritten.
 
 #### Scenario: Opt-in, opt-out, opt-in
 
