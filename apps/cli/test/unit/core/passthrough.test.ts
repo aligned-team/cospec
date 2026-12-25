@@ -16,7 +16,6 @@ import {
   openspecStoreList,
   OpenspecTextFailure,
   passthroughOpenspec,
-  PINNED_OPENSPEC_VERSION,
   rejectTextFailure,
   runOpenspecJson,
   stripSuppressedStderr,
@@ -155,9 +154,8 @@ describe('enforcePassthroughJson', () => {
  * Stub `Bun.spawn` for the duration of one call so `passthroughOpenspec` can
  * be exercised end to end — argv threading, `runOpenspec`'s expectation
  * enforcement, and the JSON invariant — without touching the real pinned
- * binary. The stub answers `--version` (so `assertVersion`'s memoized check
- * passes on whichever test happens to trigger it first) and otherwise hands
- * back the canned response, capturing the args it was invoked with.
+ * binary. The stub hands back the canned response, capturing the args it was
+ * invoked with.
  */
 function withStubbedSpawn<T>(
   canned: { stdout?: string; stderr?: string; exitCode?: number },
@@ -170,18 +168,12 @@ function withStubbedSpawn<T>(
   Bun.spawn = (cmd: string[], opts: { cwd?: string }) => {
     // cmd is [execPath, ...preloads, openspecBinPath, '--no-color', ...args].
     const args = fromBinPath(cmd).slice(1)
-    const isVersionProbe = args.length === 2 && args[0] === '--no-color' && args[1] === '--version'
-    const response = isVersionProbe
-      ? { stdout: `${PINNED_OPENSPEC_VERSION}\n`, stderr: '', exitCode: 0 }
-      : { stdout: canned.stdout ?? '', stderr: canned.stderr ?? '', exitCode: canned.exitCode ?? 0 }
-    if (!isVersionProbe) {
-      captured = args.slice(1) // drop the forced leading --no-color
-      capturedCwd = opts.cwd
-    }
+    captured = args.slice(1) // drop the forced leading --no-color
+    capturedCwd = opts.cwd
     return {
-      stdout: new Response(response.stdout).body,
-      stderr: new Response(response.stderr).body,
-      exited: Promise.resolve(response.exitCode),
+      stdout: new Response(canned.stdout ?? '').body,
+      stderr: new Response(canned.stderr ?? '').body,
+      exited: Promise.resolve(canned.exitCode ?? 0),
     }
   }
   return fn(
@@ -519,7 +511,7 @@ function storeFixture(): { dir: string; store: string; listing: string } {
   writeFileSync(join(store, '.openspec-store', 'store.yaml'), 'version: 1\nid: alpha\n')
   writeFileSync(join(store, 'openspec', 'config.yaml'), 'schema: spec-driven\n')
   mkdirSync(join(dir, 'work'))
-  // Every non-version spawn gets this stdout: the registry listing parses it,
+  // Every spawn gets this stdout: the registry listing parses it,
   // and the passthrough call's `--json` invariant accepts it as one document.
   const listing = JSON.stringify({ stores: [{ id: 'alpha', root: store }] })
   return { dir, store, listing }
@@ -578,7 +570,7 @@ describe('callPassthrough — spawnInRoot (ledger 3.7)', () => {
 
 describe('callPassthrough — a failed selection on a forward row (ledger 5.7)', () => {
   // An empty `--store` fails selection before any registry read, so the only
-  // non-version spawn is the parse probe.
+  // spawn is the parse probe.
   const failing = (cwd: string, parsed?: true): CommandContext => ({
     args: [],
     cwd,

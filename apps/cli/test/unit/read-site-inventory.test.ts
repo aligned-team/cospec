@@ -1295,6 +1295,13 @@ const ROWS: readonly Row[] = [
   },
   // --- core/openspec.ts ---
   {
+    site: `${SRC}/core/openspec.ts:manifestVersion`,
+    call: 'readFileSync',
+    count: 1,
+    reads: 'the version in the wrapped OpenSpec package’s `package.json`',
+    via: { exempt: 'not a project file: the installed binary’s own manifest' },
+  },
+  {
     site: `${SRC}/core/openspec.ts:openspecPackageDir`,
     call: 'Bun.resolveSync',
     count: 1,

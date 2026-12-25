@@ -27,10 +27,10 @@ import { preloadedArgv } from '../core/handover-preload.ts'
 import { isInteractive } from '../core/interactive.ts'
 import { extractEmbeddedOpenspec } from '../core/openspec-embedded.ts'
 import {
+  assertOpenspecVersion,
   isTextFailure,
   passthroughOpenspec,
   resolveOpenspec,
-  spawnOpenspec,
 } from '../core/openspec.ts'
 import { respellLines } from '../core/remedies.ts'
 import { assertInvocationDirectory } from '../core/root.ts'
@@ -82,13 +82,12 @@ async function runWorksetPassthrough(
  * Resolve the wrapped `openspec` binary the same way `core/openspec.ts`'s
  * private `openspecBin()` does, reusing only its exported primitives (this
  * module must not edit `core/openspec.ts` — that file is WI-1's territory).
- * `spawnOpenspec(['--version'], cwd)` triggers (and memoizes) the version
- * assertion every wrapped call owes before `workset open` hands the terminal
- * over — an inherited-stdio child that never returns machine-readable output
- * for this module to check.
+ * `assertOpenspecVersion()` is the version assertion every wrapped call owes
+ * before `workset open` hands the terminal over — an inherited-stdio child that
+ * never returns machine-readable output for this module to check.
  */
-async function resolveWorksetOpenBin(cwd: string): Promise<string> {
-  await spawnOpenspec(['--version'], cwd)
+function resolveWorksetOpenBin(): string {
+  assertOpenspecVersion()
   const resolved = resolveOpenspec()
   return resolved.source === 'project'
     ? join(resolved.packageDir, 'bin', 'openspec.js')
@@ -239,7 +238,7 @@ export async function runWorksetOpen(
   const name = parsed.ok ? parsed.parsed.positionals[0] : undefined
   if (name === undefined) throw new Error('cospec workset open: a parsed argv named no workset')
   if (await openIsRefused(ctx, name)) return openPiped(ctx, rest)
-  const bin = await resolveWorksetOpenBin(ctx.cwd)
+  const bin = resolveWorksetOpenBin()
   const proc = Bun.spawn(preloadedArgv(bin, ['workset', 'open', ...rest]), {
     cwd: ctx.cwd,
     stdin: 'inherit',

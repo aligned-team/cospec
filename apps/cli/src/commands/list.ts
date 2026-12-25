@@ -445,9 +445,7 @@ export async function run(ctx: CommandContext): Promise<number> {
 
   if (specsMode) return runSpecs(ctx, root)
 
-  const tooOld = includeArchived
-    ? listArchivedUnsupported(await wrappedOpenspecVersion())
-    : undefined
+  const tooOld = includeArchived ? listArchivedUnsupported(wrappedOpenspecVersion()) : undefined
   if (tooOld !== undefined) {
     if (flags.json) {
       const status = [{ severity: 'error', code: 'openspec_version_too_old', message: tooOld }]

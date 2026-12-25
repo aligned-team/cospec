@@ -10,11 +10,7 @@ import {
   relayRespelled,
   relayStorePathRefusal,
 } from '../../../src/core/forward-relay.ts'
-import {
-  OpenspecCallError,
-  type OpenspecResult,
-  PINNED_OPENSPEC_VERSION,
-} from '../../../src/core/openspec.ts'
+import { OpenspecCallError, type OpenspecResult } from '../../../src/core/openspec.ts'
 import { respellRemedies } from '../../../src/core/remedies.ts'
 import { fromBinPath } from '../../fixtures/wrapped-argv.ts'
 
@@ -242,8 +238,8 @@ describe('relayRespelled', () => {
 })
 
 /**
- * Runs `fn` with every wrapped call answered by `canned` (the version probe
- * with the pin) and process output captured; returns the wrapped argv.
+ * Runs `fn` with every wrapped call answered by `canned` and process output
+ * captured; returns the wrapped argv.
  */
 async function withCannedAnswer<T>(
   canned: Partial<OpenspecResult>,
@@ -263,14 +259,11 @@ async function withCannedAnswer<T>(
   })
   // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
   Bun.spawn = (cmd: string[]) => {
-    const args = fromBinPath(cmd).slice(2)
-    const version = args.length === 1 && args[0] === '--version'
-    if (!version) argv.push(args)
-    const answer = version ? { stdout: `${PINNED_OPENSPEC_VERSION}\n` } : canned
+    argv.push(fromBinPath(cmd).slice(2))
     return {
-      stdout: new Response(answer.stdout ?? '').body,
-      stderr: new Response(answer.stderr ?? '').body,
-      exited: Promise.resolve(answer.exitCode ?? 0),
+      stdout: new Response(canned.stdout ?? '').body,
+      stderr: new Response(canned.stderr ?? '').body,
+      exited: Promise.resolve(canned.exitCode ?? 0),
     }
   }
   try {
