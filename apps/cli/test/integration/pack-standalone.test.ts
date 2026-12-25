@@ -518,6 +518,7 @@ describe('standalone pack smoke (bun-less)', () => {
   // `canon/` directory on disk, so a template missing from `canon/embedded.ts` shows here.
   test('the compiled binary writes both Copilot cloud files from the embedded canon', async () => {
     const bin = compiledCospec()
+    const { version } = (await Bun.file(join(cliDir, 'package.json')).json()) as { version: string }
     const home = mkTempRepo()
     const target = mkTempRepo({ git: true })
     const init = Bun.spawnSync(
@@ -531,7 +532,7 @@ describe('standalone pack smoke (bun-less)', () => {
     expect(existsSync(join(target, '.github/workflows/copilot-setup-steps.yml'))).toBe(true)
     expect(existsSync(join(target, '.github/agents/cospec.agent.md'))).toBe(true)
     const workflow = readFileSync(join(target, '.github/workflows/copilot-setup-steps.yml'), 'utf8')
-    expect(workflow).toContain('npm install -g @aligned-team/cospec')
+    expect(workflow).toContain(`npm install -g @aligned-team/cospec@${version}\n`)
     expect(workflow).toContain('cospec --version')
   }, 180_000)
 })

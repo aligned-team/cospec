@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install cospec CLI
-        run: npm install -g @aligned-team/cospec
+        run: npm install -g @aligned-team/cospec@{{COSPEC_VERSION}}
 
       - name: Verify cospec CLI
         run: cospec --version

@@ -690,9 +690,11 @@ The text decides, never the file name:
 - One with provenance frontmatter is cospec's when it is unedited by the rule
   above, so one that an older release left, `0.x` included, is replaced.
 - One without it is cospec's when it holds the text about to be written, or the
-  text the manifest last recorded for that file. One left by an older release or
-  run that is neither is kept and named. Delete it and the next `update` writes
-  the new version.
+  text the manifest last recorded for that file. The Copilot setup workflow's is
+  also cospec's when it holds the text that releases 0.10.0 to 1.0.0 wrote, or
+  the text of the version the manifest names. Any other one, left by an older
+  release or run, is kept and named. Delete it and the next `update` writes the
+  new version.
 - One that cannot be read for a permission is left alone too.
 
 The file beside it is still out of date, so `update --check` exits `1`. A side

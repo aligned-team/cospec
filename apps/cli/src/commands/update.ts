@@ -110,6 +110,7 @@ import {
   copilotHarnessId,
   copilotSelected,
   copilotSetupStepsContent,
+  earlierSetupStepsHashes,
   emptyCopilotCloudReport,
   expectedCloudFailure,
   implicitCopilotCloudDirective,
@@ -1249,7 +1250,11 @@ export function generate(cwd: string, opts: GenerateOptions): GenerateResult {
   }
 
   const flatHashes = new Map(flat.map((f) => [f.relpath, computeContentHash(f.content)]))
-  const sameFileAs = sameFiles(cwd, home, (path) => [prevFiles[path], flatHashes.get(path)])
+  const sameFileAs = sameFiles(cwd, home, (path) => [
+    prevFiles[path],
+    flatHashes.get(path),
+    ...earlierSetupStepsHashes(path, prev?.cospecVersion),
+  ])
 
   for (const f of flat) {
     // Measured against a manifest that cannot be read, a file could only be called foreign: it is

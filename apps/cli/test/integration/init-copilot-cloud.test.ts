@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { COSPEC_VERSION } from '../../src/core/managed-files.ts'
 import { CTRL_D, ptyRun, terminalText } from '../contract/support/pty.ts'
 import { cleanupAll, cospec, entryArgv, mkTempRepo, oracleEnv } from '../fixtures/support.ts'
 
@@ -241,6 +242,18 @@ describe('opting in, out and in again', () => {
     expect(has(r, WORKFLOW) || has(r, AGENT)).toBe(false)
     await init(r, '--harness', 'github-copilot', '--copilot-cloud')
     expect(has(r, WORKFLOW) && has(r, AGENT)).toBe(true)
+  })
+
+  test('both files install the cospec version that wrote them', async () => {
+    const r = repo()
+    await init(r, '--harness', 'github-copilot', '--copilot-cloud')
+    for (const path of [WORKFLOW, AGENT]) {
+      const text = readFileSync(join(r.dir, path), 'utf8')
+      expect(text.match(/npm install -g @aligned-team\/cospec[^\s`]*/g), path).toEqual([
+        `npm install -g @aligned-team/cospec@${COSPEC_VERSION}`,
+      ])
+      expect(text, path).not.toContain('{{')
+    }
   })
 
   test('a second run reports both files unchanged', async () => {

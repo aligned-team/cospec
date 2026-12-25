@@ -498,8 +498,10 @@ metadata:
 ```
 
 `contentHash` covers only the body, so a version bump alone changes one
-frontmatter line. The header is judged separately (below). `cospec update`
-re-composes every managed file and reports a per-file outcome:
+frontmatter line. The exception is `.github/agents/cospec.agent.md`: its install
+command names the version, so its body and `contentHash` change too. The header
+is judged separately (below). `cospec update` re-composes every managed file and
+reports a per-file outcome:
 
 ```
 writeMarkdown(path, content):                          # commands/update.ts
@@ -523,15 +525,19 @@ Files with no frontmatter (schemas, templates, TOML and plain commands, rules)
 use hashes in `openspec/.cospec-manifest.json` with the same outcomes. A side
 file with a header is cospec's when `classifyManagedMarkdown` calls it managed;
 one without is cospec's when it hashes to the text to write or to the hash the
-manifest held for the path. A directory at the side path holds no text, so the
-write is tried and fails. `normalize` is `normalizeEquivalent`: a leading BOM
-and CRLF line endings are dropped before hashing and comparing, nothing else, so
-a CRLF checkout of an unedited file is unchanged and is not rewritten, and LF
-text keeps every hash ever stamped. All writes are atomic (tmp + rename). Files
-the current version no longer emits are deleted only when unmodified; an edited
-one is kept and reported as kept, with no `.cospec-new`. **Idempotence is a
-tested property**: a second consecutive `init`/`update` returns UNCHANGED for
-every file and leaves `git status` clean.
+manifest held for the path. The Copilot setup workflow's side file is also
+cospec's when it hashes to the unpinned text of releases 0.10.0 to 1.0.0, or to
+the text of the version the manifest's `cospecVersion` names
+(`earlierSetupStepsHashes`, `harness/copilot-cloud.ts`): a foreign workflow gets
+no manifest record, and its text differs per version. A directory at the side
+path holds no text, so the write is tried and fails. `normalize` is
+`normalizeEquivalent`: a leading BOM and CRLF line endings are dropped before
+hashing and comparing, nothing else, so a CRLF checkout of an unedited file is
+unchanged and is not rewritten, and LF text keeps every hash ever stamped. All
+writes are atomic (tmp + rename). Files the current version no longer emits are
+deleted only when unmodified; an edited one is kept and reported as kept, with
+no `.cospec-new`. **Idempotence is a tested property**: a second consecutive
+`init`/`update` returns UNCHANGED for every file and leaves `git status` clean.
 
 ### The header rule
 
@@ -558,8 +564,8 @@ tool's, or a linked or hard-linked file. It carries the header of whichever tool
 wrote last, so the judge takes an `alsoAt` question beside the path, and
 `update.ts` answers it from every command and skill path of every row that is
 the same file (`fileIdentity`). The side file is asked about the same way, and a
-side file with no header is also cospec's when it hashes to the manifest's or
-this run's text at one of those paths.
+side file with no header is also cospec's when the hash rule above accepts it at
+one of those paths.
 
 Both lists live in `apps/cli/src/harness/released-headers.ts`, generated and
 committed. `mise run vendor:released-headers` reads each published release the

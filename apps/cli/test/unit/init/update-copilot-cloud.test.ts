@@ -11,10 +11,17 @@ import { join } from 'node:path'
 
 import { run as doctorRun } from '../../../src/commands/doctor.ts'
 import { generate, run as updateRun } from '../../../src/commands/update.ts'
-import { readManifest } from '../../../src/core/managed-files.ts'
+import {
+  computeContentHash,
+  COSPEC_VERSION,
+  readManifest,
+  writeManifest,
+} from '../../../src/core/managed-files.ts'
 import {
   COPILOT_AGENT_ALTERNATE_FILE,
   COPILOT_CLOUD_FILES,
+  copilotAgentContent,
+  copilotSetupStepsContent,
 } from '../../../src/harness/copilot-cloud.ts'
 import { capture, captureAsync, cleanup, ctx, makeRepo } from './helpers.ts'
 
@@ -167,6 +174,45 @@ describe('generate() with an explicit directive', () => {
   test('the version override stamps the agent file', () => {
     generate(dir, { harnesses: [...COPILOT], cloud: 'write', version: '9.9.9' })
     expect(read(AGENT)).toContain('generatedBy: 9.9.9')
+  })
+})
+
+describe('files an older version wrote', () => {
+  /**
+   * Both files as version 0.0.1 writes and records them, in a configured repo. No release is 0.0.1,
+   * so the header rule passes on the header this version writes.
+   */
+  const plantOlder = (): void => {
+    configured()
+    const workflow = copilotSetupStepsContent('0.0.1')
+    const agent = copilotAgentContent('0.0.1')
+    // The rows below are about older files, so the planted ones must differ from today's.
+    for (const text of [workflow, agent]) expect(text).toContain('@aligned-team/cospec@0.0.1')
+    put(WORKFLOW, workflow)
+    put(AGENT, agent)
+    const manifest = readManifest(dir)!
+    manifest.files[WORKFLOW] = computeContentHash(workflow)
+    writeManifest(dir, manifest)
+  }
+
+  test('both are updated to the running version, then unchanged', () => {
+    plantOlder()
+    const first = generate(dir, { harnesses: [...COPILOT] })
+    expect(outcomes(first.results)).toEqual({ [WORKFLOW]: 'updated', [AGENT]: 'updated' })
+    for (const path of [WORKFLOW, AGENT]) {
+      expect(read(path)).toContain(`@aligned-team/cospec@${COSPEC_VERSION}`)
+      expect(has(`${path}.cospec-new`)).toBe(false)
+    }
+    const second = generate(dir, { harnesses: [...COPILOT] })
+    expect(outcomes(second.results)).toEqual({ [WORKFLOW]: 'unchanged', [AGENT]: 'unchanged' })
+  })
+
+  test('the remove directive removes both', () => {
+    plantOlder()
+    const off = generate(dir, { harnesses: [...COPILOT], cloud: 'remove' })
+    expect(outcomes(off.results)).toEqual({ [WORKFLOW]: 'removed', [AGENT]: 'removed' })
+    expect(off.cloud?.leftInPlace).toEqual([])
+    expect(has(WORKFLOW) || has(AGENT)).toBe(false)
   })
 })
 
