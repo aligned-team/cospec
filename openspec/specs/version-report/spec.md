@@ -11,9 +11,9 @@ release is available, in a JSON document that keeps upstream's shape.
 ### Requirement: Version command reports both tools
 
 `cospec version` SHALL print cospec's version, its install type (`npm-global`,
-`npx`, `bunx`, `standalone`, `mise`, or `source`), and the wrapped OpenSpec
-version with how it was resolved (`embedded` or `package`). It SHALL exit 0 and
-SHALL make no network request without `--check`.
+`npx`, `bunx`, `standalone`, `mise`, `nix`, or `source`), and the wrapped
+OpenSpec version with how it was resolved (`embedded` or `package`). It SHALL
+exit 0 and SHALL make no network request without `--check`.
 
 #### Scenario: Plain version report
 
@@ -26,12 +26,20 @@ SHALL make no network request without `--check`.
 - **WHEN** a user runs `cospec --version`
 - **THEN** it still prints only cospec's bare version string
 
+#### Scenario: A Nix store binary is reported as nix
+
+- **WHEN** a user runs `cospec version` from a compiled binary whose real path
+  is under `/nix/store/`, directly or through a symlink
+- **THEN** the install type is `nix`, and a path that only contains `nix/store`
+  further down is not
+
 ### Requirement: Version JSON keeps upstream's document shape
 
 `cospec version --json` SHALL emit one document with upstream's `schemaVersion`,
 `version`, and `install` keys, and with `--check` also its `update` object
 (`status` of `available|current|disabled|offline`, `latest`, `command`,
-`canSelfUpgrade`), describing cospec. cospec-only facts SHALL sit under a
+`canSelfUpgrade`), describing cospec. `update` MAY also carry `advice`, words
+for an install that has no command. cospec-only facts SHALL sit under a
 non-colliding `openspec` key: `version`, `source`, `inRange`.
 
 #### Scenario: Key oracle without check
@@ -49,8 +57,8 @@ non-colliding `openspec` key: `version`, `source`, `inRange`.
 ### Requirement: Version check reports update availability
 
 `cospec version --check` SHALL read the latest cospec release from the npm
-registry through an injectable endpoint, report `update.status` and an upgrade
-`command` spelled for the detected install type, and SHALL degrade to `offline`
+registry through an injectable endpoint, report `update.status` and the install
+type's upgrade `command` or `advice`, and SHALL degrade to `offline`
 (unreachable, timeout, malformed answer) or `disabled` (`COSPEC_NO_UPDATE_CHECK`
 set to a non-empty value other than `0`, or `OPENSPEC_NO_UPDATE_CHECK` set to
 any value, as OpenSpec reads it) with exit 0.
@@ -91,3 +99,11 @@ any value, as OpenSpec reads it) with exit 0.
 - **THEN** `update.status` is `disabled`, no request is made, and
   `update.status` equals what `openspec version --check` reports for the same
   value
+
+#### Scenario: Nix install gets words, not a command
+
+- **WHEN** the registry fixture answers with a newer version and the install
+  type is `nix`
+- **THEN** `update.command` is `null`, `update.advice` says to update the flake
+  input or the package, the text report prints that sentence and no command, and
+  the exit code is 0
