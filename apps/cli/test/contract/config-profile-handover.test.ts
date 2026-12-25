@@ -115,8 +115,17 @@ function upstreamPicker(box: Sandbox, key: PtyKey | readonly PtyKey[]): Promise<
   })
 }
 
-function cospecPicker(box: Sandbox, key: PtyKey | readonly PtyKey[]): Promise<PtyRun> {
-  return ptyRun(entryArgv(['config', 'profile']), { cwd: box.cwd, env: box.env, key })
+function cospecPicker(
+  box: Sandbox,
+  key: PtyKey | readonly PtyKey[],
+  deadlineMs?: number,
+): Promise<PtyRun> {
+  return ptyRun(entryArgv(['config', 'profile']), {
+    cwd: box.cwd,
+    env: box.env,
+    key,
+    deadlineMs,
+  })
 }
 
 /** cospec's cache directory for a run in `box`. */
@@ -186,19 +195,34 @@ describe.skipIf(process.platform === 'win32')('the profile picker on a terminal'
     expect(notes(co)[0], detail(co)).toContain("'cospec update'")
   }, 60_000)
 
-  const endings: [label: string, key: PtyKey, exitCode: number][] = [
+  const endings: [
+    label: string,
+    key: PtyKey,
+    exitCode: number,
+    limits?: { deadlineMs: number; timeout: number },
+  ][] = [
     ['Ctrl-C', { after: PICKER, send: CTRL_C }, 130],
     ['Ctrl-D', { after: PICKER, send: CTRL_D }, 130],
     ['SIGTERM to cospec', { after: PICKER, signal: 'SIGTERM' }, 143],
-    ['SIGQUIT to cospec', { after: PICKER, signal: 'SIGQUIT' }, 131],
+    // GitHub's Ubuntu runners write a core dump of the Bun child before SIGQUIT ends it.
+    [
+      'SIGQUIT to cospec',
+      { after: PICKER, signal: 'SIGQUIT' },
+      131,
+      { deadlineMs: 90_000, timeout: 120_000 },
+    ],
   ]
-  for (const [label, key, exitCode] of endings)
-    test(`${label} at the menu exits ${exitCode} and leaves TMPDIR empty`, async () => {
-      const box = projectSandbox()
-      const co = await cospecPicker(box, key)
-      expect(co.exitCode, detail(co)).toBe(exitCode)
-      expect(readdirSync(box.tmp), detail(co)).toEqual([])
-    }, 60_000)
+  for (const [label, key, exitCode, limits] of endings)
+    test(
+      `${label} at the menu exits ${exitCode} and leaves TMPDIR empty`,
+      async () => {
+        const box = projectSandbox()
+        const co = await cospecPicker(box, key, limits?.deadlineMs)
+        expect(co.exitCode, detail(co)).toBe(exitCode)
+        expect(readdirSync(box.tmp), detail(co)).toEqual([])
+      },
+      limits?.timeout ?? 60_000,
+    )
 
   test('a missing TMPDIR: the picker starts in a directory of the cache', async () => {
     const box = projectSandbox()
