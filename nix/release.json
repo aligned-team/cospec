@@ -1,21 +1,21 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "assets": {
     "aarch64-darwin": {
-      "name": "cospec-1.0.0-macos-arm64.tar.gz",
-      "sha256": "cc246fc370108c7fa35a910ee103ca3693251752d99da2e2157cd48bdafbd119"
+      "name": "cospec-1.0.1-macos-arm64.tar.gz",
+      "sha256": "aa47a7a8f09afe15363b69c643c3ea126bab0918b8135ebc8327f0c638bb3ff9"
     },
     "aarch64-linux": {
-      "name": "cospec-1.0.0-linux-arm64.tar.gz",
-      "sha256": "713e7a9005a102cbe2009b5664310254db8756df00cc2ac851b7704b8af3c793"
+      "name": "cospec-1.0.1-linux-arm64.tar.gz",
+      "sha256": "9999320a824531843a56e6d2490ff135622242d688f64e594a450ce35498b370"
     },
     "x86_64-darwin": {
-      "name": "cospec-1.0.0-macos-x64.tar.gz",
-      "sha256": "2328177c3382fdfff4d297d0c2ac1cc1eac9f1b7b1c1933e3197938dcb440cfe"
+      "name": "cospec-1.0.1-macos-x64.tar.gz",
+      "sha256": "58d34e82cf1c183cdbddcfd79a4769492002d12ce6f5e08a252399788ba4802a"
     },
     "x86_64-linux": {
-      "name": "cospec-1.0.0-linux-x64.tar.gz",
-      "sha256": "41ba87e1512da96c8a211018a2cc69c4a3ca80992fef89487dce16c53acc63e4"
+      "name": "cospec-1.0.1-linux-x64.tar.gz",
+      "sha256": "3d51c02737641bfa3d5df562daec0ca96a04db4cf95aeaca58742f3f843ff668"
     }
   }
 }
