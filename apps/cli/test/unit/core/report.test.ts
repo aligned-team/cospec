@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { stripVTControlCharacters } from 'node:util'
 
 import {
   exitCode,
@@ -102,7 +103,7 @@ describe('renderJson', () => {
 })
 
 describe('renderHuman', () => {
-  const text = renderHuman(sample, { noColor: true })
+  const text = renderHuman(sample, { color: false })
 
   test('header counts changes and specs', () => {
     expect(text.startsWith('cospec validate — 2 changes, 0 specs\n')).toBe(true)
@@ -125,7 +126,7 @@ describe('renderHuman', () => {
 
   test('passing footer when clean', () => {
     const clean = renderHuman([{ id: 'ok', kind: 'change', type: 'ci', valid: true, issues: [] }], {
-      noColor: true,
+      color: false,
     })
     expect(clean).toContain('0 errors, 0 warnings — validation passed')
   })
@@ -135,20 +136,36 @@ describe('renderHuman', () => {
       { id: 's1', kind: 'spec', valid: true, issues: [] },
       { id: 's2', kind: 'spec', valid: true, issues: [] },
     ]
-    const out = renderHuman(withSpecs, { noColor: true })
+    const out = renderHuman(withSpecs, { color: false })
     expect(out).toContain('specs: 2/2 valid')
     expect(out).not.toContain('✓ s1')
   })
 
-  test('noColor omits ANSI escapes', () => {
+  test('color false has no escape codes', () => {
     expect(text.includes('\x1b[')).toBe(false)
   })
 
-  test('color enabled emits ANSI escapes', () => {
-    const colored = renderHuman(sample, { noColor: false })
-    // Guard against a NO_COLOR env in the runner masking this.
-    if (process.env.NO_COLOR === undefined || process.env.NO_COLOR === '')
-      expect(colored.includes('\x1b[')).toBe(true)
+  test('color true paints the marks, levels and hint with these codes', () => {
+    const colored = renderHuman(sample, { color: true })
+    expect(colored).toContain('\x1b[31m✗\x1b[0m add-widget')
+    expect(colored).toContain('\x1b[32m✓\x1b[0m fix-null-crash')
+    expect(colored).toContain('\x1b[31mERROR  \x1b[0m')
+    expect(colored).toContain('\x1b[33mWARNING\x1b[0m')
+    expect(colored).toContain(
+      '\x1b[2mhint: `cospec list` shows active changes; fix the slug or remove the entry\x1b[0m',
+    )
+    expect(stripVTControlCharacters(colored)).toBe(text)
+  })
+
+  test('color true still colours with NO_COLOR set: the caller decides', () => {
+    const before = process.env.NO_COLOR
+    process.env.NO_COLOR = '1'
+    try {
+      expect(renderHuman(sample, { color: true })).toContain('\x1b[31m✗\x1b[0m')
+    } finally {
+      if (before === undefined) delete process.env.NO_COLOR
+      else process.env.NO_COLOR = before
+    }
   })
 })
 
@@ -177,9 +194,9 @@ describe('toFindings (--report findings)', () => {
   })
 
   test('a findings human report folds an issue-free change into the counts, as a valid spec is', () => {
-    const out = renderHuman(items, { noColor: true, findingsOnly: true })
+    const out = renderHuman(items, { color: false, findingsOnly: true })
     expect(out).not.toContain('clean')
     expect(out).toContain('add-widget')
-    expect(renderHuman(items, { noColor: true })).toContain('clean')
+    expect(renderHuman(items, { color: false })).toContain('clean')
   })
 })

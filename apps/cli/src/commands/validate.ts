@@ -29,6 +29,7 @@ import {
   rawSchemaVersionStamp,
   resolveSchema,
 } from '../core/change.ts'
+import { colorEnabled } from '../core/color.ts'
 import { flagValue, hasFlag } from '../core/command-table.ts'
 import { parseLivingSpec } from '../core/deltas.ts'
 import { answeringErrno, errnoMessage } from '../core/errno.ts'
@@ -1507,7 +1508,7 @@ function renderReport(
   for (const warning of warnings) process.stderr.write(`Warning: ${warning.message}\n`)
   return renderHuman(items, {
     strict: opts.strict,
-    noColor: opts.noColor,
+    color: colorEnabled(opts.noColor, process.stdout),
     findingsOnly: opts.findings !== undefined,
   })
 }

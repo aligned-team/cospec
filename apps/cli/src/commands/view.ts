@@ -37,6 +37,7 @@ import {
   projectVerificationLayers,
   readOpenspecYaml,
 } from '../core/change.ts'
+import { colorEnabled } from '../core/color.ts'
 import { EXIT } from '../core/exit.ts'
 import {
   passthroughOpenspec,
@@ -378,17 +379,6 @@ const SGR = {
 
 type Paint = (code: keyof typeof SGR, text: string) => string
 
-/** Whether to colour: never under `--no-color`, `NO_COLOR`, or a stdout that is no terminal. */
-export function colorEnabled(
-  noColor: boolean,
-  env: NodeJS.ProcessEnv = process.env,
-  isTTY: boolean = process.stdout.isTTY === true,
-): boolean {
-  if (noColor) return false
-  if (env.NO_COLOR !== undefined && env.NO_COLOR !== '') return false
-  return isTTY
-}
-
 /** `[████░░░░]`, or a dim rule for a change with no tasks. */
 export function progressBar(complete: number, total: number, paint: Paint): string {
   if (total === 0) return paint('dim', `[${'─'.repeat(BAR_WIDTH)}]`)
@@ -551,6 +541,6 @@ export async function run(ctx: CommandContext): Promise<number> {
   }
   const dash = await buildDashboard(root)
   for (const warning of dash.warnings) process.stderr.write(`Warning: ${warning}\n`)
-  process.stdout.write(renderDashboard(dash, colorEnabled(ctx.flags.noColor)))
+  process.stdout.write(renderDashboard(dash, colorEnabled(ctx.flags.noColor, process.stdout)))
   return EXIT.success
 }

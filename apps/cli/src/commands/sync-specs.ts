@@ -26,6 +26,7 @@ import {
   listChanges,
   resolveChange,
 } from '../core/change.ts'
+import { colorEnabled } from '../core/color.ts'
 import { EXIT } from '../core/exit.ts'
 import {
   enforceExpectation,
@@ -181,7 +182,10 @@ export async function run(ctx: CommandContext): Promise<number> {
   if (refusesBeforeMerge(report)) {
     if (!flags.json)
       process.stdout.write(
-        renderHuman([report], { noColor: flags.noColor, title: 'cospec sync-specs' }),
+        renderHuman([report], {
+          color: colorEnabled(flags.noColor, process.stdout),
+          title: 'cospec sync-specs',
+        }),
       )
     const reportDoc = flags.json
       ? (JSON.parse(renderJson([report])) as Record<string, unknown>)
