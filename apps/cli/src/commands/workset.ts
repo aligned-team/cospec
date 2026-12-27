@@ -6,7 +6,8 @@
 // "unknown option" here), so this command never threads `root.storeArgs` the
 // way `passthrough-command.ts` does for root-scoped commands. `cospec` adds no
 // gate of its own — every non-zero wrapped exit is relayed, its remedies
-// spelled through cospec.
+// spelled through cospec. `workset open` relays nothing: the handed-over run
+// gives its own exit code, and with no terminal spells its own lines.
 
 import { statSync } from 'node:fs'
 
@@ -169,11 +170,10 @@ const STAT_REFUSALS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * `workset open` run piped: with no terminal to prompt on, or for a workset
- * the binary refuses before launching anything. Its answer is relayed with
- * its remedies spelled through cospec; with a saved or `--tool`
- * workspace-file tool the binary opens it from the pipe and exits 0, the
- * command doing its job.
+ * `workset open` run piped, on a terminal only: for a workset the binary
+ * refuses before launching anything, and for a tool picker whose stdin cannot
+ * be read. No tool is started, so what comes back is the binary's refusal,
+ * relayed with its remedies spelled through cospec.
  */
 async function openPiped(ctx: CommandContext, rest: string[]): Promise<number> {
   const result = await forwardCall(() =>
@@ -193,18 +193,66 @@ async function openPiped(ctx: CommandContext, rest: string[]): Promise<number> {
   return relayRespelled(result, false)
 }
 
+/** The signals the binary ignores while a tool runs, and dies of before one does. */
+const WAITED_SIGNALS = ['SIGINT', 'SIGTERM'] as const
+
 /**
- * `workset open` hands the terminal to the chosen tool (editor window / agent
- * session) — a handover exec, not a gated or JSON-checked call: inherit
- * stdio, `shell: false` (array argv, no shell interpolation), and propagate the
- * child's exact exit code. Nothing the child prints there can be relayed, so
- * it is reached only once nothing the binary would refuse is left (design
- * D8), in commander's order: the argv's parse refusal (the table parser's,
+ * The handover exec: inherit stdio, `shell: false` (array argv, no shell
+ * interpolation), and end as the child ends. cospec listens to the waited
+ * signals, so it lives until the child has ended and keeps its code. A child dies of
+ * one only when it is not waiting for a tool: cospec then dies of it too, since a
+ * shell stops its script on Ctrl-C only when its command was killed by the signal,
+ * not on 130.
+ *
+ * Only SIGTERM is passed on: a `kill` of cospec alone must end a run that waits
+ * at the tool picker. SIGINT is not. A terminal's Ctrl-C reaches the whole
+ * process group, the child included, and the binary ignores it only while the
+ * tool runs, so a second one that lands after the tool ended would kill the
+ * child and lose the tool's code.
+ */
+async function handOver(
+  ctx: CommandContext,
+  rest: string[],
+  { spelled = false }: { spelled?: boolean } = {},
+): Promise<number> {
+  const handover = openspecHandover(['workset', 'open', ...rest], {}, { spelled })
+  let child: Bun.Subprocess | undefined
+  // On Windows `kill` ends a process: only listen there.
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (signal === 'SIGTERM' && process.platform !== 'win32') child?.kill(signal)
+  }
+  // Before the spawn: a SIGTERM that lands during it is passed on after it returns.
+  for (const signal of WAITED_SIGNALS) process.on(signal, onSignal)
+  let code: number
+  try {
+    child = Bun.spawn(handover.cmd, {
+      cwd: ctx.cwd,
+      stdin: 'inherit',
+      stdout: 'inherit',
+      stderr: 'inherit',
+      env: handover.env,
+    })
+    code = await child.exited
+  } finally {
+    for (const signal of WAITED_SIGNALS) process.off(signal, onSignal)
+  }
+  // With no listener left the signal has its default action again. The code stands on Windows.
+  const ending = WAITED_SIGNALS.find((signal) => signal === child.signalCode)
+  if (ending !== undefined && process.platform !== 'win32') process.kill(process.pid, ending)
+  return code
+}
+
+/**
+ * `workset open` gives the chosen tool (editor window / agent session) cospec's
+ * own streams — a handover exec, not a gated or JSON-checked call. Nothing the
+ * child prints there can be relayed. With no terminal to prompt on it is handed
+ * over at once, the OpenSpec run spelling its own lines. On a terminal it is
+ * reached only once nothing the binary would refuse is left (design D8). The
+ * checks run in commander's order: the argv's parse refusal (the table parser's,
  * text on stderr even under `--json`, `--store-path`'s redirect included);
  * `--json`, which the binary refuses (`refuseOpenJson`); no terminal to
- * prompt on, where the call runs piped; the read-only pre-flight, where a
- * workset the binary would refuse is answered piped too; and a tool picker
- * whose stdin cannot be read, piped as with no terminal.
+ * prompt on; the read-only pre-flight, where a workset the binary would refuse
+ * is answered piped; and a tool picker whose stdin cannot be read, piped too.
  */
 export async function runWorksetOpen(
   ctx: CommandContext,
@@ -220,7 +268,7 @@ export async function runWorksetOpen(
     return EXIT.failure
   }
   if (ctx.flags.json) return refuseOpenJson(ctx, rest)
-  if (!terminal.interactive) return openPiped(ctx, rest)
+  if (!terminal.interactive) return handOver(ctx, rest, { spelled: true })
   const parsed = parseSubcommandArgs(row, open, rest)
   const name = parsed.ok ? parsed.parsed.positionals[0] : undefined
   if (!parsed.ok || name === undefined)
@@ -231,15 +279,7 @@ export async function runWorksetOpen(
   // given or saved the binary opens it unasked, so the tool keeps the terminal and its exit code.
   const picks = flagValue(parsed.parsed, '--tool') === undefined && saved.tool === undefined
   if (picks && stdinReadError() !== undefined) return openPiped(ctx, rest)
-  const handover = openspecHandover(['workset', 'open', ...rest])
-  const proc = Bun.spawn(handover.cmd, {
-    cwd: ctx.cwd,
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-    env: handover.env,
-  })
-  return await proc.exited
+  return handOver(ctx, rest)
 }
 
 /**

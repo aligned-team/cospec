@@ -323,6 +323,8 @@ export async function run(ctx: CommandContext): Promise<number> {
     stderr: 'pipe',
   })
   if (created.exitCode !== 0) {
+    // A `gh` ended by a signal has no status, and a null `exitCode` would exit 0.
+    const code = created.exitCode ?? EXIT.failure
     // gh failed after the user already typed their feedback (issues disabled,
     // network, rate limit, …): relay gh's own stderr and its exit code, but
     // still show the manual path rather than discarding the text.
@@ -337,11 +339,11 @@ export async function run(ctx: CommandContext): Promise<number> {
           repo: COSPEC_REPO,
         }),
       )
-      return created.exitCode === 0 ? EXIT.failure : created.exitCode
+      return code
     }
     process.stderr.write(created.stderr.toString())
     printManualBlock(title, body, url)
-    return created.exitCode
+    return code
   }
 
   const issueUrl = created.stdout.toString().trim()

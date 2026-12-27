@@ -340,7 +340,7 @@ row or its named subcommand declares (`takesNextToken`), after first taking out
 a program-level `--no-color`, which upstream never treats as a value. The
 terminal-handover leaves (`config edit`/`profile`/`reset --all` without `-y`,
 `workset open`) are the one exception: with inherited stdio there is nothing to
-respell, so they parse their whole argv with the table parser
+relay, so they parse their whole argv with the table parser
 (`prevalidateHandover`) and answer the redirect, or any other refusal the binary
 would give, without spawning.
 
@@ -651,29 +651,54 @@ interactive session a human is steering.
 
 Nothing the child prints on the handed-over terminal can be relayed, so each
 leaf first answers everything the binary would refuse, in commander's order
-(design D8 of `passthrough-json-and-doctor`): the argv's parse refusal
-(`prevalidateHandover`: the table parser over the leaf's own surface, short
-clusters split as commander splits them), text on stderr ahead of any `--json`
-envelope; then `--json` — `config`'s envelope, and for `workset open` a piped
-call relaying the binary's `workset_open_json_unsupported` document; then the
-binary's own interactivity test — `workset open` ports `isInteractive`
-(`OPEN_SPEC_INTERACTIVE=0`, `CI`, no TTY on stdin), `config profile` tests
-stdout and `config reset --all` tests stdin, which its confirm reads — and where
-it fails the call runs piped, declared exit codes and a post-condition, its
-answer relayed respelled and its exit code returned (`reset --all` forwards
-cospec's stdin to its confirm unmodified, the confirm deciding what it takes —
-an answer already waiting on the pipe is taken, where the binary's own answer to
-one depends on its telemetry timing — and a closed input cancels it — `130`,
-nothing reset; the prompt's SGR colour, which Bun's `styleText` emits on a pipe
-where Node's emits none, is stripped from the relay); then a read-only
-pre-flight — `workset list --json` (a list that itself refuses, exit 1 or an
-error in its `status[]` such as an unreadable worksets file, an unsaved name, or
-a workset with no member folder — every `stat` failure that means the path is
-not a usable folder counted as none, as the binary counts it — is answered
-through the piped call) and a piped `config profile` (any refusal but the
-interactive-mode one is relayed; only that one clears the handover).
-`config edit` has no non-interactive branch and always hands over. Every
-handover env sets `OPENSPEC_TELEMETRY=0` and `OPENSPEC_NO_COMPLETIONS=1`.
+(`workset open` with no terminal is the exception, below) (design D8 of
+`passthrough-json-and-doctor`): the argv's parse refusal (`prevalidateHandover`:
+the table parser over the leaf's own surface, short clusters split as commander
+splits them), text on stderr ahead of any `--json` envelope; then `--json` —
+`config`'s envelope, and for `workset open` a piped call relaying the binary's
+`workset_open_json_unsupported` document; then the binary's own interactivity
+test — `workset open` ports `isInteractive` (`OPEN_SPEC_INTERACTIVE=0`, `CI`, no
+TTY on stdin), `config profile` tests stdout and `config reset --all` tests
+stdin, which its confirm reads. Where it fails, `workset open` is handed over at
+once (below), and a `config` leaf runs piped, declared exit codes and a
+post-condition, its answer relayed respelled and its exit code returned
+(`reset --all` forwards cospec's stdin to its confirm unmodified, the confirm
+deciding what it takes — an answer already waiting on the pipe is taken, where
+the binary's own answer to one depends on its telemetry timing — and a closed
+input cancels it — `130`, nothing reset; the prompt's SGR colour, which Bun's
+`styleText` emits on a pipe where Node's emits none, is stripped from the
+relay); then a read-only pre-flight — `workset list --json` (a list that itself
+refuses, exit 1 or an error in its `status[]` such as an unreadable worksets
+file, an unsaved name, or a workset with no member folder — every `stat` failure
+that means the path is not a usable folder counted as none, as the binary counts
+it — is answered through the piped call) and a piped `config profile` (any
+refusal but the interactive-mode one is relayed; only that one clears the
+handover). `config edit` has no non-interactive branch and always hands over.
+Every handover env sets `OPENSPEC_TELEMETRY=0` and `OPENSPEC_NO_COMPLETIONS=1`.
+
+**`workset open` with no terminal.** The binary gives its own stdio to the tool
+it launches. A piped run would hold the binary's text and the tool's as one, and
+one exit code with two meanings. So cospec hands the run over, and marks it
+`spelled` in the OpenSpec run's marker. The entry then calls `spellConsole()`
+(`core/handover-preload.ts`): what OpenSpec prints to stderr through the console
+has its remedies spelled through cospec, and what the tool writes to the
+inherited descriptors is never read. The tool's bytes, streams, stdin and exit
+code (128+n for a signal) are the binary's. A run that ends with OpenSpec having
+printed nothing adds one `cospec:` line on stderr, and an exit 0 becomes 1.
+
+On a terminal or not, cospec listens to SIGINT and SIGTERM while a
+`workset open` handover runs, so it lives until the child has ended. The child
+ignores both only while it waits for a tool, and dies of them otherwise, as the
+binary does. Only SIGTERM is passed on, so that a `kill` of cospec alone ends a
+run waiting at the tool picker (on Windows nothing is passed on: `kill` ends a
+process there). SIGINT is not: a terminal's Ctrl-C reaches the whole process
+group, the child included, and a second one that lands after the tool ended,
+when the child no longer ignores it, would kill the child and lose the tool's
+code. So a SIGINT sent to cospec's process alone does nothing. A child dies of
+SIGINT or SIGTERM only when it is not waiting for a tool, so cospec then removes
+its listeners and sends itself that signal (not on Windows): a shell stops its
+script on Ctrl-C only when its command was killed by the signal, and an exit 130
+would let a loop run on.
 
 The `config profile` picker is the one handover that does not start in the
 invocation directory. After saving, the binary looks for `openspec/` in its
@@ -752,11 +777,11 @@ already taken, or the binary's own refusal, and stands. cospec then prints
 cancelled prompt on stdout, else `1` with nothing on stdout from a piped reset,
 where the binary under Node crashes. The `config profile` picker is given no
 stdin, so it cancels under the same exit rule; `completion uninstall` refuses
-before it asks; `workset open` runs piped only when its binary would ask for a
-tool (no `--tool`, none saved), and with a tool it hands the terminal over, so
-the tool keeps it and its exit code; `config edit` leaves stdin to the editor.
-Windows can wait on an empty read of a pipe, so nothing is tested there and only
-a forwarded read that fails is reported.
+before it asks; on a terminal `workset open` runs piped only when its binary
+would ask for a tool (no `--tool`, none saved), and with a tool it hands the
+terminal over, so the tool keeps it and its exit code; `config edit` leaves
+stdin to the editor. Windows can wait on an empty read of a pipe, so nothing is
+tested there and only a forwarded read that fails is reported.
 
 **cospec's own stdout and stderr** have one guard, installed once at boot
 (`ignoreBrokenPipe()` from `core/broken-pipe.ts`, called first in `main.ts`): a
@@ -989,7 +1014,8 @@ apps/cli/src/
 │   ├── extraction-root.ts  where the schema files are written: the cache, or a
 │   │                       private temp directory
 │   ├── readdir-preload.ts  Node's readdir order, loaded ahead of OpenSpec
-│   ├── handover-preload.ts closed-input prompts, loaded ahead of OpenSpec
+│   ├── handover-preload.ts closed-input prompts and spelled stderr, loaded ahead
+│   │                       of OpenSpec
 │   ├── passthrough-command.ts  global-flag threading for passthrough commands
 │   ├── change.ts           change discovery, .openspec.yaml, archive index,
 │   │                       the namespace-folder detector

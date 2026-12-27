@@ -61,6 +61,9 @@ interface Spawned {
     argv: string[]
     env: Record<string, string | undefined>
     prompts: boolean | undefined
+    spelled: boolean | undefined
+    /** How many SIGINT and SIGTERM listeners there were when the handover was spawned. */
+    listening: [sigint: number, sigterm: number]
   }[]
   /**
    * Every spawn that does not start the source entry under `SOURCE_RUN_FLAGS` with the hidden word
@@ -79,7 +82,12 @@ interface Spawned {
 function splitCall(
   cmd: string[],
   env: Record<string, string | undefined> = {},
-): { isEntry: boolean; prompts: boolean | undefined; fromWord: string[] } {
+): {
+  isEntry: boolean
+  prompts: boolean | undefined
+  spelled: boolean | undefined
+  fromWord: string[]
+} {
   const at = cmd.indexOf(OPENSPEC_ENTRY)
   const head = [process.execPath, ...SOURCE_RUN_FLAGS, CLI_ENTRY]
   const marker = env[OPENSPEC_CALL_ENV]
@@ -90,14 +98,22 @@ function splitCall(
       head.every((arg, index) => cmd[index] === arg) &&
       call?.parent === process.pid,
     prompts: call?.prompts,
+    spelled: call?.spelled,
     fromWord: cmd.slice(at),
   }
+}
+
+/** What a stubbed handover gives back in place of the run it would have spawned. */
+interface FakeRun {
+  exited: Promise<number>
+  kill?: (signal: NodeJS.Signals) => void
 }
 
 /** Runs `fn` with `Bun.spawn` answered by `answer` and process output captured. */
 async function stubbed<T>(
   answer: (argv: string[]) => Answer | Error,
   fn: () => Promise<T>,
+  handover: FakeRun = { exited: Promise.resolve(0) },
 ): Promise<{ value: T | undefined; error: unknown; spawned: Spawned }> {
   const spawned: Spawned = {
     piped: [],
@@ -113,11 +129,16 @@ async function stubbed<T>(
   const originalErr = process.stderr.write
   // @ts-expect-error — test-only override of Bun.spawn's overloaded signature.
   Bun.spawn = (cmd: string[], opts: { stdin?: unknown; env?: Record<string, string> }) => {
-    const { isEntry, prompts, fromWord } = splitCall(cmd, opts.env)
+    const { isEntry, prompts, spelled, fromWord } = splitCall(cmd, opts.env)
     if (!isEntry) spawned.notTheEntry.push(cmd)
     if (opts?.stdin === 'inherit') {
-      spawned.handovers.push({ argv: fromWord.slice(1), env: opts.env ?? {}, prompts })
-      return { exited: Promise.resolve(0) }
+      const argv = fromWord.slice(1)
+      const listening: [number, number] = [
+        process.listenerCount('SIGINT'),
+        process.listenerCount('SIGTERM'),
+      ]
+      spawned.handovers.push({ argv, env: opts.env ?? {}, prompts, spelled, listening })
+      return handover
     }
     const argv = fromWord.slice(2)
     if (prompts === true) spawned.pipedPrompting.push(argv)
@@ -331,6 +352,57 @@ describe('workset open: the read-only pre-flight on a terminal', () => {
 
   const refusal = { stderr: "Error: Workset 'nope' is not saved on this machine.\n", exitCode: 1 }
 
+  test('with no terminal: one handover that spells its own lines, no piped call', async () => {
+    const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
+    const { value, spawned } = await stubbed(
+      () => refusal,
+      () => open(ctxFor('/repo'), ['w1'], { interactive: false }),
+    )
+    expect(spawned.piped).toEqual([])
+    expect(spawned.handovers.map(({ argv, spelled }) => ({ argv, spelled }))).toEqual([
+      { argv: ['workset', 'open', 'w1'], spelled: true },
+    ])
+    expect(value).toBe(0)
+  })
+
+  test('the handover is spawned with SIGINT and SIGTERM already listened to', async () => {
+    const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
+    const before = [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]
+    const { spawned } = await stubbed(
+      () => refusal,
+      () => open(ctxFor('/repo'), ['w1'], { interactive: false }),
+    )
+    expect(spawned.handovers.map(({ listening }) => listening)).toEqual([
+      [before[0]! + 1, before[1]! + 1],
+    ])
+    expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(before)
+  })
+
+  // The listeners are called directly and the run is a fake, so no real signal and no timing.
+  test.skipIf(process.platform === 'win32')(
+    'while the run is alive, SIGTERM is passed on to it and SIGINT is not',
+    async () => {
+      const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
+      const signals = ['SIGINT', 'SIGTERM'] as const
+      const before = new Map(signals.map((signal) => [signal, process.listeners(signal)]))
+      const sent: NodeJS.Signals[] = []
+      const run = Promise.withResolvers<number>()
+      const opened = stubbed(
+        () => refusal,
+        () => open(ctxFor('/repo'), ['w1'], { interactive: false }),
+        { exited: run.promise, kill: (signal) => sent.push(signal) },
+      )
+      for (const signal of signals) {
+        const added = process.listeners(signal).filter((l) => !before.get(signal)!.includes(l))
+        expect(added, signal).toHaveLength(1)
+        added[0]!(signal)
+      }
+      run.resolve(3)
+      expect((await opened).value).toBe(3)
+      expect(sent).toEqual(['SIGTERM'])
+    },
+  )
+
   test('an unsaved name is answered through the piped call', async () => {
     const open = exported<RunWorksetOpen>(worksetModule, 'runWorksetOpen')
     const { value, spawned } = await stubbed(
@@ -386,6 +458,7 @@ describe('workset open: the read-only pre-flight on a terminal', () => {
     expect(spawned.handovers.map((h) => h.argv)).toEqual([
       ['workset', 'open', 'w1', '--tool', 'code'],
     ])
+    expect(spawned.handovers.map((h) => h.spelled)).toEqual([undefined])
     expect(value).toBe(0)
   })
 
