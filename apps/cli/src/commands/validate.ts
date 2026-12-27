@@ -1117,6 +1117,7 @@ async function validateSpecs(
   root: Root,
   only: string | undefined,
   strict: boolean,
+  abandoned: () => boolean = () => false,
 ): Promise<ItemReport[]> {
   const caps = livingSpecFiles(root.base).filter((c) => only === undefined || c.id === only)
   if (caps.length === 0) return []
@@ -1127,8 +1128,11 @@ async function validateSpecs(
   const delegated = new Map<string, Issue[]>()
   const readable = reads.filter(({ read }) => 'text' in read).map(({ cap }) => cap.id)
   const alone = async (): Promise<void> => {
-    for (const id of readable)
+    for (const id of readable) {
+      // No run starts once the caller will discard the reports.
+      if (abandoned()) return
       delegated.set(id, delegatedIssues(await delegate(root, [id, '--type', 'spec']), id, false))
+    }
   }
   // The binary's sweep answers for every spec only in a sweep where every
   // spec is readable. A named spec is asked for alone, as is every readable
@@ -1423,7 +1427,7 @@ function normalizeConcurrency(value: string | undefined): number | undefined {
   return Number.isNaN(n) || n <= 0 ? undefined : n
 }
 
-/** How many change validations run at once: `--concurrency`, else `OPENSPEC_CONCURRENCY`, else 6. */
+/** How many validations run at once: `--concurrency`, else `OPENSPEC_CONCURRENCY`, else 6. */
 export function concurrencyBound(
   flag: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
@@ -1437,23 +1441,31 @@ export function concurrencyBound(
 
 /**
  * `fn` over `items` with at most `limit` calls in flight, the results in
- * input order whatever order they settle in (design D7). A rejection rejects
- * the whole pool, as `Promise.all` did.
+ * input order whatever order they settle in (design D7). After a failure no
+ * item is taken, and the pool rejects with the first failure once the calls in
+ * flight have ended. `failed` tells such a call that this has happened.
  */
 export async function mapPool<T, R>(
   items: readonly T[],
   limit: number,
-  fn: (item: T) => Promise<R>,
+  fn: (item: T, failed: () => boolean) => Promise<R>,
 ): Promise<R[]> {
   const results = Array.from<R>({ length: items.length })
+  const failures: unknown[] = []
+  const failed = (): boolean => failures.length > 0
   let next = 0
   const worker = async (): Promise<void> => {
-    while (next < items.length) {
+    while (!failed() && next < items.length) {
       const index = next++
-      results[index] = await fn(items[index]!)
+      try {
+        results[index] = await fn(items[index]!, failed)
+      } catch (error) {
+        failures.push(error)
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (failed()) throw failures[0]
   return results
 }
 
@@ -1672,25 +1684,46 @@ async function validate(ctx: CommandContext): Promise<number> {
     const doSpecs = wantSpecs || wantAll || !bulk
     if (doChanges) kinds.push('change')
     if (doSpecs) kinds.push('spec')
+    const queue: ((failed: () => boolean) => Promise<ItemReport[]>)[] = []
     if (doChanges) {
       const { ctx: ctxRules, warning } = readValidateContext(base)
       if (warning !== undefined) warnings.push(warning)
-      const bound = concurrencyBound(flagValue(parsed, '--concurrency'))
       // One change that throws an errno failure is that change's ERROR, never
       // the whole sweep's, as the binary's queue records a failed item.
-      const reports = await mapPool(changes, bound, async (change) => {
-        const start = Date.now()
-        try {
-          const report = await validateChange(root, change, ctxRules, { strict, fast })
-          return { ...report, durationMs: Date.now() - start }
-        } catch (error) {
-          const failed = erroredChange(base, change.id, error)
-          return { ...failed, durationMs: Date.now() - start }
-        }
-      })
-      items.push(...reports)
+      for (const change of changes)
+        queue.push(async () => {
+          const start = Date.now()
+          try {
+            const checked = await validateChange(root, change, ctxRules, { strict, fast })
+            return [{ ...checked, durationMs: Date.now() - start }]
+          } catch (error) {
+            const failed = erroredChange(base, change.id, error)
+            return [{ ...failed, durationMs: Date.now() - start }]
+          }
+        })
     }
-    if (doSpecs) items.push(...(await validateSpecs(root, undefined, strict)))
+    // The living specs are one item of the same pool, their reports kept apart
+    // so they follow the changes'. The sweep never rejects: a change's failure
+    // is the answer, whichever of the two failed first.
+    let specs: ItemReport[] = []
+    const specFailures: unknown[] = []
+    const sweep = async (failed: () => boolean): Promise<ItemReport[]> => {
+      try {
+        specs = await validateSpecs(root, undefined, strict, failed)
+      } catch (error) {
+        specFailures.push(error)
+      }
+      return []
+    }
+    const bound = concurrencyBound(flagValue(parsed, '--concurrency'))
+    // Above a bound of 1 the sweep is taken first, to run beside the changes.
+    // At 1 nothing runs beside it, and it goes last: a change that fails the
+    // command then costs no sweep, as the changes come first.
+    let runs = queue
+    if (doSpecs) runs = bound > 1 ? [sweep, ...queue] : [...queue, sweep]
+    const reports = await mapPool(runs, bound, (start, failed) => start(failed))
+    if (specFailures.length > 0) throw specFailures[0]
+    items.push(...reports.flat(), ...specs)
   }
 
   // The findings report's exit code is always the full report's.

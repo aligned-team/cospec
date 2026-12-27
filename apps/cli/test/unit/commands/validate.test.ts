@@ -340,6 +340,33 @@ describe('the bulk validation pool (verification 7.7)', () => {
       expect(results).toEqual([0, 10, 20, 30, 40, 50, 60, 70])
     })
 
+  test('a failure starts no further item and rejects after the calls in flight', async () => {
+    const calls = [0, 1, 2, 3].map(() => Promise.withResolvers<void>())
+    const started: number[] = []
+    let sawFailure: (() => boolean) | undefined
+    let outcome: unknown = 'pending'
+    const pool = mapPool([0, 1, 2, 3], 2, (n, failed) => {
+      started.push(n)
+      sawFailure = failed
+      return calls[n]!.promise
+    }).then(
+      () => (outcome = 'resolved'),
+      (error: unknown) => (outcome = error),
+    )
+
+    const first = new Error('first')
+    calls[0]!.reject(first)
+    await Bun.sleep(5)
+    expect(started).toEqual([0, 1])
+    expect(outcome).toBe('pending')
+    expect(sawFailure!()).toBe(true)
+
+    calls[1]!.reject(new Error('second'))
+    await pool
+    expect(outcome).toBe(first)
+    expect(started).toEqual([0, 1])
+  })
+
   test('a bad OPENSPEC_CONCURRENCY falls back to the default; the flag outranks the env', () => {
     expect(concurrencyBound(undefined, { OPENSPEC_CONCURRENCY: 'abc' })).toBe(6)
     expect(concurrencyBound('4', { OPENSPEC_CONCURRENCY: '3' })).toBe(4)
