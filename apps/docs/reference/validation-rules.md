@@ -27,15 +27,15 @@ cospec validate [name] [--all|--changes|--specs|--archived] [--type change|spec]
                 [--report full|findings] [--concurrency <n>] [--strict] [--json] [--fast]
 ```
 
-| Flag                        | Effect                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(no args)_                 | defaults to `--all`                                                                                                                            |
-| `--strict`                  | promotes every WARNING to blocking — this is what hooks and CI use                                                                             |
-| `--fast`                    | skips the archive-precondition checks (used internally by `apply`)                                                                             |
-| `--json`                    | machine-readable output (shape below)                                                                                                          |
-| `--type <change\|spec>`     | forces the kind of the named item, in any case; any other value is ignored, as OpenSpec ignores it                                             |
-| `--report <full\|findings>` | the full report (the default) or only the items with findings — needs a bulk scope and no name                                                 |
-| `--concurrency <n>`         | at most `n` change validations at once in a bulk scope; else `OPENSPEC_CONCURRENCY`, else 6 — a value that isn't a positive integer is ignored |
+| Flag                        | Effect                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(no args)_                 | defaults to `--all`                                                                                                                                                       |
+| `--strict`                  | promotes every WARNING to blocking — this is what hooks and CI use                                                                                                        |
+| `--fast`                    | skips the archive-precondition checks (used internally by `apply`)                                                                                                        |
+| `--json`                    | machine-readable output (shape below)                                                                                                                                     |
+| `--type <change\|spec>`     | forces the kind of the named item, in any case; any other value is ignored, as OpenSpec ignores it                                                                        |
+| `--report <full\|findings>` | the full report (the default) or only the items with findings — needs a bulk scope and no name                                                                            |
+| `--concurrency <n>`         | at most `n` validations at once in a bulk scope, the living specs counting as one; else `OPENSPEC_CONCURRENCY`, else 6 — a value that isn't a positive integer is ignored |
 
 Exit code is `1` if there are errors (or warnings under `--strict`), otherwise
 `0` — under `--report findings` too, which only narrows what is printed.
