@@ -197,10 +197,12 @@ are disciplined passthroughs (no gate, full wrapped-call discipline);
 terminal-handover class instead (inherited stdio, verbatim child exit code, no
 `--json`), each pre-validated before the handover — its argv refused by the
 table parser as the binary would refuse it, and piped instead when it could not
-be interactive or the binary would refuse it anyway; see docs/architecture.md
-and docs/stores.md. `config profile`'s picker starts in an empty private
-directory, so the wrapped binary never runs its own `update` in a project; a new
-handover must never reach the binary's `init` or `update`.
+be interactive or the binary would refuse it anyway, except that `workset open`
+with no terminal is handed over at once, the OpenSpec run spelling its own
+stderr remedies (`spellConsole`); see docs/architecture.md and docs/stores.md.
+`config profile`'s picker starts in an empty private directory, so the wrapped
+binary never runs its own `update` in a project; a new handover must never reach
+the binary's `init` or `update`.
 
 **One place starts OpenSpec** — the executable has two entries: `src/index.ts`
 loads cospec (`main.ts`), or OpenSpec's CLI (`openspec-entry.ts`) for the spawn

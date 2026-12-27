@@ -23,7 +23,7 @@ export const notRelayed = {
   HANDOVER_SESSION_PROFILE:
     "`config profile` with no preset, on a TTY once its pre-flight has cleared the handover (`commands/config.ts` runHandover): the interactive menu's session output, on the inherited terminal no relay reads; with no TTY on stdout or an unreadable config cospec runs the call piped and relays it respelled",
   HANDOVER_SESSION_WORKSET_OPEN:
-    '`workset open` on a TTY for a saved workset with a surviving member folder (`commands/workset.ts` runWorksetOpen), when the tool it resolves cannot be found or launched: printed on the inherited terminal no relay reads; with no TTY, `CI` or `OPEN_SPEC_INTERACTIVE=0` cospec runs the call piped and relays it respelled',
+    '`workset open` on a TTY for a saved workset with a surviving member folder (`commands/workset.ts` runWorksetOpen), when the tool it resolves cannot be found or launched: printed on the inherited terminal no relay reads; with no TTY, `CI` or `OPEN_SPEC_INTERACTIVE=0` cospec hands the run over marked `spelled`, and the run respells its own stderr lines (`spellConsole`)',
   VERSION:
     "upstream's update check is off under the wrapped env (`OPENSPEC_TELEMETRY=0`, `WRAPPED_ENV`), and cospec has no `upgrade` command",
   TELEMETRY:

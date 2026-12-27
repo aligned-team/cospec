@@ -16,6 +16,11 @@ export interface OpenspecCall {
   /** Whether OpenSpec may prompt in this run. */
   prompts: boolean
   /**
+   * Set when nobody relays what this run prints, so it spells its own stderr remedies through
+   * cospec (`spellConsole`).
+   */
+  spelled?: boolean
+  /**
    * Where the schema files may be written. Both are absolute: the run may have another working
    * directory than the cospec that resolved them.
    */

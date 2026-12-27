@@ -382,7 +382,6 @@ describe('the delegated reads relay a failure the binary answers in text', () =>
       wrapped: ['workset', 'open'],
       argv: ['workset', 'open', 'x', '--json'],
     },
-    { name: 'workset open x', wrapped: ['workset', 'open'], argv: ['workset', 'open', 'x'] },
   ]
   for (const row of rows) {
     test(

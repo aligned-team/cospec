@@ -370,11 +370,10 @@ change-lifecycle steps:
   over to whatever editor or agent session the workset points at — inherited
   stdio, the child's exact exit code — once nothing OpenSpec would refuse is
   left; under `--json` it opens nothing and relays OpenSpec's refusal of the
-  mode, and with no terminal it runs piped (the `workset` row on
-  [Commands](/reference/commands) has the details). Worksets never take a
-  `--store` flag at all — they're local views, not store operations — so
-  `cospec workset` never threads `--store` the way every other command on this
-  page does.
+  mode. How it runs and ends with no terminal is on the `workset` row on
+  [Commands](/reference/commands). Worksets never take a `--store` flag at all —
+  they're local views, not store operations — so `cospec workset` never threads
+  `--store` the way every other command on this page does.
 
 ## `cospec doctor` also checks store health
 

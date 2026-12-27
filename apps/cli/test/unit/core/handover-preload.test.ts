@@ -1,6 +1,6 @@
 // The console and closed-input half of an OpenSpec run that may prompt
 // (`core/handover-preload.ts`): importing it does nothing, `answerClosedInput` routes the console
-// through the process streams. That a handover spawn asks for it, and that a prompt whose input has
+// through the process streams, and `spellConsole` spells what an unrelayed run says on stderr. That a handover spawn asks for it, and that a prompt whose input has
 // closed is then answered, is `../json-envelope.test.ts`'s.
 
 import { describe, expect, test } from 'bun:test'
@@ -139,4 +139,73 @@ describe('the preload ignores a console write whose reader has gone, as Node doe
       ])
       expect({ stdout, stderr }).toEqual({ stdout: 'still alive\nrc=7\n', stderr: '' })
     }, 10_000)
+})
+
+describe('spellConsole, for a run nobody relays', () => {
+  const REMEDY = 'Create it first: openspec workset create w1'
+  const SPELLED = 'Create it first: cospec workset create w1'
+
+  /** A run that loads both halves, then does `source`. */
+  function spelling(source: string): { stdout: string; stderr: string; exitCode: number } {
+    const script = answering(`const { spellConsole } = await import(${JSON.stringify(MODULE)})
+spellConsole()
+${source}`)
+    const proc = Bun.spawnSync([process.execPath, ...SOURCE_RUN_FLAGS, script], {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    return {
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+      exitCode: proc.exitCode,
+    }
+  }
+
+  test('a stderr line is spelled; stdout and what a child prints are not', () => {
+    const run = spelling(`console.error(${JSON.stringify(REMEDY)})
+console.log(${JSON.stringify(REMEDY)})
+const { spawnSync } = await import('node:child_process')
+spawnSync('sh', ['-c', 'printf "%s\\n" "$0"; printf "%s\\n" "$0" >&2', ${JSON.stringify(REMEDY)}], {
+  stdio: 'inherit',
+})`)
+    expect(run.stderr).toBe(`${SPELLED}\n${REMEDY}\n`)
+    expect(run.stdout).toBe(`${REMEDY}\n${REMEDY}\n`)
+    expect(run.exitCode).toBe(0)
+  })
+
+  test('a `%s` in a path stays', () => {
+    const run = spelling(`console.error('  Workspace file: %s', '/tmp/a%sb%d')
+console.warn('/tmp/%s/%o')`)
+    expect(run.stderr).toBe('  Workspace file: /tmp/a%sb%d\n/tmp/%s/%o\n')
+  })
+
+  for (const [code, ended] of [
+    [0, 1],
+    [3, 3],
+  ] as const) {
+    const line = `cospec: the OpenSpec run exited ${code} without saying what it did\n`
+    test(`a silent exit ${code} ends ${ended}, with a line`, () => {
+      expect(spelling(`process.exitCode = ${code}`)).toEqual({
+        stdout: '',
+        stderr: line,
+        exitCode: ended,
+      })
+    })
+    test(`a silent process.exit(${code}) ends ${ended}, with a line`, () => {
+      expect(spelling(`process.exit(${code})`)).toEqual({
+        stdout: '',
+        stderr: line,
+        exitCode: ended,
+      })
+    })
+  }
+
+  test('a run that spoke keeps its code and adds nothing', () => {
+    expect(spelling(`console.log('Opening')\nprocess.exitCode = 3`)).toEqual({
+      stdout: 'Opening\n',
+      stderr: '',
+      exitCode: 3,
+    })
+  })
 })

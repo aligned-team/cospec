@@ -201,6 +201,7 @@ function sourceEntry(): string[] {
 
 export interface OpenspecSpawnOptions {
   prompts?: boolean
+  spelled?: boolean
   /** Whether this cospec is a compiled executable. */
   standalone?: boolean
 }
@@ -213,9 +214,14 @@ export interface OpenspecSpawnOptions {
 export function openspecSpawn(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
-  { prompts = false, standalone = Bun.isStandaloneExecutable }: OpenspecSpawnOptions = {},
+  {
+    prompts = false,
+    spelled = false,
+    standalone = Bun.isStandaloneExecutable,
+  }: OpenspecSpawnOptions = {},
 ): { cmd: string[]; env: Record<string, string | undefined> } {
   const call: OpenspecCall = { parent: process.pid, prompts, places: extractionPlaces() }
+  if (spelled) call.spelled = true
   const childEnv = withoutWithheldBunEnv(env)
   // Bun places its transpiler cache under `XDG_CACHE_HOME` and reads a relative one from the
   // working directory, which this run may have in a project. A compiled binary transpiles nothing.
@@ -236,8 +242,13 @@ export function openspecSpawn(
 export function openspecHandover(
   args: readonly string[],
   env: Readonly<Record<string, string>> = {},
+  { spelled }: Pick<OpenspecSpawnOptions, 'spelled'> = {},
 ): { cmd: string[]; env: Record<string, string | undefined> } {
-  return openspecSpawn(args, { ...process.env, ...env, ...SILENCED_ENV }, { prompts: true })
+  return openspecSpawn(
+    args,
+    { ...process.env, ...env, ...SILENCED_ENV },
+    { prompts: true, spelled },
+  )
 }
 
 /**

@@ -1,5 +1,6 @@
 // What the OpenSpec run loads ahead of OpenSpec wherever it may prompt: every terminal handover,
-// and `config reset --all` run piped. Importing it does nothing; `answerClosedInput` acts.
+// and `config reset --all` run piped. Importing it does nothing; `answerClosedInput` and
+// `spellConsole` act.
 //
 // Under Node, the binary's inquirer prompts answer a closed input (Ctrl-D on a terminal, an ended
 // pipe) through signal-exit: readline closes, the event loop empties, Node emits `exit` through
@@ -35,6 +36,8 @@
 // as the binary leaves it.
 
 import { format } from 'node:util'
+
+import { respellRemedies } from './remedies.ts'
 
 /**
  * Every console method the pinned binary calls, and the process stream Node's
@@ -85,5 +88,29 @@ export function answerClosedInput(): void {
     emitted = true
     emitter.emit('exit', process.exitCode ?? code, null)
     setImmediate(() => {})
+  })
+}
+
+/**
+ * For a run whose output nobody relays: spells the remedies in what OpenSpec prints to stderr
+ * through cospec, and fails a run that ends without printing anything. Only the console is wrapped,
+ * so what a program OpenSpec starts writes to the inherited streams is never read. Call it after
+ * `answerClosedInput`, whose writers it wraps.
+ */
+export function spellConsole(): void {
+  let said = false
+  for (const method of Object.keys(CONSOLE_ROUTES) as (keyof typeof CONSOLE_ROUTES)[]) {
+    const print = console[method]
+    console[method] = (...args: unknown[]) => {
+      said = true
+      // `%s`, so a `%` in a respelled path is not read as a format.
+      if (CONSOLE_ROUTES[method] === 'stderr') print('%s', respellRemedies(format(...args)))
+      else print(...args)
+    }
+  }
+  process.on('exit', (code) => {
+    if (said) return
+    write(process.stderr, [`cospec: the OpenSpec run exited ${code} without saying what it did`])
+    if (code === 0) process.exitCode = 1
   })
 }

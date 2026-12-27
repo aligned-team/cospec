@@ -336,6 +336,12 @@ describe('openspecSpawn: the one place the OpenSpec entry is started from', () =
     expect(call(env)).toMatchObject({ parent: process.pid, prompts: true })
   })
 
+  test('openspecHandover sets spelled only when asked', () => {
+    expect(call(openspecHandover(['workset', 'open']).env)).not.toHaveProperty('spelled')
+    const asked = openspecHandover(['workset', 'open'], {}, { spelled: true })
+    expect(call(asked.env)).toMatchObject({ prompts: true, spelled: true })
+  })
+
   test.each([
     ['a plain call', undefined, false],
     ['a call that may prompt', true, true],

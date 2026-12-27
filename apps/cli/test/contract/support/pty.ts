@@ -10,9 +10,11 @@
 // (0x03) and Ctrl-D (0x04) reach it as keypresses; typed ahead, the line
 // discipline would still be canonical and answer them itself (SIGINT, EOF).
 
-/** What one pseudo-terminal run observed: the terminal's text and the child's exit code. */
+/** What one pseudo-terminal run observed: the terminal's text and how the child ended. */
 export interface PtyRun {
   exitCode: number
+  /** The signal that ended the child; null when it exited, with 128 plus a number or otherwise. */
+  signalCode: Bun.Subprocess['signalCode']
   /** Everything the child wrote to the terminal. */
   output: string
 }
@@ -25,11 +27,12 @@ export const CTRL_D = String.fromCharCode(0x04)
 
 /**
  * A key pressed at a prompt, once the terminal shows `after`: `send`, the bytes
- * it types (`CTRL_C`, `CTRL_D`), or `signal`, sent to the child instead.
+ * it types (`CTRL_C`, `CTRL_D`), or `signal`, sent instead to the child, or with
+ * `group` to the child's process group, which it leads.
  */
 export type PtyKey = { after: string } & (
-  | { send: string; signal?: never }
-  | { signal: NodeJS.Signals; send?: never }
+  | { send: string; signal?: never; group?: never }
+  | { signal: NodeJS.Signals; group?: boolean; send?: never }
 )
 
 /** How long a run may take, unless its caller says, before the driver kills it and fails. */
@@ -106,6 +109,7 @@ export async function ptyRun(
       from = end
       await Bun.sleep(SETTLE_MS)
       if (key.signal === undefined) terminal.write(key.send)
+      else if (key.group === true) process.kill(-proc.pid, key.signal)
       else proc.kill(key.signal)
     }
     const exitCode = await proc.exited
@@ -114,7 +118,7 @@ export async function ptyRun(
       throw new Error(
         `pty: ${cmd.join(' ')} outlived ${deadlineMs}ms; terminal: ${JSON.stringify(text())}`,
       )
-    return { exitCode, output: text() }
+    return { exitCode, signalCode: proc.signalCode, output: text() }
   } finally {
     clearTimeout(timer)
     if (!terminal.closed) terminal.close()

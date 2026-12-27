@@ -23,6 +23,8 @@ interface GhStubOpts {
   createStdout?: string
   /** stderr `gh issue create` prints on failure. */
   createStderr?: string
+  /** signal `gh issue create` kills itself with, in place of an exit code. */
+  createSignal?: 'KILL'
 }
 
 /**
@@ -46,7 +48,7 @@ fi
 if [ "$1" = "issue" ] && [ "$2" = "create" ]; then
   printf '%s' ${JSON.stringify(createStderr)} 1>&2
   printf '%s' ${JSON.stringify(createStdout)}
-  exit ${createExit}
+  ${opts.createSignal === undefined ? `exit ${createExit}` : `kill -${opts.createSignal} $$`}
 fi
 exit 1
 `
@@ -161,6 +163,25 @@ describe('cospec feedback (native, aligned-team/cospec)', () => {
     expect(res.stderr).toContain('rate limited')
     expect(res.stdout).toContain('FORMATTED FEEDBACK')
     expect(res.stdout).toContain('Please submit your feedback manually')
+  })
+
+  test('gh killed by a signal: exit 1, the manual block', async () => {
+    const { path } = stubGh({ createSignal: 'KILL' })
+    const cwd = mkTempRepo()
+    const res = await cospec(['feedback', 'killed case'], { cwd, env: { PATH: path } })
+    expect(res.exitCode).toBe(1)
+    expect(res.stdout).toContain('FORMATTED FEEDBACK')
+    expect(res.stdout).toContain('Please submit your feedback manually')
+  })
+
+  test('gh killed by a signal, --json: exit 1, submitted:false', async () => {
+    const { path } = stubGh({ createSignal: 'KILL' })
+    const cwd = mkTempRepo()
+    const res = await cospec(['feedback', 'killed case', '--json'], { cwd, env: { PATH: path } })
+    expect(res.exitCode).toBe(1)
+    const body = JSON.parse(res.stdout.trim()) as { submitted: boolean; url: string }
+    expect(body.submitted).toBe(false)
+    expect(body.url).toContain('https://github.com/aligned-team/cospec/issues/new?')
   })
 
   test('a bare usage error (no message) exits 1 with no gh invocation', async () => {
