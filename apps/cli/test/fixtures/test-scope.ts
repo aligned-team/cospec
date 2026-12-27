@@ -176,6 +176,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   // names (`fixtureUses`).
   'test/fixtures/support.ts': { reads: ['apps/cli/test/fixtures/ordered-listings-preload.ts'] },
   'test/fixtures/test-scope.ts': { none: 'the selector itself' },
+  'test/integration/apply-overlap.test.ts': { reads: ['openspec/schemas/**'] },
   // `scripts/generate-self update --check` over this repository: what it manages, and the root
   // config files whose legacy OpenSpec block it looks for.
   'test/integration/generate-self-home.test.ts': {
