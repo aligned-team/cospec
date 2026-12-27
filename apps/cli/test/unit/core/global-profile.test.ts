@@ -1,5 +1,5 @@
 // Task 5.1 of workflow-profiles: the one reader of the machine-global workflow settings. It
-// runs the real `openspec config path`, so every row points XDG_CONFIG_HOME at a temp dir.
+// reads the file the environment names, so every row points XDG_CONFIG_HOME at a temp dir.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'

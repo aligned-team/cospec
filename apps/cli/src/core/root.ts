@@ -19,8 +19,8 @@
 //      A planning root always wins (`nearest`); a `store:` pointer on it is
 //      ignored with a warning. Only a config-only root follows its pointer
 //      (`declared`); without one it is itself the root (`nearest`), else
-//   3. the machine-global `defaultStore` (`global_default`), read through the
-//      wrapped binary only once the walk found nothing, else
+//   3. the machine-global `defaultStore` (`global_default`), read from the
+//      global config file only once the walk found nothing, else
 //   4. a hard error when stores are registered, naming the one whose id is the
 //      kebab-cased name of the cwd's `origin` when there is one (a suggestion,
 //      never a selection; git runs only here, never for `templates`/`schema`),
@@ -39,12 +39,14 @@
 // surfaces it in `instructions`) and is deliberately NOT a root override — it
 // never redirects where a change is created or gated.
 
-import { readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync, realpathSync, type Stats, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { parse as parseYaml } from 'yaml'
 
 import type { ProbeShell } from './git-origin.ts'
+import { globalConfigPath } from './global-config.ts'
 import { KEBAB_ID } from './kebab-id.ts'
 import { isNestedWorktreeRoot } from './nested-checkout.ts'
 import {
@@ -730,7 +732,7 @@ const warnedInvalidJsonPaths = new Set<string>()
 
 /**
  * The machine-global config document, read as upstream's `getGlobalConfig()` reads it: the file
- * at the path `openspec config path` prints (so path discovery stays the binary's), parsed as
+ * at the path `openspec config path` prints (`globalConfigPath` computes the same one), parsed as
  * JSON. Upstream's documented contract is "defaults if the file doesn't exist or is invalid":
  * ANY failure to read or parse the file (missing, a directory, no read permission, not JSON) and
  * a JSON root that is not an object carry no document, and only a file that is not JSON warns,
@@ -746,19 +748,33 @@ export async function readGlobalConfigDocument(
   return (await readGlobalConfig(cwd, opts)).document
 }
 
-/** The machine-global config path the binary reports, and its document when it has one. */
+/** Whether a process can be started in `cwd`. */
+function canEnter(cwd: string): boolean {
+  try {
+    accessSync(cwd, constants.X_OK)
+    return statSync(cwd).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The machine-global config path, and its document when it has one. A relative path is read from
+ * this process's directory, never from `cwd`, which only decides whether the read is refused.
+ */
 export async function readGlobalConfig(
   cwd: string,
   opts: { warn?: boolean } = {},
 ): Promise<{ path: string; document?: Record<string, unknown> }> {
-  const result = await runOpenspec(['config', 'path'], {
-    cwd,
-    expect: {
-      exitCodes: [0],
-      postCondition: (r) => /^[^\n]+\n$/u.test(r.stdout) || 'did not print one path',
-    },
-  })
-  const configPath = result.stdout.slice(0, -1)
+  const configPath = globalConfigPath(process.env, homedir(), process.platform)
+  if (configPath.includes('\n') || !canEnter(cwd))
+    await runOpenspec(['config', 'path'], {
+      cwd,
+      expect: {
+        exitCodes: [0],
+        postCondition: (r) => /^[^\n]+\n$/u.test(r.stdout) || 'did not print one path',
+      },
+    })
   if (!exists(configPath)) return { path: configPath }
   let body: string | null
   try {

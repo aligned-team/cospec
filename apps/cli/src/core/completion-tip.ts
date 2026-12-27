@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 
 import { type InstallShell, isCompletionInstalled } from './completions/install.ts'
+import { globalConfigDir, globalConfigPath } from './global-config.ts'
 import { optOut } from './opt-out.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -43,15 +44,6 @@ export type CompletionTipOutcome =
 export function ciSuppresses(env: Env): boolean {
   const value = env.CI
   return value !== undefined && !CI_OFF.has(value.trim().toLowerCase())
-}
-
-/** The machine-global config dir, as the binary's `getGlobalConfigDir` resolves it. */
-export function globalConfigDir(env: Env, home: string, platform: NodeJS.Platform): string {
-  if (env.XDG_CONFIG_HOME) return join(env.XDG_CONFIG_HOME, 'openspec')
-  if (platform === 'win32') {
-    return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'openspec')
-  }
-  return join(home, '.config', 'openspec')
 }
 
 type RawConfig =
@@ -124,7 +116,7 @@ function recordSeen(configDir: string, configPath: string): boolean {
 export async function offerCompletionTip(input: CompletionTipInput): Promise<CompletionTipOutcome> {
   if (optOut(input.env, 'NO_COMPLETIONS') || ciSuppresses(input.env)) return 'suppressed'
   const configDir = globalConfigDir(input.env, input.home, input.platform)
-  const configPath = join(configDir, 'config.json')
+  const configPath = globalConfigPath(input.env, input.home, input.platform)
   const config = readRaw(configPath)
   if (config.kind === 'unreadable') return 'unreadable'
   if (config.value.completionTipSeen === true) return 'seen'

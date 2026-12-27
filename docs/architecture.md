@@ -939,10 +939,16 @@ each was written, from `mise run vendor:released-headers`, with its text fixture
 The installed workflow set and delivery surface are read from the machine-global
 config's `profile`, `workflows` and `delivery` keys by one reader,
 `core/global-profile.ts`. It runs through `readGlobalConfigDocument` in
-`core/root.ts`, which locates the file by spawning `openspec config path` and
-holds the once-per-path warning guard, so a command that reads both these keys
-and `defaultStore` prints the binary's invalid-JSON line once. A key counts only
-when the file holds it: the binary's built-in `core` default is not a choice.
+`core/root.ts`, which holds the once-per-path warning guard, so a command that
+reads both these keys and `defaultStore` prints the binary's invalid-JSON line
+once. A key counts only when the file holds it: the binary's built-in `core`
+default is not a choice.
+
+`core/global-config.ts` computes the file's path by the binary's own rule, and
+`test/contract/global-config-path.test.ts` holds it to the pinned binary's
+`config path`. Reading the file starts OpenSpec in two cases only: a directory
+no process can start in, and a path with a line break. The refusal that run
+gives is the command's answer.
 
 `harness/workflow-set.ts` maps a profile to workflow ids, and
 `harness/delivery.ts` derives each row's command-surface capability from its
@@ -967,6 +973,7 @@ apps/cli/src/
 ├── vendor/                 the generated OpenSpec bundle and schema texts
 ├── commands/               one file per subcommand
 ├── core/
+│   ├── global-config.ts    where the machine-global config file lies
 │   ├── global-profile.ts   the one reader of the global profile, workflows and delivery keys
 │   ├── broken-pipe.ts      isBrokenPipe + ignoreBrokenPipe (boot-time stdout/stderr EPIPE guard)
 │   ├── stdin.ts            whether cospec's own stdin can be read, for its prompts
