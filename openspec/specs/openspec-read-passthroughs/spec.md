@@ -190,14 +190,17 @@ exit code unchanged (`130` included), emit no JSON, and declare no
 
 #### Scenario: A non-interactive or unsaved open is answered piped
 
-- **WHEN** `cospec workset open <name>` runs with no TTY on stdin, or names a
-  workset that is not saved
-- **THEN** the binary's refusal is printed with its remedy spelled
-  `cospec workset …`, its exit code propagated, and no
+- **WHEN** `cospec workset open <name>` runs with no TTY on stdin
+- **THEN** the run is handed over on cospec's own stdio, OpenSpec's own lines
+  are spelled through cospec, so a refusal's remedy reads `cospec workset …`,
+  cospec exits with the run's code, and no
   `Tip: Run 'openspec completion install'` line is printed
+- **AND WHEN** it names, on a terminal, a workset that is not saved
+- **THEN** the call runs piped and the binary's refusal is printed with its
+  remedy spelled `cospec workset …`, its exit code propagated
 - **AND WHEN** the saved workset names an installed workspace-file tool and
   stdin has no TTY
-- **THEN** the piped call opens it as the binary does and cospec exits 0
+- **THEN** the binary opens it and cospec exits 0
 
 #### Scenario: A next-step line names cospec
 
@@ -252,12 +255,14 @@ exit code unchanged (`130` included), emit no JSON, and declare no
 
 - **WHEN** the child could not be interactive by the binary's own test (for
   `workset open`: no TTY on stdin, `CI` set, or `OPEN_SPEC_INTERACTIVE=0`)
-- **THEN** the call runs piped and its answer is relayed through the allowlist
+- **THEN** a `config` leaf runs piped and its answer is relayed through the
+  allowlist, and `workset open` is handed over with OpenSpec's own lines spelled
+  through cospec
 
 #### Scenario: Open checks the saved worksets first
 
-- **WHEN** `cospec workset open` names an unsaved workset, or one none of whose
-  member folders exists, per a read-only `workset list --json`
+- **WHEN** `cospec workset open` on a terminal names an unsaved workset, or one
+  none of whose member folders exists, per a read-only `workset list --json`
 - **THEN** it answers through the piped call, which the binary refuses before
   launching anything
 
@@ -593,19 +598,22 @@ matching the header names archive uses.
 
 ### Requirement: A workset tool picker never reads an unreadable stdin
 
-As the exception to the handover class's inherited stdin, on macOS and Linux a
-`workset open` with no `--tool` and no saved tool SHALL NOT hand over a stdin
-that cannot be read, as its tool picker would wait on it: the call SHALL run
-piped, as with no terminal on stdin. With a tool given or saved the binary asks
-nothing, and the call SHALL be handed over.
+As the exception to the handover class's inherited stdin, on macOS and Linux an
+interactive `workset open` with no `--tool` and no saved tool SHALL NOT hand
+over a stdin that cannot be read, as its tool picker would wait on it: the call
+SHALL run piped, with no stdin. With a tool given or saved the binary asks
+nothing, and the call SHALL be handed over. With no terminal on stdin there is
+no picker, and the call SHALL be handed over, readable or not.
 
 #### Scenario: A tool picker is not started on an unreadable stdin
 
 - **WHEN** `cospec workset open <name>` runs on macOS or Linux with no `--tool`,
-  no saved tool and a stdin that cannot be read, a terminal opened for writing
-  only included
-- **THEN** it ends without input, running piped as with no terminal on stdin,
-  and the refusal names `--tool`
+  no saved tool and stdin a terminal that cannot be read, one opened for writing
+  only
+- **THEN** it ends without input, running piped with no stdin, and the refusal
+  names `--tool`
+- **AND WHEN** stdin is not a terminal and cannot be read
+- **THEN** the run is handed over, asks nothing, and its refusal names `--tool`
 
 #### Scenario: A given or saved tool opens on an unreadable terminal
 
@@ -613,3 +621,58 @@ nothing, and the call SHALL be handed over.
   a saved tool, and stdin a terminal opened for writing only
 - **THEN** the terminal is handed over, the tool's output reaches it and cospec
   exits with the tool's exit code
+
+### Requirement: A workset open with no terminal ends as its tool ends
+
+With no TTY on stdin, `cospec workset open` SHALL give the tool cospec's own
+stdin, stdout and stderr, SHALL NOT read or rewrite what the tool prints, and
+SHALL exit with the code the binary gives.
+
+#### Scenario: The tool's exit code and signals are kept
+
+- **WHEN** the launched tool exits with any code, or is killed by a signal
+- **THEN** cospec exits with that code, or 128 plus the signal number
+
+#### Scenario: The tool's bytes and input are its own
+
+- **WHEN** the tool reads stdin, prints bytes that are not UTF-8 or a sentence
+  that matches a remedy, or leaves a background child holding the streams
+- **THEN** it reads cospec's stdin, its bytes reach the same streams unchanged,
+  and cospec exits when the binary does, without waiting for that child
+
+#### Scenario: The binary's own refusal is spelled through cospec
+
+- **WHEN** the binary refuses the open or fails to launch the tool
+- **THEN** its own lines name `cospec` in their remedies and cospec exits 1
+
+#### Scenario: A run that says nothing is not a success
+
+- **WHEN** the OpenSpec run ends having printed nothing of its own
+- **THEN** stderr says so in one line, and an exit of 0 becomes 1
+
+### Requirement: A signal during a workset open waits for the tool
+
+While a handed-over `workset open` runs, the cospec binary SHALL meet SIGINT or
+SIGTERM by waiting for the run, SHALL forward SIGTERM to it except on Windows,
+SHALL NOT forward SIGINT, and SHALL end as the run ends: with its exit code, or,
+except on Windows, by the signal that ended it.
+
+#### Scenario: A tool that handles the signal keeps its exit code
+
+- **WHEN** SIGINT reaches the process group, or SIGTERM reaches the cospec
+  binary, while a tool that handles it runs
+- **THEN** the binary ends after the tool, with the tool's exit code
+- **AND** the run gets no second SIGINT from cospec
+
+#### Scenario: A signal before any tool ends the run
+
+- **WHEN** SIGINT reaches the process group, or SIGTERM reaches the cospec
+  binary, while the run has not started a tool, at the tool picker included
+- **THEN** the run dies of it and, except on Windows, cospec ends by the same
+  signal, so a shell sees 128 plus its number and stops its script
+
+#### Scenario: A SIGINT to cospec alone is not passed on
+
+- **WHEN** SIGINT reaches the cospec binary alone while a handed-over run is
+  alive
+- **THEN** cospec sends the run no signal and goes on waiting for it
