@@ -11,7 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { openspecSpawn, runOpenspec } from '../../src/core/openspec.ts'
-import { readGlobalConfigDocument } from '../../src/core/root.ts'
+import { readGlobalConfig } from '../../src/core/root.ts'
 import { assertBunIsolated, UNISOLATED_BUN_ENV } from '../fixtures/bun-spawn-guard.ts'
 import {
   assertGlobalConfigOffRealHome,
@@ -69,7 +69,9 @@ describe('the test run is off the real home', () => {
     const printed = result.stdout.trim()
     expect(printed.endsWith(join('openspec', 'config.json'))).toBe(true)
     for (const home of homes) expect(isUnder(printed, home)).toBe(false)
-    expect(await readGlobalConfigDocument(tmpdir())).toBeUndefined()
+    const read = await readGlobalConfig(tmpdir())
+    expect(read.path).toBe(printed)
+    expect(read.document).toBeUndefined()
   })
 })
 

@@ -1,7 +1,7 @@
 // The machine-global workflow settings, read once for every command that installs workflows
 // (workflow-profiles design D2). A key is present in the result only when the global config file
 // holds it: a profile applies only when the user set one, so upstream's built-in `core` default
-// never counts. The file is found the way root selection finds it, through `openspec config path`.
+// never counts. The file is read the way root selection reads it, through `readGlobalConfig`.
 
 import type { Delivery } from '../harness/delivery.ts'
 import type { Profile } from '../harness/workflow-set.ts'

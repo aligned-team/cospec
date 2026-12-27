@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path'
 import {
   ciSuppresses,
   type CompletionTipInput,
-  globalConfigDir,
   offerCompletionTip,
 } from '../../../src/core/completion-tip.ts'
 import { resolveTarget } from '../../../src/core/completions/install.ts'
@@ -67,34 +66,6 @@ function writeConfig(configPath: string, text: string): void {
 function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
-
-describe('globalConfigDir follows the binary getGlobalConfigDir', () => {
-  test('XDG_CONFIG_HOME wins on every platform', () => {
-    expect(globalConfigDir({ XDG_CONFIG_HOME: '/xdg', APPDATA: 'C:/app' }, '/h', 'win32')).toBe(
-      join('/xdg', 'openspec'),
-    )
-    expect(globalConfigDir({ XDG_CONFIG_HOME: '/xdg' }, '/h', 'darwin')).toBe(
-      join('/xdg', 'openspec'),
-    )
-  })
-
-  test('an empty XDG_CONFIG_HOME is unset', () => {
-    expect(globalConfigDir({ XDG_CONFIG_HOME: '' }, '/h', 'linux')).toBe(
-      join('/h', '.config', 'openspec'),
-    )
-  })
-
-  test('win32 reads APPDATA, then AppData/Roaming under the home', () => {
-    expect(globalConfigDir({ APPDATA: 'C:/app' }, '/h', 'win32')).toBe(join('C:/app', 'openspec'))
-    expect(globalConfigDir({}, '/h', 'win32')).toBe(join('/h', 'AppData', 'Roaming', 'openspec'))
-  })
-
-  test('other platforms default to ~/.config', () => {
-    expect(globalConfigDir({ APPDATA: 'C:/app' }, '/h', 'darwin')).toBe(
-      join('/h', '.config', 'openspec'),
-    )
-  })
-})
 
 describe('CI suppresses the tip unless the value is a falsy word', () => {
   test.each(['true', '1', 'yes', 'on', 'True', ' TRUE ', 'anything'])(

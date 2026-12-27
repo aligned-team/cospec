@@ -1,6 +1,6 @@
 // Task 1.1-1.3 of installation-discovery: the shared discovery walk, the settings source and
-// the choice among candidates. Temp trees only; `readGlobalConfig` runs the real
-// `openspec config path` with XDG_CONFIG_HOME pointed at a temp dir.
+// the choice among candidates. Temp trees only; `readGlobalConfig` reads the file the environment
+// names, so XDG_CONFIG_HOME points at a temp dir.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'

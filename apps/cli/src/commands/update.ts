@@ -1899,7 +1899,7 @@ export async function run(ctx: CommandContext): Promise<number> {
   let settings: InstallationSettings | undefined
   if (explicit === undefined && invocationDirectoryExists(cwd)) {
     // A missing directory skips discovery and takes the refusal below: reading the settings
-    // spawns the wrapped binary there. Read before the choice: the prompt's global line and the header both need it.
+    // fails there. Read before the choice: the prompt's global line and the header both need it.
     settings = await readGlobalSettings(cwd, { warn: true })
     const found = findInstallations(cwd)
     choice = chooseInstallation({
@@ -1917,8 +1917,8 @@ export async function run(ctx: CommandContext): Promise<number> {
   if (choice.path === null || !existsSync(openspecDir(cwd))) {
     // Upstream's message, spelled through cospec.
     if (dryRun) {
-      // The settings read spawns the binary, so a missing directory reads from where cospec
-      // runs; the machine-global config is the same from either.
+      // The settings read fails in a missing directory, so it reads from where cospec runs; the
+      // machine-global config is the same from either.
       const failedSettings =
         settings ??
         (await readGlobalSettings(invocationDirectoryExists(cwd) ? cwd : process.cwd(), {
