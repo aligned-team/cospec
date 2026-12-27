@@ -361,7 +361,8 @@ test that must preload into the OpenSpec run uses
 shell passed: every `bun build --compile` passes all four
 `--no-compile-autoload-{dotenv,bunfig,tsconfig,package-json}` flags and
 `--splitting` (without it OpenSpec's code sits in the file every command loads,
-and its listings are not ordered), and every source run of the entry
+and its listings are not ordered), plus `--bytecode --format=esm` (the modules
+are stored already parsed), and every source run of the entry
 (`mise run cospec`, `scripts/generate-self`, the eval and bench spawns, and
 every test through `entryArgv` in `test/fixtures/support.ts`) passes the runtime
 flags with `bunfig.empty.toml` and `tsconfig.empty.json`, before the script path

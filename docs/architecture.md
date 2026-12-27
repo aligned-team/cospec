@@ -148,7 +148,8 @@ executable, and cospec's own commands never load it.
   `tsconfig.json` or `jsconfig.json` of the working directory. A compiled binary
   is built to read none of them, for both entries: every `bun build --compile`
   passes all four `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json`
-  flags, and `--splitting` (`.github/workflows/release.yml`, the Windows binary
+  flags, `--splitting`, and `--bytecode --format=esm` (the modules are stored
+  already parsed) (`.github/workflows/release.yml`, the Windows binary
   `.github/workflows/ci.yml` builds, `apps/cli/mise.toml`,
   `apps/cli/test/fixtures/compiled-binary.ts`). A source run of the entry
   (`mise run cospec`, `scripts/generate-self`, the tests' spawner, the eval and

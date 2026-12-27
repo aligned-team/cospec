@@ -42,6 +42,8 @@ export function compileCospec(
     '--no-compile-autoload-tsconfig',
     '--no-compile-autoload-package-json',
     '--splitting',
+    '--bytecode',
+    '--format=esm',
     opts.entry ?? 'src/index.ts',
     '--outfile',
     outfile,
