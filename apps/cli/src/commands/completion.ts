@@ -33,6 +33,7 @@ import { renderPowerShellCompletion } from '../core/completions/powershell.ts'
 import { buildCompletionSpec } from '../core/completions/spec.ts'
 import { renderZshCompletion } from '../core/completions/zsh.ts'
 import { EXIT } from '../core/exit.ts'
+import { stdinReadError, unreadableStdinMessage } from '../core/stdin.ts'
 
 export const SUPPORTED_SHELLS = ['bash', 'zsh', 'fish', 'powershell'] as const
 export type SupportedShell = (typeof SUPPORTED_SHELLS)[number]
@@ -165,6 +166,9 @@ function installContext(deps: CompletionDeps): InstallContext {
 }
 
 function askOnTerminal(question: string): Promise<string> {
+  // `readline` waits forever, or dumps a trace, on a terminal that cannot be read.
+  const unreadable = stdinReadError()
+  if (unreadable !== undefined) throw new Error(unreadableStdinMessage(unreadable))
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   return new Promise((resolve) => {
     // Resolve before closing: `close()` fires the listener below, which would

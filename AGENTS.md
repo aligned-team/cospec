@@ -771,6 +771,11 @@ handled once at boot (`core/broken-pipe.ts`, `ignoreBrokenPipe()` first in
 the command runs to completion with its exit code intact. Commands never add
 their own EPIPE handlers or `process.exit` on a closed reader.
 
+**A stdin nothing can read ends a prompt** — a prompt that reads cospec's stdin
+through a stream, `readline` or a child calls `stdinReadError` (`core/stdin.ts`)
+before anything waits on it, and forwards it with `stdinStream`: Bun can wait on
+such a stdin forever.
+
 **One colour rule** — `colorEnabled` (`core/color.ts`) decides whether cospec
 colours its own output. Call it with the stream the text is written to.
 Renderers take the decision as an argument and read no stream or environment.

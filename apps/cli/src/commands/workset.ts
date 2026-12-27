@@ -11,7 +11,7 @@
 import { statSync } from 'node:fs'
 
 import type { CommandContext } from '../cli.ts'
-import { commandRow, parseSubcommandArgs } from '../core/command-table.ts'
+import { commandRow, flagValue, parseSubcommandArgs } from '../core/command-table.ts'
 import { EXIT } from '../core/exit.ts'
 import {
   firstStatusCode,
@@ -26,6 +26,7 @@ import { isInteractive } from '../core/interactive.ts'
 import { isTextFailure, openspecHandover, passthroughOpenspec } from '../core/openspec.ts'
 import { respellLines } from '../core/remedies.ts'
 import { assertInvocationDirectory } from '../core/root.ts'
+import { stdinReadError } from '../core/stdin.ts'
 
 const SUBCOMMANDS = ['create', 'list', 'ls', 'remove'] as const
 type PassthroughSub = (typeof SUBCOMMANDS)[number]
@@ -79,8 +80,14 @@ export interface WorksetTerminal {
 /** The binary's `isInteractive()`, as the handed-over child would compute it (`core/interactive.ts`). */
 export const isWorksetOpenInteractive = isInteractive
 
+interface SavedWorkset {
+  name: string
+  tool?: string
+  members: { name: string; path: string }[]
+}
+
 interface WorksetList {
-  worksets: { name: string; members: { name: string; path: string }[] }[]
+  worksets: SavedWorkset[]
   status?: unknown
 }
 
@@ -90,14 +97,18 @@ function statusOf(doc: Partial<WorksetList>): { severity?: unknown }[] {
 }
 
 /**
- * The read-only pre-flight (design D8): whether the binary would refuse to
- * open `name` before launching anything, read from `workset list --json` —
- * the list itself refused (exit 1, or an error in its `status[]`: an
- * unreadable worksets file, say), the name not saved, or none of its member
- * folders on this machine. A refusal is answered by the piped
- * `workset open`, which relays the binary's own words for it.
+ * The read-only pre-flight (design D8): the saved workset `name`, or
+ * `undefined` when the binary would refuse to open it before launching
+ * anything, read from `workset list --json` — the list itself refused (exit 1,
+ * or an error in its `status[]`: an unreadable worksets file, say), the name
+ * not saved, or none of its member folders on this machine. A refusal is
+ * answered by the piped `workset open`, which relays the binary's own words
+ * for it.
  */
-async function openIsRefused(ctx: CommandContext, name: string): Promise<boolean> {
+async function openableWorkset(
+  ctx: CommandContext,
+  name: string,
+): Promise<SavedWorkset | undefined> {
   const result = await passthroughOpenspec(
     { command: ['workset', 'list'], threaded: ['--json'] },
     {
@@ -123,12 +134,11 @@ async function openIsRefused(ctx: CommandContext, name: string): Promise<boolean
     },
   )
   // A list the binary answered in text has no document: the piped `workset open` relays its words.
-  if (isTextFailure(result)) return true
+  if (isTextFailure(result)) return undefined
   const list = JSON.parse(result.stdout) as WorksetList
-  if (result.exitCode !== 0 || statusOf(list).some((d) => d.severity === 'error')) return true
+  if (result.exitCode !== 0 || statusOf(list).some((d) => d.severity === 'error')) return undefined
   const workset = list.worksets.find((w) => w.name === name)
-  if (workset === undefined) return true
-  return !workset.members.some((member) => isDirectory(member.path))
+  return workset?.members.some((member) => isDirectory(member.path)) === true ? workset : undefined
 }
 
 /**
@@ -192,8 +202,9 @@ async function openPiped(ctx: CommandContext, rest: string[]): Promise<number> {
  * D8), in commander's order: the argv's parse refusal (the table parser's,
  * text on stderr even under `--json`, `--store-path`'s redirect included);
  * `--json`, which the binary refuses (`refuseOpenJson`); no terminal to
- * prompt on, where the call runs piped; and the read-only pre-flight, where a
- * workset the binary would refuse is answered piped too.
+ * prompt on, where the call runs piped; the read-only pre-flight, where a
+ * workset the binary would refuse is answered piped too; and a tool picker
+ * whose stdin cannot be read, piped as with no terminal.
  */
 export async function runWorksetOpen(
   ctx: CommandContext,
@@ -212,8 +223,14 @@ export async function runWorksetOpen(
   if (!terminal.interactive) return openPiped(ctx, rest)
   const parsed = parseSubcommandArgs(row, open, rest)
   const name = parsed.ok ? parsed.parsed.positionals[0] : undefined
-  if (name === undefined) throw new Error('cospec workset open: a parsed argv named no workset')
-  if (await openIsRefused(ctx, name)) return openPiped(ctx, rest)
+  if (!parsed.ok || name === undefined)
+    throw new Error('cospec workset open: a parsed argv named no workset')
+  const saved = await openableWorkset(ctx, name)
+  if (saved === undefined) return openPiped(ctx, rest)
+  // Only the tool picker reads stdin, and on one that cannot be read it waits forever. With a tool
+  // given or saved the binary opens it unasked, so the tool keeps the terminal and its exit code.
+  const picks = flagValue(parsed.parsed, '--tool') === undefined && saved.tool === undefined
+  if (picks && stdinReadError() !== undefined) return openPiped(ctx, rest)
   const handover = openspecHandover(['workset', 'open', ...rest])
   const proc = Bun.spawn(handover.cmd, {
     cwd: ctx.cwd,

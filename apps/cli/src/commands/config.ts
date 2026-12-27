@@ -31,7 +31,8 @@
 //      the `workset open` pattern): `edit` (spawns
 //      $EDITOR), `profile` with no preset (inquirer menus behind an isTTY
 //      check), and `reset --all` without `-y` (inquirer confirm) with a
-//      terminal on stdin — with none, it runs piped. cospec's
+//      terminal on stdin — with none, it runs piped. A prompt whose stdin
+//      cannot be read is cancelled and says why (`core/stdin.ts`). cospec's
 //      piped spawn uses `stdin: 'ignore'`, so all three would hang or
 //      mis-report. Class B propagates 130 (prompt cancellation) unchanged and
 //      enforces no `RunExpectation` — the documented handover exception —
@@ -69,6 +70,12 @@ import {
 } from '../core/openspec.ts'
 import { REMEDIES, respellLines, respellRemedies } from '../core/remedies.ts'
 import { assertInvocationDirectory, findInstallations } from '../core/root.ts'
+import {
+  EXIT_CANCELLED,
+  reportUnreadableStdin,
+  stdinReadError,
+  stdinStream,
+} from '../core/stdin.ts'
 
 /** The eight subcommands upstream's `config` command defines. */
 export const CONFIG_SUBCOMMANDS = [
@@ -429,6 +436,11 @@ function answerLine(stdout: string): string {
  * answer is relayed with its exit code. The binary always ends its stdout with
  * one of its answer lines, after however many redraws of its prompt the input
  * caused, or prints a failure on stderr.
+ *
+ * An input that cannot be read ends the child's stdin, so the confirm cancels,
+ * and cospec says why in one line (`core/stdin.ts`). A directory keeps the
+ * binary's 130 and cancelled prompt. Any other failure is exit 1 with nothing
+ * on stdout, where the binary under Node crashes.
  */
 async function resetPiped(
   ctx: CommandContext,
@@ -448,6 +460,12 @@ async function resetPiped(
           : RESET_ANSWERS.has(answerLine(res.stdout)) || 'printed no answer line after its prompt',
     },
   })
+  // An answer the confirm took before the input failed stands, as does a refusal of its own.
+  if (result.inputError !== undefined && result.exitCode === EXIT_CANCELLED) {
+    const code = reportUnreadableStdin(result.inputError)
+    // The binary takes a directory for an ended input, so its cancelled prompt is relayed too.
+    if (code !== EXIT_CANCELLED) return code
+  }
   const respell = result.exitCode === 0 ? (text: string) => text : respellRemedies
   const relay = (text: string) => respell(text.replace(SGR, ''))
   if (result.stdout.length > 0) process.stdout.write(relay(result.stdout))
@@ -550,9 +568,11 @@ async function inEmptyDirectory(
  * whose own test is a TTY on stdout, the piped call when there is none, or
  * else its read-only pre-flight, which relays any refusal but the
  * interactive-mode one and hands over only once the binary would prompt;
- * `config reset --all` hands over only with a terminal on stdin, and runs
- * piped otherwise (`resetPiped`). `config edit` always hands over. Every
- * handover answers a closed prompt input (`core/handover-preload.ts`).
+ * `config reset --all` hands over only with a terminal on stdin that can be
+ * read, and runs piped otherwise (`resetPiped`). `config edit` always hands
+ * over. Every handover answers a closed prompt input
+ * (`core/handover-preload.ts`). A `profile` picker whose stdin cannot be read
+ * is given none, so it cancels, and cospec then says why.
  *
  * After saving, the binary's `config profile` picker looks for `openspec/` in
  * its own working directory (no parents), and there asks to apply and runs its
@@ -587,13 +607,16 @@ export async function runHandover(
     const result = await profilePiped(ctx, call)
     if (!terminal.stdoutIsTTY || !wouldPrompt(result)) return relayRespelled(result, false)
   }
-  if (call.sub === 'reset' && !(terminal.stdinIsTTY ?? process.stdin.isTTY === true))
-    return resetPiped(ctx, call, terminal.input?.() ?? Bun.stdin.stream())
+  // `edit` gives stdin to the editor; the two prompts read it, and an ended one cancels them.
+  const unreadable = call.sub === 'edit' ? undefined : stdinReadError()
+  const stdinIsTTY = terminal.stdinIsTTY ?? process.stdin.isTTY === true
+  if (call.sub === 'reset' && (!stdinIsTTY || unreadable !== undefined))
+    return resetPiped(ctx, call, terminal.input?.() ?? stdinStream(unreadable))
   const start = (cwd: string, env: Record<string, string>) => {
     const handover = openspecHandover(call.argv, env)
     return Bun.spawn(handover.cmd, {
       cwd,
-      stdin: 'inherit',
+      stdin: unreadable === undefined ? 'inherit' : 'ignore',
       stdout: 'inherit',
       stderr: 'inherit',
       env: handover.env,
@@ -603,6 +626,7 @@ export async function runHandover(
     call.sub === 'profile'
       ? await inEmptyDirectory((dir) => start(dir, { ...absoluteConfigHome(ctx.cwd), PWD: dir }))
       : await start(ctx.cwd, {}).exited
+  if (code === EXIT_CANCELLED && unreadable !== undefined) return reportUnreadableStdin(unreadable)
   if (code !== 0) return code
   const notes =
     call.sub === 'profile' && insideProject(ctx.cwd)

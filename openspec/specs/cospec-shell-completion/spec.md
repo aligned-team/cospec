@@ -299,7 +299,8 @@ block independently, failing with `✗ Completion script is not installed` on
 stderr and exit 1 only when neither exists. Without `-y` it SHALL confirm on a
 terminal, remove only on `y`/`yes`, and otherwise print `Uninstall cancelled.`
 and exit 0; with no terminal on stdin it SHALL exit 1 naming `-y` and remove
-nothing. An rc marker error SHALL exit 1.
+nothing, as it SHALL when the terminal cannot be read. An rc marker error SHALL
+exit 1.
 
 #### Scenario: A non-interactive uninstall needs -y
 
@@ -325,6 +326,13 @@ nothing. An rc marker error SHALL exit 1.
 - **WHEN** the script was deleted by hand and
   `cospec completion uninstall zsh -y` runs
 - **THEN** the rc block is removed and the command exits 0
+
+#### Scenario: A terminal that cannot be read removes nothing
+
+- **WHEN** `cospec completion uninstall bash` runs on macOS or Linux with stdin
+  a terminal opened for writing only and no `-y`
+- **THEN** it asks nothing, exits 1 with one line saying stdin cannot be read,
+  and removes nothing
 
 ### Requirement: PowerShell completion registers cospec
 
