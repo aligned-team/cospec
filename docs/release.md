@@ -114,18 +114,19 @@ release).
    `--no-compile-autoload-dotenv|bunfig|tsconfig|package-json` flags, so the
    binary reads nothing from the directory it runs in, and with `--splitting`,
    so OpenSpec's code stays out of the file every command loads and its
-   directory listings are ordered) for `bun-linux-x64`, `bun-linux-x64-musl`,
-   `bun-linux-arm64`, `bun-linux-arm64-musl`, `bun-darwin-x64`,
-   `bun-darwin-arm64`, `bun-windows-x64`, and `bun-windows-arm64`. Each leg
-   emits **two** artifacts from the one binary: a GitHub release archive
-   `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or `.zip` for Windows) with the
-   binary at the archive root plus `README.md`/`LICENSE`, and an
-   `@aligned-team/cospec-<platform>` npm tarball (`npm pack` of the template
-   package with the binary dropped into `bin/`). The `bun-linux-x64` (gnu) leg
-   additionally runs the compiled binary and asserts `--version` matches the
-   version computed in `version`. `--version` never starts the OpenSpec code
-   inside the binary; the smoke jobs and `stage-npm`'s standalone gate below run
-   commands that do. OpenSpec's CLI bundle
+   directory listings are ordered, and with `--bytecode --format=esm`, so the
+   binary holds its modules already parsed and stays split) for `bun-linux-x64`,
+   `bun-linux-x64-musl`, `bun-linux-arm64`, `bun-linux-arm64-musl`,
+   `bun-darwin-x64`, `bun-darwin-arm64`, `bun-windows-x64`, and
+   `bun-windows-arm64`. Each leg emits **two** artifacts from the one binary: a
+   GitHub release archive `cospec-<version>-<os>-<arch>[-musl].tar.gz` (or
+   `.zip` for Windows) with the binary at the archive root plus
+   `README.md`/`LICENSE`, and an `@aligned-team/cospec-<platform>` npm tarball
+   (`npm pack` of the template package with the binary dropped into `bin/`). The
+   `bun-linux-x64` (gnu) leg additionally runs the compiled binary and asserts
+   `--version` matches the version computed in `version`. `--version` never
+   starts the OpenSpec code inside the binary; the smoke jobs and `stage-npm`'s
+   standalone gate below run commands that do. OpenSpec's CLI bundle
    (`apps/cli/src/vendor/openspec.bundle.js`) and the built-in schemas
    (`apps/cli/src/vendor/openspec-schemas.json`) are **not** produced per leg:
    they are platform-independent, generated once by `mise run vendor:openspec`
@@ -133,7 +134,11 @@ release).
    `apps/cli/src/harness/released-fingerprints.ts`, and
    `apps/cli/THIRD-PARTY-LICENSES.md`), committed, drift-gated in CI by
    `vendor:openspec:check`, and compiled into every target from the source
-   entry's imports. The build matrix is unchanged.
+   entry's imports. The build matrix is unchanged. Bytecode does not depend on
+   the architecture, so the Linux x64 runners make it for all eight targets. A
+   runtime with another engine version ignores it and parses the source instead.
+   `scripts/smoke-windows.ps1` fails when a process of a Windows binary parses a
+   module of the executable instead of starting it from the stored form.
    - **`smoke-musl`** and **`smoke-windows`** run the binaries the ubuntu build
      host cannot. `smoke-musl` installs each musl archive with `install.sh`
      inside an Alpine container (`docker run`, on `ubuntu-latest` for x64 and
@@ -148,9 +153,10 @@ release).
      step fails if `powershell` is not 5.1. The `pwsh` step also runs
      `scripts/smoke-windows.ps1` on the installed binary: `version`, `schemas`
      (which starts the OpenSpec code and writes the schema files to a cache of
-     the smoke's own) and `list --json`. Both jobs lay the downloaded archives
-     out like a release on disk (with a `SHA256SUMS` computed there) and point
-     the installer at it through `COSPEC_RELEASE_BASE`, so the installers and
+     the smoke's own), `list --json`, and `schemas` again with Bun's cache log
+     on (the bytecode check above). Both jobs lay the downloaded archives out
+     like a release on disk (with a `SHA256SUMS` computed there) and point the
+     installer at it through `COSPEC_RELEASE_BASE`, so the installers and
      binaries are proven together before anything is public. `publish` needs
      both. A pull request that changes the binary runs
      `scripts/smoke-windows.ps1` on an x64 binary `ci.yml` cross-compiles with

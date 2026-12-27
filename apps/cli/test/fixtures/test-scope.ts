@@ -209,6 +209,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
   'test/integration/passthrough-text-failure-callers.test.ts': { reads: ['openspec/schemas/**'] },
+  'test/integration/smoke-windows.test.ts': { reads: ['scripts/smoke-windows.ps1'] },
   // The floor's runs it compares with, imported; the path is only written when re-recording them.
   'test/integration/unreadable-managed-files.test.ts': {
     reads: [

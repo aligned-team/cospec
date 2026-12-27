@@ -7,9 +7,11 @@
 // scripts, the workflows, every way of running cospec from source and every spawn of Bun in the
 // tests, scripts and harnesses, so a new platform target or a new spawn cannot drop the flags
 // unnoticed. Every compile also passes `--splitting`: it keeps OpenSpec's code out of the file
-// every command loads, and the order of OpenSpec's directory listings depends on it. The
-// behaviour the four flags buy is proved by
-// `test/contract/no-cwd-autoload.test.ts` and `test/integration/pack-standalone.test.ts`.
+// every command loads, and the order of OpenSpec's directory listings depends on it. And every
+// compile passes `--bytecode --format=esm`: the executable then holds its modules already parsed,
+// and Bun splits bytecode only as ESM. The behaviour the four flags buy is proved by
+// `test/contract/no-cwd-autoload.test.ts` and `test/integration/pack-standalone.test.ts`, and the
+// stored parsed form by `test/integration/openspec-in-executable.test.ts`.
 
 import { describe, expect, test } from 'bun:test'
 import {
@@ -37,6 +39,8 @@ const COMPILE_FLAGS = [
   '--no-compile-autoload-tsconfig',
   '--no-compile-autoload-package-json',
   '--splitting',
+  '--bytecode',
+  '--format=esm',
 ] as const
 
 /** A full-line comment in shell, YAML, TOML or TypeScript: prose may name `--compile`. */
@@ -187,7 +191,7 @@ describe('the scan itself', () => {
   })
 })
 
-describe('every compile invocation carries the autoload flags and --splitting', () => {
+describe('every compile invocation carries the autoload, splitting and bytecode flags', () => {
   const files = sourceFiles(COMPILE_SOURCES)
 
   test('the scan reaches the invocations that exist', () => {
@@ -950,7 +954,7 @@ const BUN_SPAWNS: readonly BunSpawnRow[] = [
   {
     files: { 'apps/cli/test/fixtures/compiled-binary.ts': 1 },
     head: 'bun build --compile',
-    reason: 'a compile, which carries the autoload flags and `--splitting` (scanned above)',
+    reason: 'a compile, which carries the autoload, splitting and bytecode flags (scanned above)',
   },
   {
     files: {

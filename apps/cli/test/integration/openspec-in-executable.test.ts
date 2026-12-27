@@ -387,3 +387,25 @@ describe.skipIf(process.platform === 'win32')('only cospec starts the OpenSpec e
     expect(await run(['list', '--json'], { ...box.env, ...marker() }, cwd)).toEqual(plain)
   })
 })
+
+describe.skipIf(process.platform === 'win32')('the executable holds its modules parsed', () => {
+  /** Bun's count of the modules it started from the stored form, and of those it parsed. */
+  async function loads(args: readonly string[]) {
+    const box = machine()
+    const env = { ...box.env, BUN_JSC_verboseDiskCache: '1' }
+    const { stdout, stderr, exitCode } = await run(args, env, project())
+    const count = (line: string): number => `${stdout}${stderr}`.split(line).length - 1
+    return { exitCode, stored: count('Cache hit for'), parsed: count('Cache miss for') }
+  }
+
+  // The one module each process parses is Bun's own: a program of one line has it too.
+  test.each([
+    ['cospec alone', ['--version'], 1],
+    ['cospec and the OpenSpec it starts', ['schemas'], 2],
+  ] as const)('%s', async (_name, args, processes) => {
+    const { exitCode, stored, parsed } = await loads(args)
+    expect(exitCode).toBe(0)
+    expect(parsed).toBe(processes)
+    expect(stored).toBeGreaterThan(processes)
+  })
+})
