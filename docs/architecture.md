@@ -400,6 +400,11 @@ code ANDed in as one term among several, never trusted alone. Softening this
 back to exit-code trust because the pinned build happens to behave better would
 be a regression.
 
+`cospec apply` asks for `instructions apply` as soon as a delegated `validate`
+has started, unless cospec's own findings already hold an ERROR, and asks again
+if it has since rewritten `blocking-changes.md`. A refused or blocked `apply`
+shows nothing of the early run, and the process exits once that run is over.
+
 ### The output-side rule: relay every wrapped remedy through `cospec`
 
 The wrapped-call discipline above governs the _call_ — exit codes, a stdout

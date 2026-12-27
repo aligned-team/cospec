@@ -408,17 +408,18 @@ function relayRefusal(
 /**
  * The apply payload the binary gives for `change`, relayed through cospec; or
  * the exit code of the answer already printed when it refused the change or
- * broke the call's contract.
+ * broke the call's contract. `asked` is that call when it has already been made.
  */
 async function applyInstructions(
   ctx: CommandContext,
   root: Root,
   change: Change,
   warnings: readonly ArchiveWarning[] = [],
+  asked = openspecApplyInstructions(root, change.id),
 ): Promise<ApplyInstructionsJson | number> {
   let answer
   try {
-    answer = await openspecApplyInstructions(root, change.id)
+    answer = await asked
   } catch (err) {
     // A failure the binary answered in text is its answer, relayed as it printed it.
     if (err instanceof OpenspecTextFailure) return relayTextFailure(err.result)
@@ -516,7 +517,18 @@ async function apply(ctx: CommandContext): Promise<number> {
   const { ctx: vctx, warning } = readValidateContext(base)
   const warnings = warning === undefined ? [] : [warning]
   if (!flags.json) for (const w of warnings) process.stderr.write(`Warning: ${w.message}\n`)
-  const report = await validateChange(root, change, vctx, { strict: false, fast: true })
+  // The second OpenSpec call takes nothing from the first's answer, so the two overlap.
+  let early: ReturnType<typeof openspecApplyInstructions> | undefined
+  const report = await validateChange(root, change, vctx, {
+    strict: false,
+    fast: true,
+    whileDelegated: (issues) => {
+      if (issues.some((i) => i.level === 'ERROR')) return
+      early = openspecApplyInstructions(root, change.id)
+      // A failure counts only where the answer is read, at step 5.
+      early.catch(() => {})
+    },
+  })
   if (!report.valid) {
     printReport(report, ctx, warnings)
     return EXIT.failure
@@ -649,7 +661,14 @@ async function apply(ctx: CommandContext): Promise<number> {
   const softAcknowledged = allowSoft ? gate.soft.map((s) => s.slug) : []
 
   // Step 5: fetch the apply payload from openspec; its refusal is the answer.
-  const fetched = await applyInstructions(ctx, root, change, warnings)
+  // An answer asked for before blocking-changes.md was rewritten is not used.
+  const fetched = await applyInstructions(
+    ctx,
+    root,
+    change,
+    warnings,
+    heal.changed ? undefined : early,
+  )
   if (typeof fetched === 'number') return fetched
 
   // Every tracked task checked: verification is next, and archive is named only

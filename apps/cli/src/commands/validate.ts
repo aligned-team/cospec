@@ -1024,7 +1024,15 @@ export async function validateChange(
   root: Root,
   change: { id: string; dir: string; schema: string },
   ctx: ValidateContext,
-  opts: { strict: boolean; fast: boolean },
+  opts: {
+    strict: boolean
+    fast: boolean
+    /**
+     * Called once the binary has been asked to validate and before its answer is awaited, with
+     * cospec's own findings. Only a delegated cospec change calls it.
+     */
+    whileDelegated?: (issues: readonly Issue[]) => void
+  },
 ): Promise<ItemReport> {
   // A namespace folder is reported as one, and nothing else runs on it.
   const nested = findNestedChangesIn(changesDir(root.base), change.id)
@@ -1067,7 +1075,9 @@ export async function validateChange(
       load.deltaFiles.length > 0 &&
       load.proposalText !== undefined
     ) {
-      const answer = await delegate(root, [change.id, '--type', 'change'])
+      const answering = delegate(root, [change.id, '--type', 'change'])
+      opts.whileDelegated?.(issues)
+      const answer = await answering
       const delegated = delegatedIssues(answer, change.id, true)
       return buildReport(change.id, mergeDelegated(issues, delegated), y.schema, opts.strict)
     }
