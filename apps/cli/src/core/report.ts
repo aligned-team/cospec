@@ -62,7 +62,8 @@ export function exitCode(items: ItemReport[], strict = false): number {
 
 export interface RenderOptions {
   strict?: boolean
-  noColor?: boolean
+  /** Whether to colour (`colorEnabled` over the stream the report is written to). */
+  color: boolean
   /** Human header prefix; defaults to `cospec validate`. */
   title?: string
   /**
@@ -81,11 +82,6 @@ const COLORS = {
   reset: '\x1b[0m',
 } as const
 
-function colorsEnabled(noColor: boolean | undefined): boolean {
-  if (noColor) return false
-  return !(process.env.NO_COLOR !== undefined && process.env.NO_COLOR !== '')
-}
-
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`
 }
@@ -99,10 +95,9 @@ function pathLabel(issue: Issue): string {
  * an always-present hint line, changes listed individually, valid specs folded
  * into an aggregate count, and an errors/warnings footer.
  */
-export function renderHuman(items: ItemReport[], opts: RenderOptions = {}): string {
-  const useColor = colorsEnabled(opts.noColor)
+export function renderHuman(items: ItemReport[], opts: RenderOptions): string {
   const paint = (code: string, text: string): string =>
-    useColor ? `${code}${text}${COLORS.reset}` : text
+    opts.color ? `${code}${text}${COLORS.reset}` : text
   const levelColor = (level: IssueLevel): string =>
     level === 'ERROR' ? COLORS.red : level === 'WARNING' ? COLORS.yellow : COLORS.blue
 

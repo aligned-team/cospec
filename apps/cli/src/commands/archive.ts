@@ -52,6 +52,7 @@ import {
   resolveSchema,
   trackedTaskFiles,
 } from '../core/change.ts'
+import { colorEnabled } from '../core/color.ts'
 import { hasFlag } from '../core/command-table.ts'
 import { type DeltaOp, parseLivingSpec } from '../core/deltas.ts'
 import { EXIT } from '../core/exit.ts'
@@ -542,7 +543,10 @@ export async function run(ctx: CommandContext): Promise<number> {
   if (report !== undefined && refusesBeforeMerge(report)) {
     if (!flags.json)
       process.stdout.write(
-        renderHuman([report], { noColor: flags.noColor, title: 'cospec archive' }),
+        renderHuman([report], {
+          color: colorEnabled(flags.noColor, process.stdout),
+          title: 'cospec archive',
+        }),
       )
     // Under --json the report keeps every key it carried; the refusal's join it.
     const reportDoc = flags.json

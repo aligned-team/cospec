@@ -956,6 +956,7 @@ apps/cli/src/
 │   │                       the namespace-folder detector
 │   ├── glob.ts             the binary's artifactOutputExists over fast-glob
 │   ├── upstream-keys.ts    the additive merge of the binary's --json keys
+│   ├── color.ts            colorEnabled, the one rule for colouring cospec's own output
 │   ├── report.ts           the Issue model + text/JSON renderers (frozen interface)
 │   ├── managed-files.ts    generatedBy/contentHash protocol, the edited-file
 │   │                       judgement (body and header) + manifest

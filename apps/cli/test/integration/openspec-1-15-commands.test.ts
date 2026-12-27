@@ -147,8 +147,9 @@ describe('cospec view (native dashboard)', () => {
   test('NO_COLOR and a piped stdout: no escape codes, written once', async () => {
     const root = await initRoot()
     authorCi(root, 'tune-ci')
-    for (const env of [{ NO_COLOR: '1' }, {}] as Record<string, string>[]) {
-      const res = await cospec(['view'], { cwd: root, env })
+    // `cospec()` sets NO_COLOR=1, so the second pass unsets it.
+    for (const opts of [{ env: { NO_COLOR: '1' } }, { unset: ['NO_COLOR'] }]) {
+      const res = await cospec(['view'], { cwd: root, ...opts })
       expect(res.exitCode).toBe(0)
       expect(res.stdout).not.toContain('\x1b[')
       expect(res.stdout).not.toContain('\r')

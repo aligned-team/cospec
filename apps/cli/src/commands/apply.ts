@@ -25,6 +25,7 @@ import {
   resolveChange,
   resolveSchema,
 } from '../core/change.ts'
+import { colorEnabled } from '../core/color.ts'
 import { hasFlag } from '../core/command-table.ts'
 import { answeringErrno } from '../core/errno.ts'
 import { EXIT } from '../core/exit.ts'
@@ -347,7 +348,10 @@ function printReport(
 ): void {
   const out = ctx.flags.json
     ? `${JSON.stringify({ ...toJson([report]), ...warningsKey(warnings) }, null, 2)}\n`
-    : renderHuman([report], { noColor: ctx.flags.noColor, title: 'cospec apply' })
+    : renderHuman([report], {
+        color: colorEnabled(ctx.flags.noColor, process.stdout),
+        title: 'cospec apply',
+      })
   process.stdout.write(out)
 }
 

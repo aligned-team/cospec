@@ -767,6 +767,10 @@ handled once at boot (`core/broken-pipe.ts`, `ignoreBrokenPipe()` first in
 the command runs to completion with its exit code intact. Commands never add
 their own EPIPE handlers or `process.exit` on a closed reader.
 
+**One colour rule** — `colorEnabled` (`core/color.ts`) decides whether cospec
+colours its own output. Call it with the stream the text is written to.
+Renderers take the decision as an argument and read no stream or environment.
+
 **Scope discipline** — touch only files related to the current change. Surface
 out-of-scope issues as a proposed follow-up, not a silent fix.
 
