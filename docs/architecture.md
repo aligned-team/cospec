@@ -727,6 +727,31 @@ Node on a real pseudo-terminal (`Bun.spawn`'s `terminal` option,
 `test/contract/support/pty.ts`), on macOS and Linux alike; a terminal hangup is
 left unpinned, as the binary answers it differently per OS.
 
+**A stdin nothing can read ends the prompt.** A directory, or a file, pipe or
+terminal opened for writing only, or a reset socket, fails to be read, and a
+child waiting for an answer from it would wait forever. `core/stdin.ts` tests
+cospec's stdin before anything waits on it (`stdinReadError`): a `readv` of an
+empty buffer, or of one byte for a directory, because Linux lets an empty read
+of a directory pass. It takes no input, never waits on an idle pipe or socket,
+and does not stop a background job on a terminal. A handler on the stream is not
+enough, as Bun never settles the read of the write end of a pipe, or on Linux of
+a write-only terminal. `readSync` of length 0 makes no check. A socket reports
+its pending error to one read only, so `stdinStream` is handed the error already
+found and never reads stdin again. An input that fails later ends the forwarded
+child's stdin too, and `spawnOpenspec` returns the error as `inputError`. One
+that fails after the forwarding stopped at a broken write changes nothing. The
+failure counts only when the child exits `130`: any other exit is an answer
+already taken, or the binary's own refusal, and stands. cospec then prints
+`cospec: cannot read stdin: …` and exits `130` for a directory, keeping the
+cancelled prompt on stdout, else `1` with nothing on stdout from a piped reset,
+where the binary under Node crashes. The `config profile` picker is given no
+stdin, so it cancels under the same exit rule; `completion uninstall` refuses
+before it asks; `workset open` runs piped only when its binary would ask for a
+tool (no `--tool`, none saved), and with a tool it hands the terminal over, so
+the tool keeps it and its exit code; `config edit` leaves stdin to the editor.
+Windows can wait on an empty read of a pipe, so nothing is tested there and only
+a forwarded read that fails is reported.
+
 **cospec's own stdout and stderr** have one guard, installed once at boot
 (`ignoreBrokenPipe()` from `core/broken-pipe.ts`, called first in `main.ts`): a
 no-op `error` listener on `process.stdout` and `process.stderr` that swallows
@@ -944,6 +969,7 @@ apps/cli/src/
 ├── core/
 │   ├── global-profile.ts   the one reader of the global profile, workflows and delivery keys
 │   ├── broken-pipe.ts      isBrokenPipe + ignoreBrokenPipe (boot-time stdout/stderr EPIPE guard)
+│   ├── stdin.ts            whether cospec's own stdin can be read, for its prompts
 │   ├── openspec.ts         spawn wrapper, openspecSpawn, passthroughOpenspec runner
 │   ├── openspec-child.ts   the marker of the OpenSpec run; imports nothing
 │   ├── openspec-embedded.ts  the built-in schema files and their texts

@@ -439,14 +439,17 @@ file it names from the directory you ran cospec in.
 A prompt you cancel — Ctrl-C or Ctrl-D at a handed-over prompt — or one given no
 input at all (an ended pipe) is cancelled as OpenSpec cancels it under Node: its
 cancellation line (`Reset cancelled.`, `Config profile cancelled.`) and exit
-`130`. OpenSpec runs under cospec's own runtime, so cospec prepares that run
-before it loads OpenSpec. It arranges for OpenSpec's prompts to get the exit
-notice they listen for when their input closes (Ctrl-D, an ended pipe). It also
-writes OpenSpec's printed lines through the output streams, as Node does, so an
-answer printed after a prompt has redrawn many times (`yes | …`) always arrives,
-and a line whose reader has already gone (`… | head -0`) is dropped without
-stopping OpenSpec, as Node drops it. Its error lines (`config edit`'s editor
-failures, say) print uncoloured, as OpenSpec prints them under Node.
+`130`. On macOS and Linux, a stdin that cannot be read (a directory, or a file
+opened for writing only) ends the prompt too: nothing changes, one line on
+stderr says why, and the exit code is `130` for a directory and `1` otherwise.
+OpenSpec runs under cospec's own runtime, so cospec prepares that run before it
+loads OpenSpec. It arranges for OpenSpec's prompts to get the exit notice they
+listen for when their input closes (Ctrl-D, an ended pipe). It also writes
+OpenSpec's printed lines through the output streams, as Node does, so an answer
+printed after a prompt has redrawn many times (`yes | …`) always arrives, and a
+line whose reader has already gone (`… | head -0`) is dropped without stopping
+OpenSpec, as Node drops it. Its error lines (`config edit`'s editor failures,
+say) print uncoloured, as OpenSpec prints them under Node.
 
 A program OpenSpec starts there (your editor) is an ordinary program: a `cospec`
 it runs answers as `cospec` does anywhere.

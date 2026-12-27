@@ -26,6 +26,8 @@ export interface OpenspecResult {
   stdout: string
   stderr: string
   exitCode: number
+  /** Why `SpawnShape.input` could not be read to its end; the child's stdin ended there. */
+  inputError?: Error
 }
 
 /**
@@ -59,7 +61,8 @@ export interface SpawnShape {
   prompts?: boolean
   /**
    * Input forwarded unmodified to the child's stdin, whenever it arrives; the
-   * child's stdin ends when this does. Omitted, the child's stdin is closed.
+   * child's stdin ends when this does, or when it cannot be read (the result's
+   * `inputError`). Omitted, the child's stdin is closed.
    */
   input?: ReadableStream<Uint8Array>
   /** Variables set over the wrapped env for this one spawn (a private `XDG_DATA_HOME`). */
@@ -294,9 +297,8 @@ export async function spawnOpenspec(
     ])
     return raiseExtractionFailure({ stdout, stderr, exitCode })
   }
-  const gate = { exited: false }
-  const reader = shape.input.getReader()
-  const forwarding = forwardInput(reader, proc.stdin, gate)
+  const gate: InputGate = { exited: false }
+  const forwarding = forwardInput(shape.input, proc.stdin, gate)
   const [out, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -304,25 +306,66 @@ export async function spawnOpenspec(
   ])
   gate.exited = true
   // The input may never end (`yes |`): stop reading it once the child is gone.
-  await reader.cancel()
-  await forwarding
-  return raiseExtractionFailure({ stdout: out, stderr, exitCode })
+  const { reader } = gate
+  // A failed input rejects its cancel with its own error, which is not the cancel's failure. The
+  // pump may not have read it (a broken write stops it first), so ask the reader: `closed` rejects
+  // for a failed input and resolves when only the cancel threw.
+  const refused = await reader?.cancel().then(
+    () => undefined,
+    (reason: unknown) =>
+      reader.closed.then(
+        () => ({ reason }),
+        () => undefined,
+      ),
+  )
+  const inputError = await forwarding
+  if (refused !== undefined) throw refused.reason
+  return raiseExtractionFailure({
+    stdout: out,
+    stderr,
+    exitCode,
+    ...(inputError !== undefined ? { inputError } : {}),
+  })
+}
+
+interface InputGate {
+  /** Set once the child has exited. */
+  exited: boolean
+  /** The input's reader, once it has one. */
+  reader?: {
+    read(): Promise<{ done: boolean; value?: Uint8Array }>
+    cancel(): Promise<void>
+    closed: Promise<unknown>
+  }
 }
 
 /**
- * Pumps `reader` into the child's stdin unmodified — every chunk, whenever it
+ * Pumps `input` into the child's stdin unmodified — every chunk, whenever it
  * arrives, the child's own prompt deciding what it takes — and ends the child's
  * stdin when the input ends. A write the exited child can no longer take ends
- * the pump.
+ * the pump. An input that cannot be read ends the child's stdin too, or the
+ * child would wait for an answer forever; the read's error is returned.
  */
 async function forwardInput(
-  reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> },
+  input: ReadableStream<Uint8Array>,
   sink: Bun.FileSink,
-  gate: { readonly exited: boolean },
-): Promise<void> {
+  gate: InputGate,
+): Promise<Error | undefined> {
+  let inputError: Error | undefined
+  const next = async (): Promise<{ done: boolean; value?: Uint8Array }> => {
+    try {
+      // Bun's stdin stream throws here, not from `read`, when it is a directory.
+      gate.reader ??= input.getReader()
+      return await gate.reader.read()
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      inputError = error
+      return { done: true }
+    }
+  }
   try {
     for (;;) {
-      const read = await reader.read()
+      const read = await next()
       if (read.done || gate.exited) break
       if (read.value === undefined) continue
       await sink.write(read.value)
@@ -332,6 +375,7 @@ async function forwardInput(
   } catch (error) {
     if (!isBrokenPipe(error)) throw error
   }
+  return inputError
 }
 
 /**

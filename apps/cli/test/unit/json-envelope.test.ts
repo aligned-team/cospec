@@ -126,6 +126,8 @@ async function stubbed<T>(
     const reply = answer(argv)
     if (reply instanceof Error) throw reply
     return {
+      // Without a sink `spawnOpenspec` forwards no input, so its failure would never be seen.
+      stdin: opts?.stdin === 'pipe' ? { write() {}, flush() {}, end() {} } : undefined,
       stdout: new Response(reply.stdout ?? '').body,
       stderr: new Response(reply.stderr ?? '').body,
       exited: Promise.resolve(reply.exitCode ?? 0),
@@ -594,6 +596,35 @@ describe('config handover pre-flights: only the binary’s own interactive answe
     expect(error).toBeInstanceOf(OpenspecCallError)
     expect(spawned.handovers).toEqual([])
   })
+
+  // A piped reset whose input fails: the failure counts only when the confirm was cancelled.
+  const cancelled = `${redraws}Reset cancelled.\n`
+  const done = `${redraws}Configuration reset to defaults\n`
+  for (const [code, child, childExit, value, stdout, lines] of [
+    ['ECONNRESET', 'cancelled', 130, 1, '', 1],
+    ['EISDIR', 'cancelled', 130, 130, cancelled, 1],
+    ['ECONNRESET', 'answered', 0, 0, done, 0],
+  ] as const) {
+    test(`config reset --all piped, its input failing with ${code}, the child ${child}: exit ${value}`, async () => {
+      const handover = exported<RunHandover>(configModule, 'runHandover')
+      const failure = Object.assign(new Error(`${code}: a failure, read`), { code })
+      const run = await stubbed(
+        () => ({ stdout: childExit === 0 ? done : cancelled, exitCode: childExit }),
+        () =>
+          handover(ctxFor('/repo'), handoverPlan(['reset', '--all']), {
+            stdoutIsTTY: true,
+            stdinIsTTY: false,
+            input: () => new ReadableStream({ start: (controller) => controller.error(failure) }),
+          }),
+      )
+      expect(run.error).toBeUndefined()
+      expect(run.value).toBe(value)
+      expect(run.spawned.stdout).toBe(stdout)
+      expect(run.spawned.stderr).toBe(
+        lines === 0 ? '' : `cospec: cannot read stdin: ${failure.message}\n`,
+      )
+    })
+  }
 
   test('config reset --all on a terminal hands the terminal over', async () => {
     const handover = exported<RunHandover>(configModule, 'runHandover')
