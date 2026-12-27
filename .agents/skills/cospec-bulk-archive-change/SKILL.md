@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires the cospec CLI (@aligned-team/cospec).
 metadata:
   author: cospec
-  generatedBy: cospec@1.0.0
+  generatedBy: cospec@1.0.1
   contentHash: sha256:3f71df3e4e827e831eb6e81f0efde883e78e3f3ca13e8e9fe4ab3f414f0aff32
 ---
 
