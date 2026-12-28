@@ -27,15 +27,15 @@ cospec validate [name] [--all|--changes|--specs|--archived] [--type change|spec]
                 [--report full|findings] [--concurrency <n>] [--strict] [--json] [--fast]
 ```
 
-| Flag                        | Effect                                                                                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(no args)_                 | defaults to `--all`                                                                                                                                                       |
-| `--strict`                  | promotes every WARNING to blocking — this is what hooks and CI use                                                                                                        |
-| `--fast`                    | skips the archive-precondition checks (used internally by `apply`)                                                                                                        |
-| `--json`                    | machine-readable output (shape below)                                                                                                                                     |
-| `--type <change\|spec>`     | forces the kind of the named item, in any case; any other value is ignored, as OpenSpec ignores it                                                                        |
-| `--report <full\|findings>` | the full report (the default) or only the items with findings — needs a bulk scope and no name                                                                            |
-| `--concurrency <n>`         | at most `n` validations at once in a bulk scope, the living specs counting as one; else `OPENSPEC_CONCURRENCY`, else 6 — a value that isn't a positive integer is ignored |
+| Flag                        | Effect                                                                                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(no args)_                 | defaults to `--all`                                                                                                                                                                                  |
+| `--strict`                  | promotes every WARNING to blocking — this is what hooks and CI use                                                                                                                                   |
+| `--fast`                    | skips the archive-precondition checks (used internally by `apply`)                                                                                                                                   |
+| `--json`                    | machine-readable output (shape below)                                                                                                                                                                |
+| `--type <change\|spec>`     | forces the kind of the named item, in any case; any other value is ignored, as OpenSpec ignores it                                                                                                   |
+| `--report <full\|findings>` | the full report (the default) or only the items with findings — needs a bulk scope and no name                                                                                                       |
+| `--concurrency <n>`         | at most `n` changes validated at once in a bulk scope, with the living specs beside them when `n` is above 1; else `OPENSPEC_CONCURRENCY`, else 6 — a value that isn't a positive integer is ignored |
 
 Exit code is `1` if there are errors (or warnings under `--strict`), otherwise
 `0` — under `--report findings` too, which only narrows what is printed.
@@ -80,9 +80,9 @@ or no bulk scope is refused with OpenSpec's message and fix (`Error: …` /
 Every change always runs `meta`, `proposal`, `blockers`, and `tasks`. Whether
 `verification`, `design`, `deltas`, and `archive` run depends on what the
 change's type declares — see [Types & artifacts](/concepts/types-and-artifacts)
-for the full per-type matrix. `openspec validate` is never invoked for a change
-whose type has no specs artifact, since its hardcoded no-deltas rule would
-false-error on a change that was never supposed to have any.
+for the full per-type matrix. No `openspec validate` finding is used for a
+change whose type has no specs artifact, since its hardcoded no-deltas rule
+would false-error on a change that was never supposed to have any.
 
 :::
 
@@ -395,12 +395,14 @@ thing that would refuse the merge as an **INFO**-level `openspec/validate` issue
 — one per precondition, one per delta file. INFO never blocks: `normalizeLevel`
 accepts it, but only ERROR and WARNING (WARNING only under `--strict`) count
 toward `valid` or the exit code, so this arrives as extra context, never a new
-way to fail. Each delegated call names its item's kind (`--type change`, or
-`--type spec` for a named spec), so a change sharing a living spec's name is
-validated as a change. When OpenSpec refuses an item instead of reporting it
-(its `{status: [...]}` failure document — an errno it couldn't read past, say),
-each of its diagnostics is that item's `openspec/validate` issue at its
-severity, so the item fails rather than passing on an empty report.
+way to fail. Each delegated call for one item names its kind (`--type change`,
+or `--type spec` for a named spec), so a change sharing a living spec's name is
+validated as a change. A bulk scope asks for two changes or more in one
+`openspec validate --changes` run, with the same findings for each. When
+OpenSpec refuses an item instead of reporting it (its `{status: [...]}` failure
+document — an errno it couldn't read past, say), each of its diagnostics is that
+item's `openspec/validate` issue at its severity, so the item fails rather than
+passing on an empty report.
 
 Most of what that dry-run reports is the same defect cospec's own `archive/*`
 family already caught as an ERROR — a MODIFIED/REMOVED/RENAMED target that's
