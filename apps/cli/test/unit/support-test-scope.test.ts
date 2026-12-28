@@ -125,6 +125,7 @@ describe('what a change selects', () => {
       {
         tests: [
           'test/integration/embedded-openspec-only.test.ts',
+          'test/integration/npm-launcher.test.ts',
           'test/integration/pack-standalone.test.ts',
           'test/integration/pack.test.ts',
         ],

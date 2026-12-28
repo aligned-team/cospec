@@ -11,11 +11,13 @@
 // fails on Debian/Ubuntu, so one Linux binary cannot cover both (the
 // oxlint/swc pattern, not the "static musl" one).
 //
-// This file must run on stock Node (the package's `engines.node` floor), Deno (node-compat), and Bun with NO
-// dependencies and NO bundler — it is published verbatim. It resolves the
-// installed platform binary, runs it with argv passthrough and inherited
-// stdio, and propagates the child's exit code and terminating signal.
-import { spawnSync } from 'node:child_process'
+// This file must run on stock Node (the package's `engines.node` floor), Deno
+// (node-compat) and Bun with NO dependencies and NO bundler: it is published
+// verbatim. It resolves the installed platform binary and runs it with argv
+// passthrough and inherited stdio. It ends as the binary ends: with its exit
+// code or, except on Windows, by the signal that ended it (exit 1 where it
+// cannot). While the binary runs, a signal it listens to does not end it.
+import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -89,23 +91,64 @@ try {
   process.exit(1)
 }
 
-// The binary cannot tell an npm install from a standalone one by its own path
-// (both run the same compiled executable), so the launcher names itself:
-// `cospec version` reads this to report npm-global, npx or bunx.
-const result = spawnSync(binary, process.argv.slice(2), {
-  stdio: 'inherit',
-  env: { ...process.env, COSPEC_NPM_LAUNCHER: fileURLToPath(import.meta.url) },
-})
+// With no listener a signal ends the launcher while the binary goes on. A
+// terminal sends Ctrl-C and Ctrl-\ to the whole process group, so the binary
+// has them already: passing one on delivers it twice, and the second can end a
+// run just after its tool ended, losing the exit code. `kill` names one process
+// and a closed terminal can tell the session leader alone, so SIGTERM and SIGHUP
+// are passed on. On Windows Ctrl-C reaches the binary by itself and `kill` ends
+// a process, so SIGINT is only listened to.
+const windows = process.platform === 'win32'
+const PASSED = windows ? [] : ['SIGHUP', 'SIGTERM']
+const KEYS = windows ? ['SIGINT'] : ['SIGINT', 'SIGQUIT']
+let child
+const passOn = (signal) => child?.kill(signal)
+const stay = () => {}
+// Before the spawn: one that lands during it must not leave the binary running
+// without the launcher.
+for (const signal of PASSED) process.on(signal, passOn)
 
-if (result.error !== undefined && result.error !== null) {
-  process.stderr.write(`cospec: failed to launch ${binary}: ${result.error.message}\n`)
+function launchFailed(error) {
+  process.stderr.write(`cospec: failed to launch ${binary}: ${error.message}\n`)
   process.exit(1)
 }
 
-// A child killed by a signal reports status === null + signal set. Re-raise the
-// same signal on ourselves so the parent shell sees the real cause of death.
-if (result.signal !== null && result.signal !== undefined) {
-  process.kill(process.pid, result.signal)
-}
+// The binary cannot tell an npm install from a standalone one by its own path
+// (both run the same compiled executable), so the launcher names itself:
+// `cospec version` reads this to report npm-global, npx or bunx.
+const env = { ...process.env, COSPEC_NPM_LAUNCHER: fileURLToPath(import.meta.url) }
 
-process.exit(result.status === null ? 1 : result.status)
+// `spawn` throws some start failures and emits others.
+try {
+  child = spawn(binary, process.argv.slice(2), { stdio: 'inherit', env })
+} catch (error) {
+  launchFailed(error)
+}
+// After the spawn: these are not passed on, so one that lands before there is a
+// binary must still end the launcher.
+for (const signal of KEYS) process.on(signal, stay)
+child.on('error', launchFailed)
+// Node and Bun report a signal they have no name for (SIGRTMIN, SIGEMT) as a
+// plain exit 0, and an async child offers nothing else to tell the two apart.
+child.on('exit', (status, signal) => {
+  // Re-raise the binary's signal on ourselves, so the parent shell sees it. As
+  // PID 1 (a container with no init) the kernel drops that, so do not try.
+  if (signal !== null && process.pid !== 1) {
+    for (const passed of PASSED) process.off(passed, passOn)
+    for (const key of KEYS) process.off(key, stay)
+    try {
+      process.kill(process.pid, signal)
+    } catch (error) {
+      // Bun names SIGSTKFLT and cannot send it: exit 1 below.
+      if (!(error instanceof TypeError)) throw error
+    }
+    if (PASSED.includes(signal) || KEYS.includes(signal)) {
+      // Deno delivers the default action from another thread, so an exit here
+      // can win the race. Stay until the signal arrives; the timer is a last
+      // resort.
+      setTimeout(() => process.exit(1), 5000)
+      return
+    }
+  }
+  process.exit(status === null ? 1 : status)
+})
