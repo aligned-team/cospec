@@ -2,8 +2,8 @@
 // rule families for cospec-typed changes, delegates to `openspec validate` for
 // spec-bearing changes (merging its issues) and for legacy schemas, and adds
 // cospec-only diagnostics over living specs. Openspec's hardcoded
-// CHANGE_NO_DELTAS rule is never triggered for a change whose schema has no
-// specs artifact (§4.1) — cospec only delegates when specs files exist.
+// CHANGE_NO_DELTAS rule never reaches a change whose schema has no specs
+// artifact (§4.1): a bulk run covers it too, and that answer is not read.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -36,6 +36,7 @@ import { answeringErrno, errnoMessage } from '../core/errno.ts'
 import { ExtractionRootError } from '../core/extraction-root.ts'
 import {
   isOpenspecErrorStatus,
+  OpenspecCallError,
   type Root,
   runOpenspecJson,
   type StatusDiagnostic,
@@ -449,6 +450,12 @@ export const TARGET_INVALID: MessageMatcher = {
   },
 }
 
+/** The binary's ERROR at path `file` for a change with no delta. */
+const NO_DELTAS = /^Change must have at least one delta\. No deltas found\./
+/** Its ERROR at path `file` for `skip_specs` beside files under `specs/`. */
+const SKIP_SPECS_CONFLICT =
+  /^skip_specs is set in \.openspec\.yaml but spec files exist under specs\//
+
 const DUPLICATE_CLASSES: readonly DuplicateClass[] = [
   // 1.11.0 purpose-placeholder vs specs/purpose-tbd.
   { rule: 'specs/purpose-tbd', delegated: /^Purpose section is still a placeholder/ },
@@ -509,7 +516,7 @@ const DUPLICATE_CLASSES: readonly DuplicateClass[] = [
   // 1.13.1 CHANGE_NO_DELTAS vs archive/no-ops. Item-level (`path: file`), and
   // raised only when no delta file parsed an entry — which is exactly when
   // cospec's rule fired on a file that has a delta header — so it has no key.
-  { rule: 'archive/no-ops', delegated: /^Change must have at least one delta\. No deltas found\./ },
+  { rule: 'archive/no-ops', delegated: NO_DELTAS },
   // 1.13.1 SHALL/MUST grading vs deltas/requirement-shape. The binary splits
   // the defect over three wordings and two levels — header-only (WARNING),
   // empty body under a keyword header (ERROR), no keyword in the body at all
@@ -692,10 +699,7 @@ const DUPLICATE_CLASSES: readonly DuplicateClass[] = [
   },
   // CHANGE_NO_DELTAS, item-level: raised only when no delta file parsed an
   // entry, which a headerless file is. No key, as for archive/no-ops above.
-  {
-    rule: 'deltas/header-present',
-    delegated: /^Change must have at least one delta\. No deltas found\./,
-  },
+  { rule: 'deltas/header-present', delegated: NO_DELTAS },
 
   // --- round-5 pairings -------------------------------------------------------
   //
@@ -1015,25 +1019,19 @@ export function refusesBeforeMerge(report: ItemReport): boolean {
   )
 }
 
-/**
- * Validate one change and return its report (DESIGN §4.1). Exported for `apply`
- * (§5.1 step 2, `fast: true`) and `archive` (§5.2 step 2, full). `opts.fast`
- * skips the archive-precondition family.
- */
-export async function validateChange(
+/** A change the binary validates too: cospec's own findings, and its report given the binary's. */
+interface Delegable {
+  issues: readonly Issue[]
+  report: (delegated: Issue[]) => ItemReport
+}
+
+/** cospec's own checks of one change: its report, or what is left for the binary's answer. */
+function checkChange(
   root: Root,
   change: { id: string; dir: string; schema: string },
   ctx: ValidateContext,
-  opts: {
-    strict: boolean
-    fast: boolean
-    /**
-     * Called once the binary has been asked to validate and before its answer is awaited, with
-     * cospec's own findings. Only a delegated cospec change calls it.
-     */
-    whileDelegated?: (issues: readonly Issue[]) => void
-  },
-): Promise<ItemReport> {
+  opts: { strict: boolean; fast: boolean },
+): ItemReport | Delegable {
   // A namespace folder is reported as one, and nothing else runs on it.
   const nested = findNestedChangesIn(changesDir(root.base), change.id)
   if (nested !== undefined)
@@ -1075,11 +1073,11 @@ export async function validateChange(
       load.deltaFiles.length > 0 &&
       load.proposalText !== undefined
     ) {
-      const answering = delegate(root, [change.id, '--type', 'change'])
-      opts.whileDelegated?.(issues)
-      const answer = await answering
-      const delegated = delegatedIssues(answer, change.id, true)
-      return buildReport(change.id, mergeDelegated(issues, delegated), y.schema, opts.strict)
+      return {
+        issues,
+        report: (delegated) =>
+          buildReport(change.id, mergeDelegated(issues, delegated), y.schema, opts.strict),
+      }
     }
     return buildReport(change.id, issues, y.schema, opts.strict)
   }
@@ -1091,12 +1089,130 @@ export async function validateChange(
     ...nameKebabIssues(change.id),
     ...schemaClassificationIssues(stub),
   ]
-  // `--type change`: a change sharing a living spec's name is still a change.
   if (resolution.kind === 'legacy')
-    issues.push(
-      ...delegatedIssues(await delegate(root, [change.id, '--type', 'change']), change.id, true),
-    )
+    return {
+      issues,
+      report: (delegated) =>
+        buildReport(change.id, [...issues, ...delegated], y.schema, opts.strict),
+    }
   return buildReport(change.id, issues, y.schema, opts.strict)
+}
+
+/** The binary's answer for one change alone. `--type`: one sharing a living spec's name is a change. */
+const askAlone = (root: Root, id: string): Promise<Delegated> =>
+  delegate(root, [id, '--type', 'change'])
+
+/**
+ * Validate one change and return its report (DESIGN §4.1). Exported for `apply`
+ * (§5.1 step 2, `fast: true`) and `archive` (§5.2 step 2, full). `opts.fast`
+ * skips the archive-precondition family.
+ */
+export async function validateChange(
+  root: Root,
+  change: { id: string; dir: string; schema: string },
+  ctx: ValidateContext,
+  opts: {
+    strict: boolean
+    fast: boolean
+    /**
+     * Called once the binary has been asked to validate and before its answer is awaited, with
+     * cospec's own findings. Only a delegated change calls it.
+     */
+    whileDelegated?: (issues: readonly Issue[]) => void
+  },
+): Promise<ItemReport> {
+  const checked = checkChange(root, change, ctx, opts)
+  if (!('report' in checked)) return checked
+  const answering = askAlone(root, change.id)
+  opts.whileDelegated?.(checked.issues)
+  return checked.report(delegatedIssues(await answering, change.id, true))
+}
+
+/**
+ * The binary's answer for every change from one run, or undefined when each change must be asked
+ * for alone. Asked for one change, the binary lists the living specs first and refuses when it
+ * cannot; asked for all, it does not list them, so cospec does.
+ */
+async function askAll(root: Root, concurrency: number): Promise<Delegated | undefined> {
+  try {
+    discoverSpecFiles(join(openspecDir(root.base), 'specs'))
+  } catch {
+    // It throws where the binary's listing does, and not always with an errno.
+    return undefined
+  }
+  try {
+    return await delegate(root, ['--changes', '--concurrency', String(concurrency)])
+  } catch (error) {
+    // A failed run is no change's answer: each change's own run gives that.
+    const failedRun =
+      error instanceof OpenspecCallError ||
+      error instanceof ExtractionRootError ||
+      errnoMessage(error) !== undefined
+    if (!failedRun) throw error
+    return undefined
+  }
+}
+
+/**
+ * Whether the binary's run over every change says of `id` what its run for `id` alone would. Alone,
+ * it refuses a name that starts with `-` (an option) or holds a `\` (a path). A change it cannot
+ * read past is a failure document alone and one `file` ERROR here. Its validation of a change raises
+ * two `file` ERRORs of its own, told apart by their messages.
+ */
+function answersFor(all: Delegated | undefined, id: string): all is { items: OpenspecItem[] } {
+  if (all === undefined || 'refused' in all) return false
+  if (/^-|\\/.test(id)) return false
+  const issues = all.items.find((item) => item.id === id)?.issues
+  if (issues?.length !== 1) return issues !== undefined
+  const { level, path, message } = issues[0]!
+  if (level !== 'ERROR' || path !== 'file') return true
+  return NO_DELTAS.test(message) || SKIP_SPECS_CONFLICT.test(message)
+}
+
+/**
+ * Every change's report, in order. The binary validates two changes or more in one run, started
+ * when the second is found to need it and beside cospec's checks of the rest. A change that run
+ * does not answer for is asked for alone, one at a time.
+ */
+async function validateChanges(
+  root: Root,
+  changes: readonly { id: string; dir: string; schema: string }[],
+  ctx: ValidateContext,
+  opts: { strict: boolean; fast: boolean; concurrency: number },
+): Promise<ItemReport[]> {
+  let delegated = 0
+  let all: Promise<Delegated | undefined> | undefined
+  try {
+    const checks = changes.map((change) => {
+      const start = Date.now()
+      const timed = (report: ItemReport) => ({ ...report, durationMs: Date.now() - start })
+      // One change that throws an errno failure is that change's ERROR, never
+      // the whole sweep's, as the binary's queue records a failed item.
+      const errored = (error: unknown) => timed(erroredChange(root.base, change.id, error))
+      try {
+        const checked = checkChange(root, change, ctx, opts)
+        if (!('report' in checked)) return timed(checked)
+        if (++delegated === 2) all = askAll(root, opts.concurrency)
+        return async () => {
+          try {
+            const shared = await all
+            const answer = answersFor(shared, change.id) ? shared : await askAlone(root, change.id)
+            return timed(checked.report(delegatedIssues(answer, change.id, true)))
+          } catch (error) {
+            return errored(error)
+          }
+        }
+      } catch (error) {
+        return errored(error)
+      }
+    })
+    const reports: ItemReport[] = []
+    for (const check of checks) reports.push(typeof check === 'function' ? await check() : check)
+    return reports
+  } finally {
+    // A failure that is no change's own ends the command with no run left.
+    await all
+  }
 }
 
 /**
@@ -1437,7 +1553,7 @@ function normalizeConcurrency(value: string | undefined): number | undefined {
   return Number.isNaN(n) || n <= 0 ? undefined : n
 }
 
-/** How many validations run at once: `--concurrency`, else `OPENSPEC_CONCURRENCY`, else 6. */
+/** How many changes are validated at once: `--concurrency`, else `OPENSPEC_CONCURRENCY`, else 6. */
 export function concurrencyBound(
   flag: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
@@ -1447,36 +1563,6 @@ export function concurrencyBound(
     normalizeConcurrency(env.OPENSPEC_CONCURRENCY) ??
     DEFAULT_CONCURRENCY
   )
-}
-
-/**
- * `fn` over `items` with at most `limit` calls in flight, the results in
- * input order whatever order they settle in (design D7). After a failure no
- * item is taken, and the pool rejects with the first failure once the calls in
- * flight have ended. `failed` tells such a call that this has happened.
- */
-export async function mapPool<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T, failed: () => boolean) => Promise<R>,
-): Promise<R[]> {
-  const results = Array.from<R>({ length: items.length })
-  const failures: unknown[] = []
-  const failed = (): boolean => failures.length > 0
-  let next = 0
-  const worker = async (): Promise<void> => {
-    while (!failed() && next < items.length) {
-      const index = next++
-      try {
-        results[index] = await fn(items[index]!, failed)
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  if (failed()) throw failures[0]
-  return results
 }
 
 // --- --report (the binary's request validation) ---------------------------------
@@ -1694,46 +1780,27 @@ async function validate(ctx: CommandContext): Promise<number> {
     const doSpecs = wantSpecs || wantAll || !bulk
     if (doChanges) kinds.push('change')
     if (doSpecs) kinds.push('spec')
-    const queue: ((failed: () => boolean) => Promise<ItemReport[]>)[] = []
-    if (doChanges) {
-      const { ctx: ctxRules, warning } = readValidateContext(base)
-      if (warning !== undefined) warnings.push(warning)
-      // One change that throws an errno failure is that change's ERROR, never
-      // the whole sweep's, as the binary's queue records a failed item.
-      for (const change of changes)
-        queue.push(async () => {
-          const start = Date.now()
-          try {
-            const checked = await validateChange(root, change, ctxRules, { strict, fast })
-            return [{ ...checked, durationMs: Date.now() - start }]
-          } catch (error) {
-            const failed = erroredChange(base, change.id, error)
-            return [{ ...failed, durationMs: Date.now() - start }]
-          }
-        })
-    }
-    // The living specs are one item of the same pool, their reports kept apart
-    // so they follow the changes'. The sweep never rejects: a change's failure
-    // is the answer, whichever of the two failed first.
-    let specs: ItemReport[] = []
-    const specFailures: unknown[] = []
-    const sweep = async (failed: () => boolean): Promise<ItemReport[]> => {
-      try {
-        specs = await validateSpecs(root, undefined, strict, failed)
-      } catch (error) {
-        specFailures.push(error)
-      }
-      return []
-    }
+    const { ctx: rules, warning } = doChanges ? readValidateContext(base) : {}
+    if (warning !== undefined) warnings.push(warning)
     const bound = concurrencyBound(flagValue(parsed, '--concurrency'))
-    // Above a bound of 1 the sweep is taken first, to run beside the changes.
-    // At 1 nothing runs beside it, and it goes last: a change that fails the
-    // command then costs no sweep, as the changes come first.
-    let runs = queue
-    if (doSpecs) runs = bound > 1 ? [sweep, ...queue] : [...queue, sweep]
-    const reports = await mapPool(runs, bound, (start, failed) => start(failed))
-    if (specFailures.length > 0) throw specFailures[0]
-    items.push(...reports.flat(), ...specs)
+    let failed = false
+    const sweep = async () => (doSpecs ? validateSpecs(root, undefined, strict, () => failed) : [])
+    // Above a bound of 1 the living specs are validated beside the changes, and settle apart: a
+    // change's failure is the answer, whichever of the two failed first. At 1 they go last, and a
+    // change that fails the command then costs no sweep.
+    const beside = bound > 1 ? Promise.allSettled([sweep()]) : undefined
+    if (rules !== undefined)
+      try {
+        const opts = { strict, fast, concurrency: bound }
+        items.push(...(await validateChanges(root, changes, rules, opts)))
+      } catch (error) {
+        failed = true
+        await beside
+        throw error
+      }
+    const [specs] = await (beside ?? Promise.allSettled([sweep()]))
+    if (specs.status === 'rejected') throw specs.reason
+    items.push(...specs.value)
   }
 
   // The findings report's exit code is always the full report's.

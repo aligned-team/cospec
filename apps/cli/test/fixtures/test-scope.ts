@@ -158,6 +158,7 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/contract/upstream-init-fixtures.test.ts': {
     reads: ['apps/cli/test/fixtures/upstream-init/**'],
   },
+  'test/contract/validate-changes-one-run.test.ts': { reads: ['openspec/schemas/**'] },
   'test/contract/validation-parity.test.ts': { reads: ['openspec/schemas/**'] },
   'test/contract/version-tripwire.test.ts': {
     reads: ['apps/cli/package.json', 'mise.toml', 'mise.lock'],

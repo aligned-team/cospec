@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   concurrencyBound,
   erroredChange,
-  mapPool,
   mergeDelegated,
   TARGET_INVALID,
   TARGET_INVALID_HEAD,
@@ -309,22 +308,7 @@ describe('the target-invalid dedupe is linear (verification 11.2, 15.13)', () =>
   })
 })
 
-describe('the bulk validation pool (verification 7.7)', () => {
-  /** Eight stubbed validations; the most ever in flight at once, and the results. */
-  async function run(bound: number): Promise<{ peak: number; results: number[] }> {
-    let inFlight = 0
-    let peak = 0
-    const results = await mapPool([0, 1, 2, 3, 4, 5, 6, 7], bound, async (n) => {
-      inFlight++
-      peak = Math.max(peak, inFlight)
-      // Later items settle first, so the order is the pool's, not completion's.
-      await Bun.sleep(8 - n)
-      inFlight--
-      return n * 10
-    })
-    return { peak, results }
-  }
-
+describe('the bulk validation bound (verification 7.7)', () => {
   const cases: [string, string | undefined, NodeJS.ProcessEnv, number][] = [
     ['--concurrency 2', '2', {}, 2],
     ['--concurrency 0', '0', {}, 6],
@@ -333,39 +317,9 @@ describe('the bulk validation pool (verification 7.7)', () => {
     ['all unset', undefined, {}, 6],
   ]
   for (const [label, flag, env, bound] of cases)
-    test(`${label}: bounded at ${bound}, results in input order`, async () => {
+    test(`${label}: ${bound}`, () => {
       expect(concurrencyBound(flag, env)).toBe(bound)
-      const { peak, results } = await run(concurrencyBound(flag, env))
-      expect(peak).toBe(bound)
-      expect(results).toEqual([0, 10, 20, 30, 40, 50, 60, 70])
     })
-
-  test('a failure starts no further item and rejects after the calls in flight', async () => {
-    const calls = [0, 1, 2, 3].map(() => Promise.withResolvers<void>())
-    const started: number[] = []
-    let sawFailure: (() => boolean) | undefined
-    let outcome: unknown = 'pending'
-    const pool = mapPool([0, 1, 2, 3], 2, (n, failed) => {
-      started.push(n)
-      sawFailure = failed
-      return calls[n]!.promise
-    }).then(
-      () => (outcome = 'resolved'),
-      (error: unknown) => (outcome = error),
-    )
-
-    const first = new Error('first')
-    calls[0]!.reject(first)
-    await Bun.sleep(5)
-    expect(started).toEqual([0, 1])
-    expect(outcome).toBe('pending')
-    expect(sawFailure!()).toBe(true)
-
-    calls[1]!.reject(new Error('second'))
-    await pool
-    expect(outcome).toBe(first)
-    expect(started).toEqual([0, 1])
-  })
 
   test('a bad OPENSPEC_CONCURRENCY falls back to the default; the flag outranks the env', () => {
     expect(concurrencyBound(undefined, { OPENSPEC_CONCURRENCY: 'abc' })).toBe(6)

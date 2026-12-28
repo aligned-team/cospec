@@ -29,11 +29,16 @@ For each change, cospec resolves the schema from `.openspec.yaml`, then:
    wired into `runChangeRules()` the same way `deltas`/`archive` are gated on
    `specs`.
 4. If the schema declares specs and delta files exist, it runs the `deltas`
-   family, then delegates to
-   `openspec validate --strict --no-interactive --json` and merges the issues,
-   then (unless `--fast`) runs the archive-precondition family.
-5. `openspec validate` is **never** invoked for a change whose schema has no
-   specs artifact — its hardcoded `CHANGE_NO_DELTAS` rule would false-error.
+   family and (unless `--fast`) the archive-precondition family. For a change
+   with a proposal it also delegates to
+   `openspec validate --strict --no-interactive --json` and merges the issues. A
+   bulk scope with two or more changes to delegate asks for them in one
+   `--changes` run, and reads each change's findings from it (`validateChanges`
+   in `commands/validate.ts`).
+5. No `openspec validate` finding is used for a change whose schema has no specs
+   artifact — its hardcoded `CHANGE_NO_DELTAS` rule would false-error. Such a
+   change is never asked for alone, and what the `--changes` run says about it
+   is not read.
 
 Before any of that, `cospec validate` reads the root's `openspec/config.yaml`
 (else `config.yml`; the store's, under `--store` or a `store:` pointer) and
@@ -53,7 +58,26 @@ without the config, while a ledger of core-layer rows decides nothing from it,
 so a change the binary's archive accepts is not refused for it.
 
 Living specs (`--specs`) always delegate to `openspec validate --specs` (sound
-and schema-independent), with cospec's `specs/purpose-tbd` on top.
+and schema-independent), with cospec's `specs/purpose-tbd` on top. That run goes
+beside the changes' one `--changes` run when the `--concurrency` bound is above
+1, and after it when the bound is 1. The bound is passed to the `--changes` run,
+so OpenSpec validates at most that many changes at once inside it.
+
+A change is asked for alone (`<id> --type change`), one at a time, where the
+`--changes` run does not answer for it as a run of its own would:
+
+- OpenSpec cannot read past one of its files. The run for one change answers
+  with a failure document, the `--changes` run with one ERROR at path `file`.
+  OpenSpec's own two ERRORs at that path, no delta and `skip_specs` beside files
+  under `specs/`, are told apart by their messages and are not asked for again.
+- Its name starts with `-` or holds a `\`. Alone, OpenSpec refuses the name.
+- The living specs cannot be listed. OpenSpec lists them before it validates one
+  change and refuses, and `--changes` does not list them, so cospec lists them
+  first and then asks for every change alone.
+- The `--changes` run fails or answers no report, which sends every change
+  alone, or its answer leaves the change out.
+
+One change to delegate is asked for alone from the start.
 
 cospec may be strictly more conservative than OpenSpec in the archive-
 precondition family. A false PASS (cospec ok, `openspec archive` aborts) is a
