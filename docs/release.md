@@ -31,9 +31,25 @@ via mise) can install and run it. The npm side is an esbuild-style set:
 
 The launcher resolves the installed platform package via `createRequire` +
 `require.resolve` (detecting musl at runtime via `process.report`, the
-rollup/swc probe), execs the binary with argv/stdio passthrough, and propagates
-exit code + signals. npm/pnpm/bun install only the one platform package matching
-the host, so exactly one binary lands on disk.
+rollup/swc probe) and runs the binary with argv/stdio passthrough. npm/pnpm/bun
+install only the one platform package matching the host, so exactly one binary
+lands on disk.
+
+The launcher ends as the binary ends: with its exit code or, except on Windows,
+by the signal that ended it. Where it cannot end by that signal it exits `1`:
+for a signal the runtime ignores or cannot send (Node ignores SIGPIPE), and when
+the launcher is PID 1, as in a container with no init. A signal the runtime has
+no name for (a real-time signal, SIGEMT on macOS) is not seen: Node and Bun
+report it as exit `0`, and Deno prints its own error and exits `1`.
+
+On macOS and Linux, SIGINT, SIGQUIT, SIGHUP and SIGTERM do not end the launcher
+while the binary runs. It passes SIGTERM and SIGHUP on to the binary, because
+`kill` names one process and a closed terminal can tell the session leader
+alone. It does not pass SIGINT or SIGQUIT on: a terminal sends Ctrl-C and Ctrl-\
+to the whole process group, so the binary has them already, and a second one can
+lose its exit code. So it listens to these two only once the binary is started,
+and one that arrives sooner ends the launcher. On Windows it only listens to
+SIGINT, and passes nothing on.
 
 For mise, the GitHub release archives are named for the github-backend's asset
 autodetection: os token (`linux`/`macos`/`windows`) + arch token
@@ -158,9 +174,11 @@ release).
      like a release on disk (with a `SHA256SUMS` computed there) and point the
      installer at it through `COSPEC_RELEASE_BASE`, so the installers and
      binaries are proven together before anything is public. `publish` needs
-     both. A pull request that changes the binary runs
+     both. A pull request that changes the binary or the launcher runs
      `scripts/smoke-windows.ps1` on an x64 binary `ci.yml` cross-compiles with
-     these flags (`ci-install-ps1`).
+     these flags (`ci-install-ps1`), with `-Launcher`: the script then also runs
+     the npm launcher under Node against that binary. A release runs it without
+     the switch.
 4. **`stage-npm`** — checks out the bump commit, runs `mise run test:pack`, then
    the bun-less standalone gate `mise run test:pack:standalone`: builds the host
    (linux-x64-gnu) platform package, `npm install`s the launcher + platform

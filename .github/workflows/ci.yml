@@ -55,9 +55,10 @@ jobs:
             actions: ['.github/workflows/**', '.github/actions/**']
             install: ['scripts/install/**', '.github/workflows/ci.yml']
             nix: ['flake.nix', 'flake.lock', 'nix/**', '.github/workflows/ci.yml']
-            # What changes the compiled binary, or how CI builds and smokes it.
+            # What changes the compiled binary or the npm launcher, or how CI builds and smokes them.
             binary:
               - 'apps/cli/src/**'
+              - 'apps/cli/bin/**'
               - 'apps/cli/package.json'
               - 'package.json'
               - 'bun.lock'
@@ -322,7 +323,8 @@ jobs:
             alpine@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f \
             sh -c 'apk add --no-cache curl >/dev/null && sh /work/scripts/install/test/install-sh.test.sh'
 
-  # install.ps1's Pester tests, and a smoke of the Windows binary ci-bun cross-compiles.
+  # install.ps1's Pester tests, and a smoke of the Windows binary ci-bun cross-compiles and of the
+  # npm launcher running it.
   ci-install-ps1:
     needs: [detect-changes, ci-bun]
     if: >-
@@ -361,7 +363,7 @@ jobs:
       - name: Smoke the compiled binary
         if: needs.detect-changes.outputs.binary == 'true'
         shell: pwsh
-        run: ./scripts/smoke-windows.ps1 -Binary (Join-Path $env:RUNNER_TEMP 'cospec-bin/cospec.exe')
+        run: ./scripts/smoke-windows.ps1 -Binary (Join-Path $env:RUNNER_TEMP 'cospec-bin/cospec.exe') -Launcher
 
   # Builds the flake's package (fetching the pinned release archive by hash),
   # runs it, and builds a consumer flake that only uses overlays.default.

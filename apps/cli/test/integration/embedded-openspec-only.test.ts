@@ -5,17 +5,17 @@
 // `BUN_INSPECT_PRELOAD`, so a project or shell that has them gets the same answers.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { PINNED_OPENSPEC_VERSION } from '../../src/core/openspec.ts'
-import { compiledCospec, hostPlatform } from '../fixtures/compiled-binary.ts'
+import { compiledCospec } from '../fixtures/compiled-binary.ts'
+import { npmLayout } from '../fixtures/npm-layout.ts'
 import {
   cleanupAll,
   cospecBin,
   entryArgv,
   homeSandbox,
-  REPO_ROOT,
   SOURCE_RUN_FLAGS,
   type SpawnResult,
   writeFiles,
@@ -52,21 +52,12 @@ function writePathsFile(dir: string, file: string): void {
   })
 }
 
-/** An npm layout: the launcher and the platform package under one `node_modules`. */
-function npmLayout(binary: string, beside?: string): string[] {
-  const { root } = homeSandbox()
-  const { dir, binName } = hostPlatform()
-  const packages = join(root, 'node_modules/@aligned-team')
-  const cli = join(REPO_ROOT, 'apps/cli')
-  mkdirSync(join(packages, `cospec-${dir}`, 'bin'), { recursive: true })
-  cpSync(join(cli, 'bin'), join(packages, 'cospec/bin'), { recursive: true })
-  cpSync(join(cli, 'package.json'), join(packages, 'cospec/package.json'))
-  cpSync(join(cli, 'npm', dir, 'package.json'), join(packages, `cospec-${dir}`, 'package.json'))
-  linkSync(binary, join(packages, `cospec-${dir}`, 'bin', binName))
-  if (beside !== undefined) install(root, beside)
-  const node = Bun.which('node')
-  if (node === null) throw new Error('no node on PATH')
-  return [node, join(packages, 'cospec/bin/cospec.js')]
+/** An npm install of `binary`, with a copy at version `beside` in its parent when given. */
+function npmInstall(binary: string, beside?: string): string[] {
+  const layout = npmLayout()
+  linkSync(binary, layout.binary)
+  if (beside !== undefined) install(layout.root, beside)
+  return layout.cmd
 }
 
 /** A `spec-driven` project with one change ready to archive. */
@@ -203,10 +194,10 @@ describe.skipIf(process.platform === 'win32')('cospec runs only the OpenSpec it 
     ['the standalone binary', () => [binary], VARIANTS],
     [
       'an npm install',
-      () => npmLayout(binary),
+      () => npmInstall(binary),
       VARIANTS.filter(({ name }) => /^its own 2\.0\.0$|^a tsconfig|^BUN_OPTIONS/.test(name)),
     ],
-    ['an npm install with OpenSpec 1.16.0 beside it', () => npmLayout(binary, '1.16.0'), []],
+    ['an npm install with OpenSpec 1.16.0 beside it', () => npmInstall(binary, '1.16.0'), []],
   ]
   for (const [layout, program, variants] of layouts)
     test(`${layout}: every command runs the shipped OpenSpec`, async () => {

@@ -1,16 +1,20 @@
 #Requires -Version 5.1
-# smoke-windows.ps1 -Binary <path to a compiled cospec.exe>
+# smoke-windows.ps1 -Binary <path to a compiled cospec.exe> [-Launcher]
 #
 # Runs the binary in this checkout with a cache of its own. `version` is cospec's own answer.
 # `schemas` starts the OpenSpec code inside the same executable, which writes its schema files to
 # that cache, so a build whose second entry or split chunks do not load fails here. A second
 # `schemas` run fails a build in which a process parses a module of the executable instead of
 # starting it from the stored bytecode.
+# -Launcher also copies the npm launcher and the binary into an npm-like folder, and runs the
+# launcher under Node (on PATH): the exit code of an unknown command, `version` and `list --json`.
+# ci.yml passes it; release.yml does not.
 # ASCII only: Windows PowerShell 5.1 reads a script with no BOM in the ANSI code page.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)]
-  [string]$Binary
+  [string]$Binary,
+  [switch]$Launcher
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +69,37 @@ try {
     throw "the stored bytecode is not used: $hits hits, $misses misses"
   }
   Write-Host "stored bytecode: $hits hits, $misses misses"
+
+  if ($Launcher) {
+    $packages = Join-Path $cache 'npm/node_modules/@aligned-team'
+    $arch = & node -p process.arch
+    $main = Join-Path $packages 'cospec'
+    $platform = Join-Path $packages "cospec-win32-$arch"
+    New-Item -ItemType Directory -Path "$main/bin", "$platform/bin" | Out-Null
+    # package.json makes Node read cospec.js as an ES module.
+    Copy-Item apps/cli/package.json $main
+    Copy-Item apps/cli/bin/cospec.js "$main/bin"
+    Copy-Item -LiteralPath $exe "$platform/bin/cospec.exe"
+    $entry = "$main/bin/cospec.js"
+
+    # This check stays first: a workflow step ends with the exit code of the last program it ran.
+    & $exe no-such-command
+    $expected = $LASTEXITCODE
+    & node $entry no-such-command
+    if ($expected -eq 0 -or $LASTEXITCODE -ne $expected) {
+      throw "the npm launcher exited $LASTEXITCODE on an unknown command, cospec.exe $expected"
+    }
+
+    $version = (& node $entry version) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch 'npm-global') {
+      throw "the npm launcher's version exited $LASTEXITCODE and printed: $version"
+    }
+    $list = (& node $entry list --json) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $null -eq ($list | ConvertFrom-Json)) {
+      throw "the npm launcher's list --json exited $LASTEXITCODE"
+    }
+    Write-Host "npm launcher: $version"
+  }
 } finally {
   Pop-Location
   $env:XDG_CACHE_HOME = $previousCache

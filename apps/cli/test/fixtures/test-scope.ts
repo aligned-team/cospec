@@ -117,6 +117,8 @@ export type FsReads = { readonly reads: readonly string[] } | { readonly none: s
  */
 export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/fixtures/compiled-binary.ts': { none: 'the working directory of the compile' },
+  // It lays out an npm install from the launcher and the platform manifests.
+  'test/fixtures/npm-layout.ts': { reads: ['apps/cli/bin/**', 'apps/cli/npm/**'] },
   'test/unit/bundled-modules.test.ts': {
     reads: ['apps/cli/src/vendor/openspec.bundle.js', 'apps/cli/THIRD-PARTY-LICENSES.md'],
   },
@@ -202,10 +204,6 @@ export const FS_READERS: Readonly<Record<string, FsReads>> = {
   'test/integration/lock-hook-env.test.ts': { reads: ['scripts/mise-tasks/lock'] },
   'test/integration/compiled-module-lookup.test.ts': {
     reads: ['apps/cli/THIRD-PARTY-LICENSES.md'],
-  },
-  // It lays out an npm install from the launcher and the platform manifests.
-  'test/integration/embedded-openspec-only.test.ts': {
-    reads: ['apps/cli/bin/**', 'apps/cli/npm/**'],
   },
   'test/integration/pack-standalone.test.ts': { reads: PACKAGED },
   'test/integration/pack.test.ts': { reads: PACKAGED },
