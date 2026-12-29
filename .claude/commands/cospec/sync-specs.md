@@ -7,7 +7,7 @@ tags:
   - workflow
 metadata:
   author: cospec
-  generatedBy: cospec@1.0.1
+  generatedBy: cospec@1.0.2
   contentHash: sha256:98cfee5850b19702cdc1e28964256c13f191de5f9feb4a192adc5e3ccd764fab
 ---
 

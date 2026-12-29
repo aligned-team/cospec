@@ -2,7 +2,7 @@
 description: Archive a completed change — validate, merge specs, verify, and fan blockers out. Also use when the user says "cospec archive" or "openspec archive".
 metadata:
   author: cospec
-  generatedBy: cospec@1.0.1
+  generatedBy: cospec@1.0.2
   contentHash: sha256:8c888a20dbbe9b1734c2a08b1de8e66b485165b2d6a92c2c49ba18e8a23192d9
 ---
 
